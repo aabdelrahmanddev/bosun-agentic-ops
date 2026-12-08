@@ -1,4 +1,4 @@
-# Agentic Operations Platform — working notes for Claude
+# Bosun (agentic operations platform) — working notes for Claude
 
 Multi-tenant AI agent + workflow automation platform (freight forwarding vertical), AWS-first POC.
 Core idea: **agents propose, deterministic controls decide and execute** (Cedar policy, approvals bound to the exact

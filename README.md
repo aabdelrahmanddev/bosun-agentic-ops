@@ -1,4 +1,7 @@
-# Agentic Operations Platform
+# Bosun — governed agentic operations platform
+
+> *A ship's bosun directs the crew's work under the captain's orders.* Here AI agents do the work, and deterministic
+> controls give the orders.
 
 An enterprise, multi-tenant **AI agent and workflow automation platform** on AWS, with freight forwarding as the
 primary vertical. AI agents read manifests, emails and SOPs and *propose* actions; deterministic controls (Cedar
@@ -15,6 +18,9 @@ policies, human approvals bound to the exact action, an idempotency ledger) *dec
   [docs/research/ai-operating-layer.md](docs/research/ai-operating-layer.md).
 - **Tests:** 144 automated tests (unit, integration, API, workflow, agent runtime, tenant isolation, authorization,
   OIDC, failure, concurrency, governance controls, migrations, CDK assertions).
+
+**Start here:** [docs/walkthrough.html](docs/walkthrough.html), a one-page tour of the architecture, the proof of concept
+and the code (open it locally in a browser).
 
 ![Platform architecture on AWS](docs/diagrams/01-platform-architecture.svg)
 

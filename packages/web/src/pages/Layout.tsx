@@ -26,7 +26,7 @@ export function Layout() {
     <div className="app">
       <aside className="sidebar">
         <div className="logo">
-          <img src="/favicon.svg" width={20} height={20} alt="" /> Agentic Ops
+          <img src="/favicon.svg" width={20} height={20} alt="" /> Bosun
         </div>
         <div className="section">Build</div>
         {nav('/workflows', 'Workflows')}

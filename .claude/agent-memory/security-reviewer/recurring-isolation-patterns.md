@@ -16,4 +16,4 @@ Patterns found in the 2026-12-08 full review. Re-check each one in later reviews
 
 **Why:** these explain most findings at every severity level, and the project's skills (tenant-isolation, postgres, tool-gateway) did not mention them as of 2026-12-08.
 
-**How to apply:** check new routes and migrations against 1-6. To confirm behaviour without editing the repo, write a `.mts` script in the scratchpad that imports `/Users/ibra/projects/agents-c/packages/api/test/helpers.ts` `setup()` and uses `c.as(...)` / `c.app.inject`, then run it with `./node_modules/.bin/tsx` from the repo root. Use `.mts` because top-level await fails under cjs.
+**How to apply:** check new routes and migrations against 1-6. To confirm behaviour without editing the repo, write a `.mts` script in the scratchpad that imports `<repo root>/packages/api/test/helpers.ts` (absolute path) `setup()` and uses `c.as(...)` / `c.app.inject`, then run it with `./node_modules/.bin/tsx` from the repo root. Use `.mts` because top-level await fails under cjs.

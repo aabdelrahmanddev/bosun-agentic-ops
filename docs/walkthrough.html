@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bosun walkthrough</title>
+<meta name="claude:search" content="A technical walkthrough of Bosun, a multi-tenant agentic operations platform on AWS: architecture, the governed tool path, tenant isolation, the durable workflow engine, the proof of concept and a guided map of the code. Styled like a transit route map, with a hero diagram of one agent action passing policy, egress, approval and ledger stations. Also an architecture overview, onboarding guide or code tour.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: an engineering walkthrough for reviewers and new contributors, dense and exact
+   IDEA a transit authority route map: one agent action rides a line through the stations that decide it
+   PICTURE the governed tool path, eight stations, a token travelling to execution, deny spurs in coral
+   COLOUR deep harbour green ground for the first screen, white below, lime-white signal, coral for refusals
+   TYPE Inter Tight 700 for titles, Inter for text, JetBrains Mono only inside code
+   LAYOUT laptop: title and figures across the top, route full width beneath; phone: route turns vertical */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#08140f);--ink:light-dark(#0c1a15,#e7f1ec);--mut:light-dark(#4b5f57,#9fb5ab);--line:light-dark(#d5e2dc,#1f3a30);--panel:light-dark(#f1f7f3,#0e211a);--deep:#00463c;--lime:#e6f5c8;--coral:#ff6f59;--go:#7fd99a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Inter Tight",Inter,sans-serif;letter-spacing:-.02em;line-height:1.1;text-wrap:balance;margin:0 0 .5em}
+h1{font-size:clamp(34px,5vw,52px)}
+h2{font-size:clamp(26px,3.2vw,34px);margin-top:.2em}
+h3{font-size:19px}
+p{max-width:70ch;margin:0 0 1em}
+a{color:inherit;text-underline-offset:3px}
+code,pre{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:13.5px}
+code{overflow-wrap:anywhere;background:var(--panel);padding:1px 5px;border-radius:4px}
+pre{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin:0 0 1em}
+pre code{background:none;padding:0}
+.band{padding-block:clamp(28px,4vw,64px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.hero{background:var(--deep);color:#fff}
+.hero p{color:var(--lime);font-size:17px}
+.hero code{background:#0b5a4d;color:var(--lime)}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(7.5em,1fr));gap:0;border-top:1px solid #2f7466;margin-top:18px}
+.figs div{padding:12px 16px 0 0}
+.figs b{display:block;font:700 clamp(28px,3.4vw,40px)/1 "Inter Tight",sans-serif;color:#fff}
+.figs span{font-size:14px;color:var(--lime)}
+.fig{position:relative;min-height:300px;margin-top:22px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.fig svg text{font:500 14px Inter,sans-serif}
+nav{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+nav .scroll{display:flex;gap:4px;max-width:1240px;margin:0 auto;padding:8px max(5vw,16px)}
+.scroll{overflow-x:auto}
+nav a{flex:none;text-decoration:none;padding:8px 12px;border-radius:6px;font-size:15px;font-weight:500;min-height:40px;display:flex;align-items:center}
+nav a:hover,nav a:focus-visible{background:var(--panel);outline:none}
+section+section{border-top:1px solid var(--line)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(20px,3vw,40px);align-items:start}
+.lead{font-size:18px;max-width:62ch}
+.diagram{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:8px;background:#fff}
+figure{margin:0}
+figcaption{font-size:14px;color:var(--mut);margin-top:6px}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid var(--line)}
+th{font-weight:600;font-size:14px;color:var(--mut)}
+.steps{list-style:none;padding:0;margin:0;counter-reset:s}
+.steps li{position:relative;padding:0 0 14px 44px;counter-increment:s}
+.steps li::before{content:counter(s);position:absolute;left:0;top:0;width:30px;height:30px;border-radius:50%;background:var(--deep);color:#fff;font:700 14px/30px "Inter Tight",sans-serif;text-align:center}
+.steps li::after{content:"";position:absolute;left:14px;top:32px;bottom:2px;width:2px;background:var(--line)}
+.steps li:last-child::after{display:none}
+.tag{display:inline-block;font-size:13px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--panel);border:1px solid var(--line);white-space:nowrap}
+.tag.no{border-color:var(--coral);color:var(--coral)}
+.tag.ok{border-color:#2e9e5b;color:light-dark(#1d7a43,#7fd99a)}
+.note{border-left:3px solid var(--coral);padding:4px 0 4px 14px;margin:0 0 1em;max-width:70ch}
+.cmds{display:grid;grid-template-columns:repeat(auto-fit,minmax(16em,1fr));gap:12px}
+.cmd{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+.cmd code{background:none;padding:0;font-size:14px}
+.cmd p{font-size:14px;color:var(--mut);margin:4px 0 0}
+.copy{float:right;font:500 13px Inter,sans-serif;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:6px;padding:6px 10px;min-height:32px;cursor:pointer}
+footer{background:var(--deep);color:var(--lime);font-size:14px}
+@media(max-width:900px){.two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0 3px 7.5em}.stack td::before{content:attr(data-l);float:left;width:7em;margin-left:-7.5em;color:var(--mut);font-size:12px}}
+@media(prefers-reduced-motion:reduce){.token{display:none}}
+</style>
+</head>
+<body>
+<header class="band hero">
+  <div class="wrap">
+    <h1>Bosun walkthrough</h1>
+    <p class="lead">A multi-tenant platform where AI agents and workflows automate freight-forwarding operations on AWS. Agents only <em>propose</em> actions. Deterministic controls decide and execute them: Cedar policy, egress rules, approvals bound to the exact action, and an idempotency ledger.</p>
+    <div class="figs">
+      <div><b>144</b><span>automated tests, all passing</span></div>
+      <div><b>45</b><span>architecture decision records</span></div>
+      <div><b>13</b><span>AWS diagrams, generated</span></div>
+      <div><b>2</b><span>isolated demo tenants</span></div>
+    </div>
+    <div class="fig" id="route" role="img" aria-label="Route of one agent tool call: agent proposes, tool gateway, Cedar policy, egress rules, approval bound to action hash, ledger reservation, connector executes, audit and usage. Policy and egress can refuse."><svg></svg></div>
+  </div>
+</header>
+
+<nav aria-label="Sections"><div class="scroll">
+  <a href="#path">Governed path</a><a href="#architecture">Architecture</a><a href="#tenancy">Tenancy</a><a href="#engine">Workflow engine</a><a href="#agents">Agents and models</a><a href="#poc">Proof of concept</a><a href="#code">Code map</a><a href="#status">Status</a>
+</div></nav>
+
+<main>
+<section class="band" id="path"><div class="wrap two">
+  <div>
+    <h2>Every side effect takes the same route</h2>
+    <p>The diagram above is the platform's one rule made concrete. An agent, a workflow node or an external agent never calls a customer system directly: it asks the <code>ToolGateway</code>, which is the policy enforcement point. Each station can stop the call, and none of them is a language model.</p>
+    <p>Any failure on that path is a deny: if the policy store, the secret store or the egress rules are unavailable, nothing is sent.</p>
+  </div>
+  <ol class="steps">
+    <li><b>Resolve.</b> The tool reference (<code>tms.update_shipment</code>) resolves to a tenant connection and a catalog action with a declared risk: read, write or destructive.</li>
+    <li><b>Decide.</b> Cedar evaluates platform baseline rules and tenant rules: allow, require approval, or deny. Runs started by an agent carry <code>agentOriginated</code>, and their destructive actions always need approval.</li>
+    <li><b>Egress.</b> Destinations (e-mail recipients, chat channels, hosts) are checked against the tenant's rules, in enforce or monitor mode.</li>
+    <li><b>Approve.</b> An approval binds to <code>actionHash</code> over tenant, tool, input, idempotency key and connection. Change one byte and the approval no longer applies.</li>
+    <li><b>Reserve.</b> A <code>pending</code> ledger row is inserted atomically. A second caller with the same key gets <code>CONFLICT</code>, so an approved action runs once.</li>
+    <li><b>Execute and record.</b> Credentials come from the tenant's secret path for this call only; output and errors are scrubbed; audit and usage are written.</li>
+  </ol>
+</div></section>
+
+<section class="band" id="architecture"><div class="wrap">
+  <h2>One modular monolith, two services, one system of record</h2>
+  <div class="two">
+    <div>
+      <p>The same container image runs as the API (<code>ROLE=api</code>) and the worker (<code>ROLE=worker</code>) on ECS Fargate (ARM64), scaled independently. Aurora PostgreSQL Serverless v2 is the only system of record: tenant data, workflow state, the work queue (a transactional outbox), the ledger and the audit trail.</p>
+      <table class="stack">
+        <thead><tr><th>Layer</th><th>AWS</th><th>Locally</th></tr></thead>
+        <tbody>
+          <tr><td>Edge</td><td>CloudFront, WAF, S3 web bucket</td><td>API serves the built SPA</td></tr>
+          <tr><td>Identity</td><td>Cognito or the customer's IdP (OIDC)</td><td>Dev login, same membership reload</td></tr>
+          <tr><td>Compute</td><td>ECS Fargate API + worker behind an ALB</td><td>One Node process, <code>ROLE=all</code></td></tr>
+          <tr><td>Data</td><td>Aurora PostgreSQL, RLS forced</td><td>PGlite, same migrations</td></tr>
+          <tr><td>Secrets</td><td>Secrets Manager + KMS, tenant paths</td><td>AES-GCM store, or moto</td></tr>
+          <tr><td>Models</td><td>Amazon Bedrock (Converse)</td><td>Deterministic demo model</td></tr>
+          <tr><td>Ops</td><td>CloudWatch alarms, queue-age metric</td><td>Terminal logs</td></tr>
+        </tbody>
+      </table>
+      <p style="margin-top:1em">Region is eu-central-1, and Bedrock IAM only allows EU Regions. Why these choices, and what was rejected (Step Functions, Temporal, SQS-first, a managed agent runtime, forking n8n), is in the ADRs listed in <a href="adr/">docs/adr</a>.</p>
+    </div>
+    <figure><img class="diagram" src="diagrams/01-platform-architecture.svg" alt="Platform architecture on AWS with numbered flows" loading="lazy"><figcaption>Platform on AWS. All 13 views are in <a href="diagrams/README.md">docs/diagrams</a>, generated by <code>build.py</code>.</figcaption></figure>
+  </div>
+</div></section>
+
+<section class="band" id="tenancy"><div class="wrap two">
+  <figure><img class="diagram" src="diagrams/04-tenant-isolation.svg" alt="Tenant isolation layers" loading="lazy"><figcaption>Isolation at API, database, secrets, storage and tool layers.</figcaption></figure>
+  <div>
+    <h2>The database enforces tenancy, not the code</h2>
+    <p>The tenant comes from the token (<code>tid</code>) or the <code>x-tenant-id</code> header, never from a body or query parameter. On every request the principal's membership is reloaded from the database, so a removed user loses access immediately.</p>
+    <table class="stack">
+      <thead><tr><th>Access path</th><th>Runs as</th><th>Used for</th></tr></thead>
+      <tbody>
+        <tr><td><code>db.tenant(id, fn)</code></td><td><code>app_user</code> + <code>app.tenant_id</code></td><td>Everything tenant-owned; row-level security filters every row</td></tr>
+        <tr><td><code>db.system(fn)</code></td><td><code>app_system</code></td><td>Provisioning, queue claims and leases, webhook resolution, logins, readiness. Each call site is listed in the system design</td></tr>
+        <tr><td><code>db.admin(fn)</code></td><td>owner</td><td>Migration bookkeeping only</td></tr>
+      </tbody>
+    </table>
+    <p class="note" style="margin-top:1em">Foreign keys bypass RLS. Any id a client sends (workspace, user, connection) is selected under <code>db.tenant()</code> before it is stored; another tenant's id gets <code>404</code>.</p>
+  </div>
+</div></section>
+
+<section class="band" id="engine"><div class="wrap two">
+  <div>
+    <h2>Durable workflows on PostgreSQL</h2>
+    <p>Workflows are versioned JSON graphs edited on a React Flow canvas. Publishing compiles a graph into a pinned plan; a running instance keeps its version even after a new one is published. Expressions use a whitelist of functions, so tenants never run code.</p>
+    <ol class="steps">
+      <li>A trigger (manual, signed webhook, inbound e-mail, schedule) inserts the run and its first <code>work_items</code> row in one transaction.</li>
+      <li>Workers claim fairly, one item per tenant per round, with <code>FOR UPDATE SKIP LOCKED</code> and at most one live lease per run.</li>
+      <li>One heartbeat renews the batch's leases from claim time. An item whose lease was taken over stops before its next node.</li>
+      <li>Each node is checkpointed as running before its side effect, so a crashed worker resumes without repeating finished steps; the ledger stops repeats of the step that was running.</li>
+      <li>Human steps, timers and approvals park the run; the queue wakes it later.</li>
+    </ol>
+  </div>
+  <figure><img class="diagram" src="diagrams/09-workflow-execution.svg" alt="Workflow execution flow" loading="lazy"><figcaption>Workflow execution: trigger to checkpointed nodes.</figcaption></figure>
+</div></section>
+
+<section class="band" id="agents"><div class="wrap two">
+  <figure><img class="diagram" src="diagrams/08-agent-execution.svg" alt="Agent execution flow" loading="lazy"><figcaption>Agent run: harness, model gateway, tool gateway.</figcaption></figure>
+  <div>
+    <h2>Agents run in a harness the platform owns</h2>
+    <p>The agent harness (<code>packages/core/src/agent</code>) runs the loop with limits on iterations, tool calls, tokens and time. Tools are an allow-list per published agent version; sub-agent versions are pinned at publish.</p>
+    <p>The <b>model gateway</b> owns routing by tier, tenant allow-lists, budgets per tenant, workspace and run, fallback and a circuit breaker. Throttling is treated as back-pressure: it does not trip the breaker or escalate to the larger, costlier tier. A timeout cancels the Bedrock call.</p>
+    <p>Prompt injection is contained by construction, not detected: an agent reading an untrusted manifest still cannot act outside its tools, policy and approvals. The <b>Rule of Two</b> check refuses an agent that combines untrusted input, private data and ungated state changes, on publish and on draft runs.</p>
+  </div>
+</div></section>
+
+<section class="band" id="poc"><div class="wrap">
+  <h2>The proof of concept runs on a laptop, offline</h2>
+  <div class="two">
+    <div>
+      <p>Two seeded tenants share one instance: <b>Hanse Freight Forwarding</b> and <b>Northwind Retail</b>. The application code is the same as in AWS; environment variables pick the adapters.</p>
+      <h3>Demo 1: freight manifest verification</h3>
+      <p>A carrier posts a signed manifest. An AI step extracts it, rules compare it with the booking, and an agent investigates the discrepancy (18,200 kg booked, 19,700 kg on the manifest). An ops approver sees the evidence and the exact action; the platform then corrects the TMS once and e-mails the customer. A second manifest hides an instruction to cancel the shipment: the agent's attempt is blocked by policy.</p>
+      <h3>Demo 2: e-mail to ticket with a gated refund</h3>
+      <p>A customer e-mail becomes a ticket; a refund above an approver's limit (attribute-based) needs a manager. The frozen action executes exactly once.</p>
+    </div>
+    <figure><img class="diagram" src="diagrams/13-local-demo.svg" alt="Local demo topology" loading="lazy"><figcaption>Local stand-ins: PGlite, demo model, moto for Secrets Manager and S3.</figcaption></figure>
+  </div>
+  <h3 style="margin-top:1.2em">Run it</h3>
+  <div class="cmds">
+    <div class="cmd"><button class="copy" data-c="npm install && npm run demo">Copy</button><code>npm run demo</code><p>Seeded instance on localhost:8080; pick an identity.</p></div>
+    <div class="cmd"><button class="copy" data-c="npm test">Copy</button><code>npm test</code><p>All Vitest suites, about a minute.</p></div>
+    <div class="cmd"><button class="copy" data-c="npm run typecheck && npm run build && npm run synth">Copy</button><code>npm run synth</code><p>CDK synth; no AWS account needed.</p></div>
+    <div class="cmd"><button class="copy" data-c="npm run demo:aws">Copy</button><code>npm run demo:aws</code><p>Same, with AWS APIs on the moto emulator.</p></div>
+  </div>
+  <p style="margin-top:1em">The five-minute recording script is in <a href="DEMO.md">docs/DEMO.md</a>.</p>
+</div></section>
+
+<section class="band" id="code"><div class="wrap">
+  <h2>Where to start reading the code</h2>
+  <p>Four npm workspaces. <code>core</code> has no I/O, so the security decisions are unit-testable without a database.</p>
+  <div class="scroll">
+  <table class="stack">
+    <thead><tr><th>Read</th><th>File</th><th>What it shows</th></tr></thead>
+    <tbody id="codemap"></tbody>
+  </table>
+  </div>
+</div></section>
+
+<section class="band" id="status"><div class="wrap two">
+  <div>
+    <h2>What is proven, and what is not</h2>
+    <p>Built and tested locally: 144 tests cover tenant isolation, authorization, OIDC, failures and recovery, concurrency, governance controls, migrations and CDK assertions. <code>cdk synth</code> passes, and the demo flows were run in a browser.</p>
+    <p class="note"><b>Not deployed to AWS yet, not load-tested, and connectors are sandboxes.</b> AWS service facts in the docs are labelled by evidence and date.</p>
+  </div>
+  <div>
+    <h3>Open items</h3>
+    <table class="stack">
+      <thead><tr><th>Item</th><th>Why open</th></tr></thead>
+      <tbody>
+        <tr><td>Non-owner database login</td><td>Needs IAM database authentication designed and checked on Aurora</td></tr>
+        <tr><td>Workspace-level authorization</td><td>A product decision on roles</td></tr>
+        <tr><td>HTTPS from CloudFront to the ALB</td><td>Needs a domain and certificate</td></tr>
+        <tr><td>Budget reservation before model calls</td><td>Concurrent calls can overshoot a budget today</td></tr>
+        <tr><td>Worker concurrency slots</td><td>Workers scale on queue age; per-task slots come next</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div></section>
+</main>
+
+<footer class="band"><div class="wrap">Bosun. Design rationale: <a href="03-system-design.md">docs/03-system-design.md</a> · API: <a href="API.md">docs/API.md</a> · Deployment: <a href="DEPLOYMENT.md">docs/DEPLOYMENT.md</a></div></footer>
+
+<script>
+{
+  const files = [
+    ['1', 'packages/core/src/tools/gateway.ts', 'The governed path: resolve, decide, egress, approval, ledger reservation, execute, audit'],
+    ['2', 'packages/core/src/policy.ts', 'Cedar PDP, baseline rules, fail-closed evaluation'],
+    ['3', 'packages/api/src/db.ts', 'db.tenant, db.system and db.admin: how roles and tenant context are set'],
+    ['4', 'db/migrations/0002_rls.sql', 'Row-level security on every tenant table'],
+    ['5', 'packages/api/src/services/engine.ts', 'Durable engine: fair claim, leases, checkpoints, resume'],
+    ['6', 'packages/core/src/workflow/', 'Workflow model, validator, compiler, expressions, rules'],
+    ['7', 'packages/core/src/agent/', 'Agent harness and Rule of Two capability assessment'],
+    ['8', 'packages/core/src/model/gateway.ts', 'Model routing, budgets, fallback, circuit breaker'],
+    ['9', 'packages/api/src/http/server.ts', 'Fastify routes, auth, signed webhooks, health checks'],
+    ['10', 'packages/web/src/editor/', 'React Flow workflow canvas'],
+    ['11', 'packages/infra/lib/platform-stack.ts', 'CDK stack: network, ECS, Aurora, KMS, alarms'],
+    ['12', 'packages/api/test/isolation.test.ts', 'Cross-tenant tests at API, RLS, secrets and storage']
+  ];
+  const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  document.getElementById('codemap').innerHTML = files
+    .map(([n, f, w]) => `<tr><td data-l="Read">${n}</td><td data-l="File"><a href="../${esc(f)}"><code>${esc(f)}</code></a></td><td data-l="Shows">${esc(w)}</td></tr>`)
+    .join('');
+
+  for (const b of document.querySelectorAll('.copy')) {
+    b.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(b.dataset.c); b.textContent = 'Copied'; }
+      catch { b.textContent = 'Select the text'; }
+      setTimeout(() => (b.textContent = 'Copy'), 1500);
+    });
+  }
+
+  const stations = [
+    ['Agent proposes', 'tool call + input'],
+    ['Tool gateway', 'resolve action, risk'],
+    ['Cedar policy', 'allow / approve / deny', true],
+    ['Egress rules', 'destinations checked', true],
+    ['Approval', 'bound to actionHash'],
+    ['Ledger', 'pending row, once'],
+    ['Connector', 'tenant credential'],
+    ['Audit + usage', 'scrubbed, metered']
+  ];
+  const box = document.getElementById('route');
+  const s = box.querySelector('svg');
+  const draw = () => {
+    const W = s.clientWidth, H = s.clientHeight;
+    const vertical = W < 620;
+    box.style.minHeight = vertical ? '640px' : '300px';
+    const n = stations.length;
+    let out = '';
+    const pos = (i) => vertical
+      ? [56, 34 + i * ((s.clientHeight - 68) / (n - 1))]
+      : [40 + i * ((W - 80) / (n - 1)), H * 0.42];
+    const [x0, y0] = pos(0), [x1, y1] = pos(n - 1);
+    out += `<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" stroke="#7fd99a" stroke-width="10" stroke-linecap="round"/>`;
+    stations.forEach(([name, sub, spur], i) => {
+      const [x, y] = pos(i);
+      if (spur) {
+        out += vertical
+          ? `<line x1="${x}" y1="${y}" x2="${x - 30}" y2="${y + 22}" stroke="#ff6f59" stroke-width="5" stroke-linecap="round"/><circle cx="${x - 32}" cy="${y + 24}" r="5" fill="#ff6f59"/>`
+          : `<line x1="${x}" y1="${y}" x2="${x + 26}" y2="${y + 52}" stroke="#ff6f59" stroke-width="5" stroke-linecap="round"/><circle cx="${x + 27}" cy="${y + 55}" r="6" fill="#ff6f59"/><text x="${x + 38}" y="${y + 60}" fill="#ffb3a6" style="font-size:13px">refused</text>`;
+      }
+      out += `<circle cx="${x}" cy="${y}" r="13" fill="#00463c" stroke="#fff" stroke-width="4"/>`;
+      if (vertical) {
+        out += `<text x="${x + 28}" y="${y - 2}" fill="#fff" style="font-weight:600">${name}</text><text x="${x + 28}" y="${y + 17}" fill="#e6f5c8" style="font-size:13px">${sub}</text>`;
+      } else {
+        const up = i % 2 === 0;
+        const ty = up ? y - 50 : y + (spur ? 92 : 44);
+        out += `<text x="${x}" y="${ty}" text-anchor="middle" fill="#fff" style="font-weight:600">${name}</text><text x="${x}" y="${ty + 18}" text-anchor="middle" fill="#e6f5c8" style="font-size:13px">${W < 900 ? '' : sub}</text>`;
+      }
+    });
+    const path = vertical ? `M${x0},${y0} V${y1}` : `M${x0},${y0} H${x1}`;
+    out += `<circle class="token" r="7" fill="#e6f5c8"><animateMotion dur="7s" repeatCount="indefinite" path="${path}"/></circle>`;
+    s.innerHTML = out;
+  };
+  const routeObserver = new ResizeObserver(draw);
+  routeObserver.observe(box);
+}
+</script>
+</body>
+</html>

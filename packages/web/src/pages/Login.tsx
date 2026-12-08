@@ -22,7 +22,7 @@ function OidcLogin({ onLogin, error: initial }: { onLogin(): Promise<void>; erro
   const [error, setError] = useState<unknown>(initial);
   return (
     <div className="login">
-      <h1 style={{ marginBottom: 6 }}>Agentic Operations Platform</h1>
+      <h1 style={{ marginBottom: 6 }}>Bosun · Agentic Operations</h1>
       <p className="muted">Sign in with your organization account.</p>
       <ErrorBox error={error} />
       <button className="primary" style={{ marginTop: 16 }} onClick={() => onLogin().catch(setError)}>
@@ -40,7 +40,7 @@ function DevLogin() {
   for (const u of users.data ?? []) byTenant.set(u.tenantName, [...(byTenant.get(u.tenantName) ?? []), u]);
   return (
     <div className="login">
-      <h1 style={{ marginBottom: 6 }}>Agentic Operations Platform</h1>
+      <h1 style={{ marginBottom: 6 }}>Bosun · Agentic Operations</h1>
       <p className="muted">Local demo. Choose an identity; each organization is an isolated tenant. Roles are enforced by the API, not by this screen.</p>
       <ErrorBox error={error ?? users.error} />
       <div className="grid2" style={{ marginTop: 16 }}>
