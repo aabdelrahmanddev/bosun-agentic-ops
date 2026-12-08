@@ -1,0 +1,37 @@
+{
+  "name": "agentic-platform",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Enterprise multi-tenant AI agent and workflow automation platform: proof of concept (AWS-first).",
+  "workspaces": [
+    "packages/core",
+    "packages/api",
+    "packages/web",
+    "packages/infra"
+  ],
+  "scripts": {
+    "dev:api": "npm run dev -w @platform/api",
+    "dev:web": "npm run dev -w @platform/web",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "build": "npm run build --workspaces --if-present",
+    "db:migrate": "npm run migrate -w @platform/api",
+    "db:seed": "npm run seed -w @platform/api",
+    "synth": "npm run synth -w @platform/infra",
+    "demo": "node scripts/demo.mjs",
+    "demo:aws": "node scripts/demo.mjs --aws",
+    "demo:aws:inspect": "AWS_ENDPOINT_URL=http://127.0.0.1:4566 AWS_REGION=eu-central-1 AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test tsx packages/api/src/cli/local-aws.ts inspect",
+    "demo:aws:check": "AWS_ENDPOINT_URL=http://127.0.0.1:4566 AWS_REGION=eu-central-1 AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test tsx packages/api/src/cli/local-aws.ts check"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

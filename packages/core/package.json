@@ -1,0 +1,19 @@
+{
+  "name": "@platform/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Pure domain logic and ports: tenancy, RBAC, Cedar policy decisions, workflow model/validator/compiler/scheduler, agent harness, model and tool gateways.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@cedar-policy/cedar-wasm": "^4.15.0",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
+    "zod": "^4.6.7"
+  }
+}

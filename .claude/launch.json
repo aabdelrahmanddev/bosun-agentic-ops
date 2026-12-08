@@ -1,0 +1,23 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "platform",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["tsx", "packages/api/src/main.ts"],
+      "port": 8080
+    },
+    {
+      "name": "demo-aws",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "demo:aws"],
+      "port": 8080
+    },
+    {
+      "name": "demo-offline",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "demo"],
+      "port": 8080
+    }
+  ]
+}

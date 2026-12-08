@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.data/
+cdk.out/
+*.log
+.env
+.DS_Store
+coverage/
+.local-aws/
+*.zip
+CLAUDE.local.md
+.claude/settings.local.json
+__pycache__/

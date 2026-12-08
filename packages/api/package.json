@@ -1,0 +1,33 @@
+{
+  "name": "@platform/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Control plane API, workflow engine worker, tool gateway wiring, connectors and persistence (Postgres with row-level security).",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "start": "node dist/main.js",
+    "build": "node build.mjs",
+    "migrate": "tsx src/cli/migrate.ts",
+    "seed": "tsx src/cli/seed.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "migrate:prod": "node dist/migrate.js",
+    "provision": "tsx src/cli/provision.ts"
+  },
+  "dependencies": {
+    "@aws-sdk/client-bedrock-runtime": "^3.1186.0",
+    "@aws-sdk/client-s3": "^3.1186.0",
+    "@aws-sdk/client-secrets-manager": "^3.1186.0",
+    "@electric-sql/pglite": "^0.6.2",
+    "@fastify/cors": "^11.4.3",
+    "@platform/core": "*",
+    "fastify": "^5.12.8",
+    "jose": "^6.3.0",
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1",
+    "esbuild": "^0.28.2"
+  }
+}

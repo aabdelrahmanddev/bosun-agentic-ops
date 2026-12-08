@@ -1,0 +1,9 @@
+**/node_modules
+**/dist
+**/cdk.out
+.data
+.git
+.env
+*.log
+coverage
+docs

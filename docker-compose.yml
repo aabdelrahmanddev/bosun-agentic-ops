@@ -1,0 +1,56 @@
+# Local stack with real PostgreSQL (instead of the embedded PGlite used by `npm run dev:api` and the tests).
+#   docker compose up --build      → http://localhost:8080 (web app + API), demo tenants seeded
+# The API and the worker run as separate processes, as they do on ECS.
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: platform
+      POSTGRES_PASSWORD: platform-dev-only
+      POSTGRES_DB: platform
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U platform -d platform"]
+      interval: 5s
+      retries: 20
+
+  api:
+    build: .
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      NODE_ENV: development          # AUTH_MODE=dev is refused when NODE_ENV=production
+      ROLE: api
+      AUTH_MODE: dev
+      MODEL_PROVIDER: demo           # set to bedrock (+ AWS credentials and BEDROCK_* ids) to use Amazon Bedrock
+      DATABASE_URL: postgres://platform:platform-dev-only@postgres:5432/platform
+      JWT_SECRET: compose-dev-only-jwt-secret-0123456789abcdef
+      SECRETS_MASTER_KEY: compose-dev-only-master-key-0123456789abcdef
+      LOCAL_STORAGE_DIR: /data/objects
+      PUBLIC_BASE_URL: http://localhost:8080
+      SEED_DEMO: "true"
+    ports: ["8080:8080"]
+    volumes: [objects:/data/objects]
+
+  worker:
+    build: .
+    depends_on:
+      api: { condition: service_healthy }
+    environment:
+      NODE_ENV: development
+      ROLE: worker
+      AUTH_MODE: dev
+      MODEL_PROVIDER: demo
+      DATABASE_URL: postgres://platform:platform-dev-only@postgres:5432/platform
+      JWT_SECRET: compose-dev-only-jwt-secret-0123456789abcdef
+      SECRETS_MASTER_KEY: compose-dev-only-master-key-0123456789abcdef
+      LOCAL_STORAGE_DIR: /data/objects
+      AUTO_MIGRATE: "false"
+      SEED_DEMO: "false"
+    volumes: [objects:/data/objects]
+    healthcheck: { disable: true }
+
+volumes:
+  pgdata:
+  objects:
