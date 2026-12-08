@@ -15,7 +15,10 @@
       "Bash(git diff *)",
       "Bash(git log *)",
       "Bash(python3 docs/diagrams/build.py *)",
-      "Bash(bash .claude/skills/verify/scripts/affected.sh *)"
+      "Bash(bash .claude/skills/verify/scripts/affected.sh *)",
+      "Bash(npm run demo:api *)",
+      "Bash(node scripts/demo-api.mjs *)",
+      "Bash(bash .claude/skills/verify/scripts/doc-drift.sh *)"
     ],
     "ask": [
       "Bash(npm run deploy *)",
@@ -37,7 +40,11 @@
       {
         "matcher": "Edit|Write",
         "hooks": [
-          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/protect-files.sh", "timeout": 10 }
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/protect-files.sh",
+            "timeout": 10
+          }
         ]
       }
     ],
@@ -45,7 +52,11 @@
       {
         "matcher": "Edit|Write",
         "hooks": [
-          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/typecheck-edited.sh", "timeout": 120 }
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/typecheck-edited.sh",
+            "timeout": 120
+          }
         ]
       }
     ]

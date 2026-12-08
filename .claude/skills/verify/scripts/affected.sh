@@ -15,9 +15,10 @@ fi
 
 [ -z "$files" ] && { echo "No changes detected."; exit 0; }
 
-core=0 api=0 web=0 infra=0 mig=0 docs=0 diag=0 claude=0 http=0
+core=0 api=0 web=0 infra=0 mig=0 docs=0 diag=0 claude=0 http=0 demo=0 tests=0
 while IFS= read -r f; do
   case "$f" in
+    */test/*) tests=1; case "$f" in packages/core/*) core=1;; packages/api/*) api=1;; packages/infra/*) infra=1;; esac ;;
     packages/core/*) core=1 ;;
     packages/api/*) api=1 ;;
     packages/web/*) web=1 ;;
@@ -25,7 +26,8 @@ while IFS= read -r f; do
     db/migrations/*) mig=1; api=1 ;;
     docs/diagrams/*.py) diag=1 ;;
     .claude/*|CLAUDE.md) claude=1 ;;
-    packages/api/src/http/*) http=1; api=1 ;;
+    packages/api/src/http/*) http=1; api=1; demo=1 ;;
+    packages/api/src/seed/*|packages/api/src/services/*|scripts/demo*.mjs) api=1; demo=1 ;;
     docs/*|*.md) docs=1 ;;
   esac
 done <<< "$files"
@@ -42,7 +44,9 @@ echo; echo "Targeted checks:"
 [ $web = 1 ] && echo "  npx tsc -p packages/web/tsconfig.json && npm run build -w @platform/web"
 [ $infra = 1 ] && echo "  npx tsc -p packages/infra/tsconfig.json && npx vitest run packages/infra && npm run synth"
 [ $diag = 1 ] && echo "  python3 docs/diagrams/build.py --png"
-[ $docs = 1 ] && echo "  (docs) check edited links/anchors; update test counts in README + docs/04 if tests changed"
+[ $demo = 1 ] && echo "  demo smoke: npm run demo (fresh) then npm run demo:api -- --auto   (see the demo skill)"
+[ $tests = 1 ] || [ $docs = 1 ] && echo "  bash .claude/skills/verify/scripts/doc-drift.sh   (test counts in README, docs/04, walkthrough)"
+[ $docs = 1 ] && echo "  (docs) check edited links/anchors"
 echo; echo "Full gate before done:"
 echo "  npm run typecheck && npm test"
 exit 0

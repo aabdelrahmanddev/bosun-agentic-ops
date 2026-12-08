@@ -21,6 +21,7 @@
     "db:seed": "npm run seed -w @platform/api",
     "synth": "npm run synth -w @platform/infra",
     "demo": "node scripts/demo.mjs",
+    "demo:api": "node scripts/demo-api.mjs",
     "demo:aws": "node scripts/demo.mjs --aws",
     "demo:aws:inspect": "AWS_ENDPOINT_URL=http://127.0.0.1:4566 AWS_REGION=eu-central-1 AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test tsx packages/api/src/cli/local-aws.ts inspect",
     "demo:aws:check": "AWS_ENDPOINT_URL=http://127.0.0.1:4566 AWS_REGION=eu-central-1 AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test tsx packages/api/src/cli/local-aws.ts check"

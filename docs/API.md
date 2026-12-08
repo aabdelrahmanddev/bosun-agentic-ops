@@ -180,7 +180,7 @@ any approval, credential or external call; in *monitor* mode the call proceeds a
 | POST | `/hooks/:token` | `x-timestamp` (unix s), `x-signature` | any JSON object → `trigger.*` | `202 {runId}` |
 | POST | `/hooks/email/:token` | same | `{from, to, subject, text}` | `202 {runId}` |
 
-Signature: `x-signature = hex(HMAC_SHA256(signingSecret, "<x-timestamp>.<raw request body>"))`, timestamp within
+Signature: `x-signature = "sha256=" + hex(HMAC_SHA256(signingSecret, "<x-timestamp>.<raw request body>"))`, timestamp within
 ±300 s. The body must be `application/json` (other content types: `400`/`415`). A delivery whose signature was
 already accepted in the last hour is a replay: `409 CONFLICT "duplicate delivery"`; senders retrying after a timeout
 must re-sign with a new timestamp. Payloads are stored with known secret fields redacted. Node.js sender:
@@ -189,7 +189,7 @@ must re-sign with a new timestamp. Payloads are stored with known secret fields 
 import { createHmac } from 'node:crypto';
 const body = JSON.stringify(payload);
 const ts = Math.floor(Date.now() / 1000);
-const sig = createHmac('sha256', signingSecret).update(`${ts}.${body}`).digest('hex');
+const sig = 'sha256=' + createHmac('sha256', signingSecret).update(`${ts}.${body}`).digest('hex');
 await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-timestamp': String(ts), 'x-signature': sig }, body });
 ```
 

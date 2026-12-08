@@ -55,7 +55,13 @@ npm run demo
 
 `npm run demo` builds the web app and starts a fresh, seeded instance on http://localhost:8080, fully offline.
 `npm run demo:aws` runs the same app with Secrets Manager and S3 calls going to a local AWS emulator (moto server).
-**[docs/DEMO.md](docs/DEMO.md)** explains how everything runs locally and contains a 5-minute recording script.
+**[docs/DEMO.md](docs/DEMO.md)** explains how everything runs locally and contains the 5-minute presentation script.
+
+Both use cases through the HTTP API, one step per Enter, in a second terminal while the demo runs:
+
+```bash
+npm run demo:api
+```
 
 Open http://localhost:8080 and pick a demo identity:
 

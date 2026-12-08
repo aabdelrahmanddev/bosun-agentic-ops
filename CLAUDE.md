@@ -21,6 +21,7 @@ in `docs/adr/` — read the relevant ADR before changing a boundary it covers.
 - `npm run build` — API bundle (esbuild) + web (Vite)
 - `npm run synth` — `cdk synth` (no AWS account needed)
 - `npm run demo` — fresh seeded offline instance on http://localhost:8080 (PGlite + deterministic demo model)
+- `npm run demo:api` — presenter script for both use cases over HTTP (`-- --auto` = smoke test; needs a fresh demo)
 - `npm run dev:api` / `npm run dev:web` — API on :8080, Vite on :5173
 Definition of done for code changes: typecheck + affected tests green; touch infra → `npm run synth` and infra tests;
 touch web → `npm run build`. The `verify` skill runs the right set.
@@ -53,7 +54,7 @@ touch web → `npm run build`. The `verify` skill runs the right set.
 - Status claims about AWS services must be labelled by evidence (verified on an AWS page / prior knowledge) with a date.
 
 ## Project skills (in `.claude/skills/`)
-Platform: `verify` · `tenant-isolation` · `tool-gateway` · `workflow-node` · `cdk-infra` · `aws-diagrams`.
+Platform: `verify` · `demo` · `tenant-isolation` · `tool-gateway` · `workflow-node` · `cdk-infra` · `aws-diagrams`.
 Stack: `node-typescript` · `fastify-api` · `postgres` · `react-web` · `vitest-testing` · `docker-containers` ·
 `bedrock-models`. (No Terraform: IaC is CDK only.)
 General skills from `~/.claude/skills/`: `well-architected-review`, `system-design`, `adr`.

@@ -24,3 +24,23 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run synth
+
+  # The presenter demo doubles as an end-to-end test: both use cases over real HTTP against a fresh seeded instance.
+  demo-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Start a fresh demo instance
+        run: |
+          npm run demo > demo.log 2>&1 &
+      - name: Run both use cases through the API
+        run: npm run demo:api -- --auto
+      - name: Server log on failure
+        if: failure()
+        run: tail -100 demo.log
