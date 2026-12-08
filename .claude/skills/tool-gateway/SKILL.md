@@ -30,14 +30,15 @@ approval/ledger/credentials/side effects — keep the two in sync when you add a
    idempotency key doesn't re-execute, egress refused, policy store down → denied (fail closed).
 
 ## Gotchas
-- **Ledger is check-then-act (gap, 2026-12-08):** the ledger row is written after the connector returns, and both
-  `ApprovalService.decide` (API) and the engine's resume path execute approved calls — concurrent paths can run one
-  approval twice. Reserve first (insert a `pending` ledger row; conflict = in progress) or claim the approval with
-  `update … set status='executing' where status='approved'`.
+- **Ledger reservation (fixed 2026-12):** after the rate check the gateway calls `ledger.reserve()` (insert a
+  `pending` row; a conflict returns `CONFLICT`, retryable — "already executing"); `put()` completes only `pending`
+  rows; `release()` deletes the reservation on credential failure or a retryable connector error. A pending row older
+  than 5 min is taken over (crashed executor). Usage counts exclude `pending`. Keep this order when changing invoke.
 - Scrub connector **error** messages as well as outputs before they reach ledger, audit, traces or the model.
-- Publish-time controls (Rule of Two, review) are bypassed by draft agent runs and workflow test runs, and sub-agents
-  resolve the *current* published version — pin versions and carry run provenance (`triggerType`, call chain,
-  originating agent) into the principal so policies can require approval for agent-originated runs.
+- Provenance (fixed 2026-12): draft agent runs enforce the Rule of Two like publish; sub-agent versions are pinned at
+  publish (`agent_versions.sub_agent_versions`); `WorkflowRun` principals carry `triggerType` and `agentOriginated`,
+  and two baseline rules require approval for agent-originated destructive actions and for write/destructive effects
+  of test runs. New entry points that start runs must set these attributes.
 - Never pass credentials or secret refs to the model or into traces; the gateway reads them after authorization.
 - Approval must execute the *stored* call, not a re-generated one — changing input after approval must invalidate it
   (that's what `actionHash` is for). Two identical calls from two runs are two approvals.

@@ -30,7 +30,9 @@ const SECRET_KEY_RE = /(secret|token|password|passwd|api[_-]?key|authorization|c
 
 /** Removes anything that looks like a credential before data reaches logs, traces, audit or model context. */
 export function redactSecrets<T>(v: T, depth = 0): T {
-  if (depth > 12 || v === null || typeof v !== 'object') return v;
+  if (v === null || typeof v !== 'object') return v;
+  // Fail safe: structures deeper than we inspect are dropped, not passed through unredacted.
+  if (depth > 12) return '[TRUNCATED]' as unknown as T;
   if (Array.isArray(v)) return v.map((x) => redactSecrets(x, depth + 1)) as unknown as T;
   const out: Record<string, unknown> = {};
   for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
@@ -42,7 +44,8 @@ export function redactSecrets<T>(v: T, depth = 0): T {
 /** Value-based scrubbing: replaces any occurrence of a known secret value, whatever key it hides under. */
 export function scrubKnownSecrets<T>(v: T, secrets: string[], depth = 0): T {
   const needles = secrets.filter((s) => typeof s === 'string' && s.length >= 6);
-  if (!needles.length || depth > 12) return v;
+  if (!needles.length) return v;
+  if (depth > 12) return '[TRUNCATED]' as unknown as T;
   if (typeof v === 'string') {
     let s: string = v;
     for (const n of needles) s = s.split(n).join('[REDACTED]');

@@ -37,11 +37,12 @@ description: Work on LLM calls in this platform — the model gateway (routing, 
 - Prompt caching (where the model supports it) for long stable system prompts/tool lists cuts cost and latency.
 
 ## Known gaps (review 2026-12-08)
-- Throttling counts as a circuit-breaker failure in a process-wide breaker keyed by model, and `route()` always
-  appends the other tier — one tenant's burst can push every tenant on the task to the large model (~23× price).
-  Treat throttling as backpressure; make escalation explicit.
+- (fixed 2026-12) Throttling neither counts toward the breaker nor escalates to the other tier; the gateway timeout
+  aborts the SDK call (`abortSignal`), and the Bedrock client runs `maxAttempts: 1` so SDK retries don't multiply the
+  gateway's fallback chain. Providers must honour `opts.signal`.
 - Budget is checked, not reserved: concurrent calls can overshoot; timed-out calls are never metered.
-- IAM allows `amazon.nova-*` foundation models in any Region — restrict to EU Regions for residency (ADR-0022).
+- (fixed 2026-12) IAM allows foundation models only in `StageConfig.bedrockRegions` (EU list, prior knowledge —
+  verify against the inference-profile Region page before deploy) and only `eu.*` inference profiles.
 
 ## Gotchas
 - Converse `stopReason` `tool_use` vs `end_turn` vs `max_tokens`: a `max_tokens` stop mid tool call is a failure,

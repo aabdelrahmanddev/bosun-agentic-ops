@@ -1,11 +1,14 @@
 import { useCallback, useState } from 'react';
-import { NavLink, Outlet } from 'react-router-dom';
+import { Suspense } from 'react';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { ErrorBoundary } from '../components/ErrorBoundary';
 import { get } from '../api';
 import { usePoll } from '../components/ui';
 import { useSession } from '../state';
 
 export function Layout() {
   const { me, logout, switchTenant, workspaceId, setWorkspaceId, can } = useSession();
+  const location = useLocation();
   const [pending, setPending] = useState(0);
   const refreshPending = useCallback(() => {
     if (!can('approval:read')) return;
@@ -70,7 +73,11 @@ export function Layout() {
           </button>
         </header>
         <main className="content">
-          <Outlet />
+          <ErrorBoundary key={location.pathname}>
+            <Suspense fallback={<div className="muted">Loading…</div>}>
+              <Outlet />
+            </Suspense>
+          </ErrorBoundary>
         </main>
       </div>
     </div>

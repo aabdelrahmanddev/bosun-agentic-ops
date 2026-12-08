@@ -21,10 +21,10 @@ describe('migrations', () => {
     await writeFile(path.join(dir, '0001_a.sql'), 'create table a (id int);');
     expect(await migrate(real, dir)).toEqual(['0001_a.sql']);
     // A process that started before the other one committed: its view of schema_migrations is stale (empty).
-    const stale: Db = { ...real, kind: real.kind, tenant: real.tenant.bind(real), exec: real.exec.bind(real), close: real.close.bind(real), system: async () => [] as never };
+    const stale: Db = { ...real, kind: real.kind, tenant: real.tenant.bind(real), exec: real.exec.bind(real), close: real.close.bind(real), system: real.system.bind(real), admin: async () => [] as never };
     expect(await migrate(stale, dir)).toEqual([]);
     // the connection is usable afterwards (the failed transaction was rolled back)
-    expect(await real.system((q) => q.q('select count(*)::int as n from schema_migrations'))).toEqual([{ n: 1 }]);
+    expect(await real.admin((q) => q.q('select count(*)::int as n from schema_migrations'))).toEqual([{ n: 1 }]);
     await real.close();
   });
 
@@ -33,7 +33,7 @@ describe('migrations', () => {
     const dir = await mkdtemp(path.join(tmpdir(), 'mig-'));
     await writeFile(path.join(dir, '0001_bad.sql'), 'create table c (id int);\nselect * from does_not_exist;');
     await expect(migrate(db, dir)).rejects.toThrow(/does_not_exist/);
-    expect(await db.system((q) => q.q("select to_regclass('c') as t"))).toEqual([{ t: null }]);
+    expect(await db.admin((q) => q.q("select to_regclass('c') as t"))).toEqual([{ t: null }]);
     await db.close();
   });
 });

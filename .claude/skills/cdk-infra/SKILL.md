@@ -32,8 +32,9 @@ tests `test/platform-stack.test.ts` (synth both stages, `Template` assertions). 
 ## Known gaps (review 2026-12-08)
 - CloudFront → ALB is HTTP:80 guarded by an origin header secret; with real pilot data prefer VPC origins (internal
   ALB) or HTTPS to the ALB. Verify VPC-origin support in eu-central-1 before proposing it.
-- Worker scales on CPU only and has no health check; no queue-age metric/alarm exists (ADR-0005's trigger can't fire).
-- `/healthz` (DB query) is both the ECS container check and the ALB check, and is public through CloudFront.
+- (fixed 2026-12) Worker has a container health check (loopback `/healthz` fed by claim liveness), emits
+  `AgenticPlatform/QueueAgeSeconds` (EMF), alarms on it and scales out on it; `/healthz` is shallow, `/readyz` checks
+  the DB. Remaining: worker concurrency is still a fixed batch per tick, not slots.
 
 ## Gotchas
 - Inspect the synthesized template, not just the TS: `npx cdk synth -c stage=prod -o <scratch dir>` keeps the repo

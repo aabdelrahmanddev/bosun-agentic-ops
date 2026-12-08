@@ -24,12 +24,14 @@ app.post('/api/things/:id/archive', async (req) => {
 - Validate with the local `parse()` helper (Zod `safeParse` → `VALIDATION_FAILED` 400 with field paths). Use
   `.strict()` on bodies that feed policies or tool inputs so unknown fields can't slip through.
 - Errors: throw `PlatformError`; the global `setErrorHandler` maps code → status, sets `retry-after`, and logs 5xx.
-  Don't `reply.status(...).send({error})` by hand. Gap: non-`PlatformError` messages (raw Postgres errors) are
-  returned to clients on 500 — return a generic message and log the detail.
-- Member/role routes: the caller must be able to grant the target's *current* role, not just the new one (an admin
-  must not demote an owner), keep ≥ 1 active owner, and no self-edits of role or approval limits.
-- Mutations that create engine work call `kick()` — note this currently runs engine steps inside API tasks too
-  (only the poll loop is gated by `ROLE`), which contradicts ADR-0028; don't add more work on that path.
+  Don't `reply.status(...).send({error})` by hand. Non-`PlatformError` 5xx return `{code:'INTERNAL', message:'internal
+  error'}`; the detail is only logged.
+- Member/role routes (enforced in `TenantService.updateMember`): the caller must be able to grant the target's
+  *current* role, ≥ 1 active owner stays, no self-edits. Keep these when adding member routes.
+- Mutations that create engine work call `kick()`; it runs only when `buildServer(p, { runsWorker })` is true
+  (`ROLE=all`), so API-only tasks never run engine steps (ADR-0028).
+- Health: `/healthz` is shallow liveness (ALB + container checks); `/readyz` checks the DB. Webhooks need JSON and
+  reject a replayed signature with 409.
 - Tests: add cases to the matching `packages/api/test/*.test.ts` via `ctx.as(tenant, user, method, url, body)`;
   include an unauthorized role, a cross-tenant attempt (→ 404, in `isolation.test.ts`), and invalid input (→ 400).
 

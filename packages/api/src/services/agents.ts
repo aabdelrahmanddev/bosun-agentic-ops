@@ -13,7 +13,7 @@ import {
   type UserPrincipal,
 } from '@platform/core';
 import { CONNECTOR_MAP } from '../connectors/catalog';
-import { camel, camelAll, j, type Row } from '../db';
+import { camel, camelAll, j, type Q, type Row } from '../db';
 import type { Platform } from '../platform';
 import { uuidFrom } from './infra';
 
@@ -61,6 +61,8 @@ export interface AgentExecution {
   depth?: number;
   callChain?: string[];
   correlationId?: string;
+  /** sub-agent versions pinned when this version was published (absent for drafts: current published versions) */
+  subAgentVersions?: Record<string, number>;
 }
 
 const OK = (output: unknown): ToolResult => ({
@@ -135,6 +137,21 @@ export class AgentService {
     });
   }
 
+  /**
+   * Rule of Two (ADR-0037): untrusted input + private data + ungated state change in one agent. Checked when
+   * publishing and before a draft runs interactively (a draft run has the same tools and side effects).
+   */
+  private async enforceRuleOfTwo(q: Q, principal: UserPrincipal, id: string, spec: AgentSpec, rules: Awaited<ReturnType<Platform['policies']['rules']>>, phase: 'publish' | 'draft_run') {
+    const governance = await this.p.controls.settingsQ(q);
+    const capabilities = governance.capabilityPolicy === 'off' ? null : await this.p.controls.capabilities(q, principal.tenantId, id, spec, rules);
+    if (capabilities && !capabilities.ruleOfTwo && governance.capabilityPolicy === 'enforce') {
+      await this.p.audit.record(q, { tenantId: principal.tenantId, actorType: 'user', actorId: principal.userId, action: phase === 'publish' ? 'agent.publish_refused' : 'agent.draft_run_refused', resourceType: 'agent', resourceId: id, outcome: 'denied', details: { capabilities } });
+      const what = phase === 'publish' ? 'Publishing' : 'Running this draft';
+      throw new PlatformError('POLICY_DENIED', `${what} refused by the Rule of Two policy: ${capabilities.summary}`, { details: { capabilities } });
+    }
+    return capabilities;
+  }
+
   /** Publishing snapshots the draft into an immutable version after validating every reference it makes. */
   async publish(principal: UserPrincipal, id: string, changelog = '', specOverride?: AgentSpec) {
     // Policy rules are read before the transaction: the Rule of Two check evaluates them on this connection.
@@ -154,26 +171,22 @@ export class AgentService {
         const w = await q.one('select published_version, callable_by_agents from workflows where id = $1', [wid]);
         if (!w?.published_version || !w.callable_by_agents) problems.push(`workflow tool ${wid} must be published and marked callable by agents`);
       }
+      const subAgentVersions: Record<string, number> = {};
       for (const sid of spec.subAgents) {
         if (sid === id) problems.push('an agent cannot delegate to itself');
         const s = await q.one('select published_version, status from agents where id = $1', [sid]);
         if (!s?.published_version) problems.push(`sub-agent ${sid} must be published`);
         else if (s.status === 'deprecated') problems.push(`sub-agent ${sid} is deprecated`);
+        else subAgentVersions[sid] = s.published_version;
       }
       if (problems.length) throw new PlatformError('VALIDATION_FAILED', problems.join('; '), { details: problems });
-      // Rule of Two (ADR-0037): untrusted input + private data + ungated state change in one agent.
-      const governance = await this.p.controls.settingsQ(q);
-      const capabilities = governance.capabilityPolicy === 'off' ? null : await this.p.controls.capabilities(q, principal.tenantId, id, spec, rules);
-      if (capabilities && !capabilities.ruleOfTwo && governance.capabilityPolicy === 'enforce') {
-        await this.p.audit.record(q, { tenantId: principal.tenantId, actorType: 'user', actorId: principal.userId, action: 'agent.publish_refused', resourceType: 'agent', resourceId: id, outcome: 'denied', details: { capabilities } });
-        throw new PlatformError('POLICY_DENIED', `Publishing refused by the Rule of Two policy: ${capabilities.summary}`, { details: { capabilities } });
-      }
+      const capabilities = await this.enforceRuleOfTwo(q, principal, id, spec, rules, 'publish');
       const version = (a.published_version ?? 0) + 1;
       const last = await q.one('select max(version)::int as v from agent_versions where agent_id = $1', [id]);
       const next = Math.max(version, (last?.v ?? 0) + 1);
       const v = await q.one(
-        `insert into agent_versions (tenant_id, agent_id, version, spec, spec_hash, changelog, created_by) values ($1, $2, $3, $4::jsonb, $5, $6, $7) returning id, version, created_at`,
-        [principal.tenantId, id, next, j(spec), hashOf(spec), changelog, principal.userId],
+        `insert into agent_versions (tenant_id, agent_id, version, spec, spec_hash, changelog, created_by, sub_agent_versions) values ($1, $2, $3, $4::jsonb, $5, $6, $7, $8::jsonb) returning id, version, created_at`,
+        [principal.tenantId, id, next, j(spec), hashOf(spec), changelog, principal.userId, j(subAgentVersions)],
       );
       await q.q(`update agents set published_version = $2, status = 'published', updated_at = $3 where id = $1`, [id, next, this.p.clock.now()]);
       await this.p.audit.record(q, {
@@ -290,9 +303,16 @@ export class AgentService {
       if (!a) throw new PlatformError('NOT_FOUND', 'agent not found');
       const v = version ?? a.published_version;
       if (!v) throw new PlatformError('CONFLICT', 'agent has no published version');
-      const row = await q.one('select id, version, spec from agent_versions where agent_id = $1 and version = $2', [agentId, v]);
+      const row = await q.one('select id, version, spec, sub_agent_versions from agent_versions where agent_id = $1 and version = $2', [agentId, v]);
       if (!row) throw new PlatformError('NOT_FOUND', `agent version ${v} not found`);
-      return { agentId, workspaceId: a.workspace_id as string, agentVersionId: row.id as string, version: row.version as number, spec: this.parseSpec(row.spec) };
+      return {
+        agentId,
+        workspaceId: a.workspace_id as string,
+        agentVersionId: row.id as string,
+        version: row.version as number,
+        spec: this.parseSpec(row.spec),
+        subAgentVersions: (row.sub_agent_versions ?? {}) as Record<string, number>,
+      };
     });
   }
 
@@ -302,9 +322,16 @@ export class AgentService {
     if (!a) throw new PlatformError('NOT_FOUND', 'agent not found');
     assertCan(principal, 'agent:run', a.workspace_id);
     if (a.status === 'deprecated' && !opts.draft) throw new PlatformError('CONFLICT', 'agent is deprecated: publish a new version to reactivate it');
-    const target = opts.draft
-      ? { agentId: id, workspaceId: a.workspace_id, agentVersionId: null, version: 0, spec: this.parseSpec(a.draft_spec) }
-      : await this.loadVersion(principal.tenantId, id, opts.version);
+    let target: Pick<AgentExecution, 'agentId' | 'workspaceId' | 'agentVersionId' | 'version' | 'spec' | 'subAgentVersions'>;
+    if (opts.draft) {
+      const spec = this.parseSpec(a.draft_spec);
+      // A draft run has real tools: refuse what publishing would refuse.
+      const rules = await this.p.policies.rules(principal.tenantId);
+      await this.p.db.tenant(principal.tenantId, (q) => this.enforceRuleOfTwo(q, principal, id, spec, rules, 'draft_run'));
+      target = { agentId: id, workspaceId: a.workspace_id, agentVersionId: null, version: 0, spec };
+    } else {
+      target = await this.loadVersion(principal.tenantId, id, opts.version);
+    }
     const runKey = newId();
     return this.execute({ tenantId: principal.tenantId, ...target, input, runKey, startedBy: principal.userId, correlationId: runKey });
   }
@@ -393,7 +420,7 @@ export class AgentService {
       }
       const subId = tool.toolRef.slice('agent:'.length);
       if (callChain.includes(`agent:${subId}`)) return { status: 'denied', reason: 'recursive agent delegation blocked' };
-      const sub = await this.loadVersion(tenantId, subId);
+      const sub = await this.loadVersion(tenantId, subId, x.subAgentVersions?.[subId]);
       const r = await this.execute({ ...x, ...sub, input, runKey: `${x.runKey}:${key}`, depth: depth + 1, callChain });
       return r.result.status === 'completed'
         ? OK(r.result.output)

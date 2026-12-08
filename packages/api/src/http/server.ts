@@ -10,6 +10,7 @@ import {
   isUuid,
   nodeCatalog,
   permissionsFor,
+  sha256,
   toErrorInfo,
   type PolicyEffect,
   type UserPrincipal,
@@ -41,9 +42,16 @@ export function signWebhook(secret: string, timestamp: number, rawBody: string) 
   return `sha256=${createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex')}`;
 }
 
-export async function buildServer(p: Platform, opts: { logger?: boolean; webDist?: string } = {}): Promise<FastifyInstance> {
+/** Content types served inline-safe from /api/documents; anything else is sent as application/octet-stream. */
+const DOCUMENT_TYPES = new Set(['application/pdf', 'application/json', 'text/plain', 'text/csv', 'image/png', 'image/jpeg']);
+
+export async function buildServer(
+  p: Platform,
+  opts: { logger?: boolean; webDist?: string; /** false for ROLE=api: engine steps run only in worker processes (ADR-0028) */ runsWorker?: boolean } = {},
+): Promise<FastifyInstance> {
   const app = Fastify({ logger: opts.logger ? { level: process.env.LOG_LEVEL ?? 'info', redact: ['req.headers.authorization', 'req.headers["x-signature"]'] } : false, bodyLimit: 2 * 1024 * 1024 });
-  await app.register(cors, { origin: process.env.CORS_ORIGIN?.split(',') ?? true });
+  // Explicit allow-list in production; reflecting any origin is only acceptable for local development.
+  await app.register(cors, { origin: process.env.CORS_ORIGIN?.split(',') ?? (process.env.NODE_ENV === 'production' ? false : true) });
 
   // Keep the raw body: webhook signatures are computed over the exact bytes received.
   app.addContentTypeParser('application/json', { parseAs: 'string' }, (req, body, done) => {
@@ -59,6 +67,11 @@ export async function buildServer(p: Platform, opts: { logger?: boolean; webDist
     const info = toErrorInfo(err);
     const status = err instanceof PlatformError ? err.status : (err as { statusCode?: number }).statusCode ?? 500;
     if (status >= 500) req.log?.error({ err }, 'request failed');
+    // Unexpected errors (database, SDK, bugs) never reach clients verbatim: their text can reveal schema,
+    // constraint names or whether another tenant's id exists.
+    if (!(err instanceof PlatformError) && status >= 500) {
+      return reply.status(status).send({ error: { code: 'INTERNAL', message: 'internal error' } });
+    }
     const retryAfter = (info.details as { retryAfterSeconds?: number } | undefined)?.retryAfterSeconds;
     if (retryAfter) reply.header('retry-after', String(retryAfter));
     reply.status(status).send({ error: { code: err instanceof PlatformError ? info.code : status === 400 ? 'BAD_REQUEST' : info.code, message: info.message, details: info.details } });
@@ -66,14 +79,18 @@ export async function buildServer(p: Platform, opts: { logger?: boolean; webDist
 
   const auth = (req: FastifyRequest): Promise<UserPrincipal> => p.auth.authenticate(req.headers.authorization, req.headers['x-tenant-id'] as string | undefined);
   const kick = <T>(v: T): T => {
-    p.engine.kick();
+    if (opts.runsWorker !== false) p.engine.kick();
     return v;
   };
 
   // ------------------------------------------------------------------------------------------ public
-  app.get('/healthz', async () => {
+  // Liveness: process only. ECS and the ALB use it, so it must not depend on the database — otherwise a short
+  // database blip marks every task unhealthy and ECS replaces the whole fleet at once.
+  app.get('/healthz', async () => ({ ok: true }));
+  // Readiness / diagnostics: database reachable. Not routed through CloudFront.
+  app.get('/readyz', async () => {
     await p.db.system((q) => q.one('select 1'));
-    return { ok: true, db: p.db.kind, modelProvider: p.config.modelProvider, authMode: p.config.authMode };
+    return { ok: true, db: p.db.kind };
   });
 
   app.get('/api/meta', async () => {
@@ -121,6 +138,9 @@ export async function buildServer(p: Platform, opts: { logger?: boolean; webDist
   // Inbound webhooks and email (signed). Tenant is derived from the endpoint token, never from the payload.
   const ingest = async (req: FastifyRequest, kind: 'webhook' | 'email') => {
     const token = (req.params as { token: string }).token;
+    // The signature covers the exact bytes received; only the JSON parser keeps them (req.rawBody). Any other
+    // content type would be verified against an empty body, so it is refused before anything else.
+    if (req.rawBody === undefined) throw new PlatformError('BAD_REQUEST', 'webhooks must be sent as application/json');
     const ep = await p.workflows.resolveEndpoint(token, kind);
     if (!ep) throw new PlatformError('NOT_FOUND', 'unknown endpoint');
     const ts = Number(req.headers['x-timestamp']);
@@ -133,6 +153,12 @@ export async function buildServer(p: Platform, opts: { logger?: boolean; webDist
       await p.audit.recordTx({ tenantId: ep.tenant_id, actorType: 'system', actorId: kind, action: 'endpoint.rejected', resourceType: 'workflow', resourceId: ep.workflow_id, outcome: 'denied', details: { reason: 'bad signature' } });
       throw new PlatformError('UNAUTHENTICATED', 'invalid signature');
     }
+    // Replay protection inside the 5-minute window: a signature (timestamp + body) is accepted once.
+    const fresh = await p.db.tenant(ep.tenant_id, (q) =>
+      q.one('insert into webhook_deliveries (tenant_id, endpoint_kind, signature_hash, received_at) values ($1, $2, $3, $4) on conflict do nothing returning 1 as ok', [ep.tenant_id, kind, sha256(sig), p.clock.now()]),
+    );
+    if (!fresh) throw new PlatformError('CONFLICT', 'duplicate delivery');
+    await p.db.tenant(ep.tenant_id, (q) => q.q('delete from webhook_deliveries where received_at < $1', [new Date(p.clock.now().getTime() - 3_600_000)]));
     const r = await p.engine.startRun({
       tenantId: ep.tenant_id,
       workflowId: ep.workflow_id,
@@ -283,7 +309,16 @@ export async function buildServer(p: Platform, opts: { logger?: boolean; webDist
     const P = await auth(req);
     assertCan(P, 'policy:manage');
     const b = parse(
-      z.object({ name: z.string().min(2).max(120), description: z.string().max(500).optional(), effect: z.enum(['allow', 'require_approval', 'deny']), cedar: z.string().max(5000).optional(), template: z.any().optional() }),
+      z.object({ name: z.string().min(2).max(120), description: z.string().max(500).optional(), effect: z.enum(['allow', 'require_approval', 'deny']), cedar: z.string().max(5000).optional(), template: z
+          .object({
+            principalType: z.enum(['Any', 'User', 'Agent', 'WorkflowRun']),
+            action: z.string().max(200),
+            field: z.string().max(100).optional(),
+            operator: z.enum(['>', '>=', '<', '<=', '==', '!=', 'has']).optional(),
+            value: z.union([z.number(), z.string().max(500), z.boolean()]).optional(),
+          })
+          .strict()
+          .optional() }),
       req.body,
     );
     return p.db.tenant(P.tenantId, (q) => p.policies.create(q, P.tenantId, P.userId, { ...b, effect: b.effect as PolicyEffect }));
@@ -352,7 +387,11 @@ export async function buildServer(p: Platform, opts: { logger?: boolean; webDist
     const doc = await p.db.tenant(P.tenantId, (q) => q.one('select storage_key, content_type, filename from documents where id = $1', [id(req)]));
     if (!doc) throw new PlatformError('NOT_FOUND', 'document not found');
     const body = await p.storage.get(P.tenantId, doc.storage_key);
-    return reply.header('content-type', doc.content_type).header('content-disposition', `inline; filename="${doc.filename}"`).send(body);
+    // Stored content types can come from workflow templates: serve only an allow-list, always as a download,
+    // so a document can never execute as HTML/JS in the app's origin.
+    const type = DOCUMENT_TYPES.has(String(doc.content_type)) ? doc.content_type : 'application/octet-stream';
+    const filename = String(doc.filename).replace(/[^\w.\- ]/g, '_');
+    return reply.header('content-type', type).header('x-content-type-options', 'nosniff').header('content-disposition', `attachment; filename="${filename}"`).send(body);
   });
   app.get('/api/usage', async (req) => {
     const P = await auth(req);

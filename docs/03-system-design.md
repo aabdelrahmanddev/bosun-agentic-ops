@@ -1747,7 +1747,11 @@ services update.
 
 ## 16. System-role database call sites
 
-RLS is bypassed only through `db.system()` (owner role). The complete list, reviewed as a unit:
+RLS is bypassed only through `db.system()`. It runs as the `app_system` role (migration 0004): not the table owner and
+not a superuser, with `platform_system` RLS policies that admit it to every tenant table, no `UPDATE`/`DELETE` on
+`audit_events` and `usage_events`, and no DDL. Migration bookkeeping uses `db.admin()` (owner, no role switch). The
+remaining exposure is that the runtime login can still `RESET ROLE`: a separate non-owner login (IAM DB auth) is the
+follow-up. The complete list, reviewed as a unit:
 
 | Call site | Why it cannot be tenant-scoped |
 |---|---|
@@ -1756,6 +1760,9 @@ RLS is bypassed only through `db.system()` (owner role). The complete list, revi
 | `TenantService.acceptInvitation` | looks up an invitation by token hash before the tenant is known |
 | `WorkflowService.resolveEndpoint` | maps a webhook token to its tenant |
 | `WorkflowEngine.tick` (claim) | fair claim across tenants; processing then switches to `db.tenant()` |
+| `WorkflowEngine.tick` (lease heartbeat) | renews the leases of the claimed batch (`lease_owner` = this worker); ids lost to a takeover fence the item |
+| `WorkflowEngine.queueStats` | backlog depth and oldest-item age across tenants for the `QueueAgeSeconds` metric; counts only |
+| `GET /readyz` | `select 1` readiness probe, no tenant data |
 | `migrate`, `syncConnectorRegistry`, seed | schema and global catalog |
 | `GET /api/auth/dev-users` | dev only, refused in OIDC mode |
 

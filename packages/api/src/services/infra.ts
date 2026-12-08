@@ -85,8 +85,8 @@ export class LocalSecretStore implements SecretStore {
 
 /**
  * Production store: AWS Secrets Manager, one secret per connection under a tenant path, tagged TenantId.
- * The task role can only read secrets whose TenantId tag matches the session tag of the tenant-scoped
- * session (ABAC), and pool-tier secrets are encrypted with a CMK using encryption context { tenantId }.
+ * IAM (CDK grantRuntime) only requires that a TenantId tag exists on the secret; the per-tenant check is the
+ * exact name-prefix check in get(). Per-tenant ABAC (tag must equal a session tag) is a Phase 2 item.
  */
 export class AwsSecretsManagerStore implements SecretStore {
   private readonly cache = new Map<string, { v: Record<string, string>; exp: number }>();
@@ -106,7 +106,10 @@ export class AwsSecretsManagerStore implements SecretStore {
 
   async get(tenantId: string, ref: string): Promise<Record<string, string>> {
     const arn = ref.replace(/^aws:/, '');
-    if (!arn.includes(`/tenants/${tenantId}/`)) throw new PlatformError('FORBIDDEN', 'credential does not belong to tenant');
+    // Exact ownership check on the secret *name* (the part after ":secret:"), not a substring of the whole ARN:
+    // the name must start with this store's prefix and this tenant's path.
+    const name = /^arn:aws[a-z-]*:secretsmanager:[^:]+:\d{12}:secret:(.+)$/.exec(arn)?.[1];
+    if (!name || !name.startsWith(`${this.prefix}/tenants/${tenantId}/`)) throw new PlatformError('FORBIDDEN', 'credential does not belong to tenant');
     const hit = this.cache.get(arn);
     if (hit && hit.exp > Date.now()) return hit.v;
     const res = await this.client.send(new GetSecretValueCommand({ SecretId: arn }));

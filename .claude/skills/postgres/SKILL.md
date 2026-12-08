@@ -45,10 +45,10 @@ migration. As of 2026-12-08 it reports 13 FK columns without an index (e.g. `wor
 - `db.tenant`/`db.system` each run one transaction; keep them short — no model or HTTP calls inside a transaction.
 - Work queue: claim with `for update skip locked` + lease (`lease_until`, `lease_owner`) as `services/engine.ts`
   does; renew leases for long steps; reclaim expired leases; fair claim per tenant (ADR-0018).
-- **Known gap (review 2026-12-08):** the engine claims up to 8 items with one 60 s lease, then processes them
-  serially and starts each heartbeat only when its turn comes; state writes don't check lease owner. Long steps let
-  a second worker take the same run. Any change to claiming must keep per-item leases alive from claim time and
-  fence state writes (`where id = $1 and lease_owner = $2` / version CAS).
+- Leases (fixed 2026-12): one heartbeat renews the whole claimed batch from claim time
+  (`… where id = any($1) and lease_owner = $2 returning id`); ids not returned are *lost* and `processRun` checks
+  `owned()` before each node, so a taken-over item stops without writing. Keep both when changing claiming.
+  Remaining: state writes are fenced by that check, not by a version CAS in the same statement.
 - Optimistic concurrency with a `version` column for definitions edited concurrently; return 409 on conflict.
 - Outbox: write the event in the same transaction as the state change (ADR-0005); consumers dedupe by id.
 - Set `statement_timeout`/`lock_timeout` for migrations and long admin queries so they can't block the app.

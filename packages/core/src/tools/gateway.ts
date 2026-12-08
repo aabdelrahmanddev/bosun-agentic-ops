@@ -25,7 +25,8 @@ export interface LedgerEntry {
   toolRef: string;
   connectionId: string;
   inputHash: string;
-  status: 'succeeded' | 'failed';
+  /** pending = reserved before execution (another invocation with this key is in flight) */
+  status: 'pending' | 'succeeded' | 'failed';
   output?: unknown;
   error?: { code: string; message: string };
   decision?: PolicyDecision;
@@ -58,7 +59,16 @@ export interface ToolGatewayDeps {
   };
   ledger: {
     get(tenantId: string, idempotencyKey: string): Promise<LedgerEntry | null>;
+    /**
+     * Atomically reserves the key before anything executes (insert a pending entry). Returns false when another
+     * invocation holds it, so concurrent paths (API approval decision + engine resume, retries) never both execute.
+     * Implementations may let a stale reservation (crashed executor) be taken over after a timeout.
+     */
+    reserve(entry: Omit<LedgerEntry, 'status' | 'output' | 'error' | 'durationMs'>): Promise<boolean>;
+    /** Completes a reservation (pending → succeeded/failed). */
     put(entry: LedgerEntry): Promise<void>;
+    /** Drops a reservation when nothing was executed (credentials unavailable, retryable failure before effect). */
+    release(tenantId: string, idempotencyKey: string): Promise<void>;
   };
   /** Credential broker: returns short-lived/decrypted credentials for one call; never persisted by the gateway. */
   credentials(tenantId: string, secretRef: string | null): Promise<Record<string, string>>;
@@ -243,11 +253,13 @@ export class ToolGateway {
       }
     }
 
+    const inFlight = (): ToolResult => ({ status: 'error', code: 'CONFLICT', message: 'the same action is already executing', retryable: true });
     const prior = await this.deps.ledger.get(call.tenantId, idempotencyKey);
     if (prior) {
       if (prior.inputHash !== hash) {
         return { status: 'error', code: 'CONFLICT', message: 'idempotency key reused with a different request', retryable: false };
       }
+      if (prior.status === 'pending') return inFlight();
       if (prior.status === 'succeeded') {
         return { status: 'ok', output: prior.output, invocationId: idempotencyKey, replayed: true, decision };
       }
@@ -258,6 +270,11 @@ export class ToolGateway {
       return { status: 'error', code: 'QUOTA_EXCEEDED', message: `rate limit for ${call.toolRef}`, retryable: true };
     }
 
+    // Reserve before reading credentials or executing: check-then-act on the ledger alone lets two concurrent
+    // invocations with the same key both run the side effect.
+    const reserved = await this.deps.ledger.reserve({ tenantId: call.tenantId, idempotencyKey, toolRef: call.toolRef, connectionId: tool.connection.id, inputHash: hash, decision, principal: actor });
+    if (!reserved) return inFlight();
+
     // Credentials are fetched for this call only. If the secret store fails, nothing is sent and no ledger entry is
     // written, so the call can still execute on a later retry once the store is back (fail closed, not failed forever).
     let credential: Record<string, string>;
@@ -266,6 +283,7 @@ export class ToolGateway {
     } catch (e) {
       const permanent = e instanceof PlatformError && (e.code === 'NOT_FOUND' || e.code === 'FORBIDDEN');
       const message = `credentials unavailable, call not executed: ${(e as Error).message}`;
+      await this.deps.ledger.release(call.tenantId, idempotencyKey);
       await audit('tool.failed', 'error', { toolRef: call.toolRef, code: 'CREDENTIALS_UNAVAILABLE', message, retryable: !permanent }, tool.connection.id);
       return { status: 'error', code: 'TOOL_FAILED', message, retryable: !permanent };
     }
@@ -282,7 +300,8 @@ export class ToolGateway {
     } catch (e) {
       const retryable = e instanceof ConnectorError ? e.retryable : false;
       const code = e instanceof ConnectorError ? e.code : 'TOOL_FAILED';
-      const message = (e as Error).message;
+      // Connector errors can echo request details; scrub credential values before ledger, audit, traces or the model.
+      const message = scrubKnownSecrets((e as Error).message, secretValues);
       const durationMs = this.now() - started;
       if (!retryable) {
         await this.deps.ledger.put({
@@ -298,6 +317,9 @@ export class ToolGateway {
           durationMs,
         });
         if (approvalId) await this.deps.approvals.markExecuted(call.tenantId, approvalId, { ok: false, error: message });
+      } else {
+        // Retryable: treated as not executed, so the next attempt may run it (connectors receive the idempotency key).
+        await this.deps.ledger.release(call.tenantId, idempotencyKey);
       }
       await audit('tool.failed', 'error', { toolRef: call.toolRef, code, message, retryable }, tool.connection.id);
       await this.deps.usage({ tenantId: call.tenantId, toolRef: call.toolRef, call, durationMs, status: 'error' });
@@ -308,6 +330,8 @@ export class ToolGateway {
     if (tool.action.outputSchema) {
       const outCheck = validateJsonSchema(tool.action.outputSchema, safeOutput);
       if (!outCheck.ok) {
+        // The effect happened: record it as failed so a retry can never execute it a second time.
+        await this.deps.ledger.put({ tenantId: call.tenantId, idempotencyKey, toolRef: call.toolRef, connectionId: tool.connection.id, inputHash: hash, status: 'failed', error: { code: 'OUTPUT_INVALID', message: outCheck.errors.join('; ') }, decision, principal: actor, durationMs: this.now() - started });
         await audit('tool.failed', 'error', { toolRef: call.toolRef, code: 'OUTPUT_INVALID', errors: outCheck.errors }, tool.connection.id);
         return { status: 'error', code: 'OUTPUT_INVALID', message: `connector returned invalid output: ${outCheck.errors.join('; ')}`, retryable: false };
       }

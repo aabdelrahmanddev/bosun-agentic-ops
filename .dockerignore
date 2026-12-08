@@ -7,3 +7,8 @@
 *.log
 coverage
 docs
+.env.*
+!.env.example
+.local-aws
+.claude
+*.zip

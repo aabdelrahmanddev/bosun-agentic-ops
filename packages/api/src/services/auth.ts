@@ -39,6 +39,7 @@ export class AuthService {
       ({ payload } = await jwtVerify(token, this.key, {
         issuer: 'agentic-platform',
         audience: 'agentic-platform-api',
+        algorithms: ['HS256'],
         currentDate: this.p.clock.now(),
       }));
     } catch (e) {
@@ -57,7 +58,7 @@ export class AuthService {
     this.jwks ??= createRemoteJWKSet(new URL(cfg.jwksUrl ?? `${cfg.issuer.replace(/\/$/, '')}/.well-known/jwks.json`));
     let payload;
     try {
-      ({ payload } = await jwtVerify(token, this.jwks, { issuer: cfg.issuer, audience: cfg.audience || undefined }));
+      ({ payload } = await jwtVerify(token, this.jwks, { issuer: cfg.issuer, audience: cfg.audience, algorithms: ['RS256', 'PS256', 'ES256'] }));
     } catch (e) {
       throw new PlatformError('UNAUTHENTICATED', `invalid token: ${(e as Error).message}`);
     }

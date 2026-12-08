@@ -111,6 +111,8 @@ export class WorkflowEngine {
   readonly workerId = `worker-${newId().slice(0, 8)}`;
   private draining: Promise<void> | null = null;
   private again = false;
+  /** Set on shutdown: no new claims, no new steps; unstarted leases are released. */
+  private stopping = false;
 
   constructor(private readonly p: Platform) {}
 
@@ -228,7 +230,7 @@ export class WorkflowEngine {
         `insert into workflow_runs (id, tenant_id, workspace_id, workflow_id, workflow_version_id, version, plan, status, trigger_type, trigger_payload, node_states,
                                     is_test, started_by, parent_run_id, parent_node_id, depth, call_chain, correlation_id, created_at, updated_at)
          values ($1, $2, $3, $4, $5, $6, $7::jsonb, 'queued', $8, $9::jsonb, $10::jsonb, $11, $12, $13, $14, $15, $16, $17, $18, $18)`,
-        [runId, tenantId, w.workspace_id, w.id, versionId, version, j(plan), i.triggerType, j(i.payload ?? {}), j(states), Boolean(i.isTest), i.startedBy ?? null,
+        [runId, tenantId, w.workspace_id, w.id, versionId, version, j(plan), i.triggerType, j(redactSecrets(i.payload ?? {})), j(states), Boolean(i.isTest), i.startedBy ?? null,
           i.parentRunId ?? null, i.parentNodeId ?? null, depth, [...chain, `workflow:${w.id}`], correlationId, now],
       );
       await q.q(
@@ -258,6 +260,24 @@ export class WorkflowEngine {
   }
 
   // ------------------------------------------------------------------------------------------ worker
+  /** Wall-clock time of the last claim query that completed: the worker's liveness signal (health check). */
+  lastClaimAt = 0;
+
+  /** Backlog of claimable work across tenants, for the queue-age metric that drives alarms and scaling. */
+  async queueStats(): Promise<{ depth: number; oldestAgeSeconds: number }> {
+    const now = this.p.clock.now();
+    // System call site: aggregate over the cross-tenant queue; returns counts only, no tenant data.
+    const row = await this.p.db.system((q) =>
+      q.one<{ depth: string; oldest: Date | null }>(
+        `select count(*)::text as depth, min(available_at) as oldest from work_items
+          where available_at <= $1 and (lease_until is null or lease_until < $1)`,
+        [now],
+      ),
+    );
+    const oldest = row?.oldest ? new Date(row.oldest).getTime() : now.getTime();
+    return { depth: Number(row?.depth ?? 0), oldestAgeSeconds: Math.max(0, Math.round((now.getTime() - oldest) / 1000)) };
+  }
+
   /** Claims a batch fairly (one item per tenant per round) and processes it. Returns the number processed. */
   async tick(limit = 8): Promise<number> {
     const now = this.p.clock.now();
@@ -293,23 +313,62 @@ export class WorkflowEngine {
         [cands.map((c) => c.id), this.workerId, leaseUntil, now, locked.map((r) => r.id)],
       );
     });
-    for (const item of claimed) {
-      // Heartbeat: long steps (agent loops, slow connectors) must not outlive the lease and let a second worker in.
-      const heartbeat = setInterval(
-        () =>
-          void this.p.db
-            .system((q) => q.q('update work_items set lease_until = $3 where id = $1 and lease_owner = $2', [item.id, this.workerId, new Date(this.p.clock.now().getTime() + this.p.config.workerLeaseMs)]))
-            .catch(() => undefined),
-        Math.max(1_000, Math.floor(this.p.config.workerLeaseMs / 3)),
+    this.lastClaimAt = Date.now();
+    // One heartbeat for the whole batch, started at claim time: items wait their turn while earlier ones run, and their
+    // leases must not expire meanwhile. A renewal that no longer matches (expired and taken over) marks the item lost.
+    const pending = new Set(claimed.map((c) => c.id));
+    const lost = new Set<string>();
+    const renew = async () => {
+      if (!pending.size) return;
+      const ids = [...pending];
+      const kept = await this.p.db.system((q) =>
+        q.q<{ id: string }>('update work_items set lease_until = $3 where id = any($1::uuid[]) and lease_owner = $2 returning id', [ids, this.workerId, new Date(this.p.clock.now().getTime() + this.p.config.workerLeaseMs)]),
       );
-      heartbeat.unref?.();
+      const keptIds = new Set(kept.map((k) => k.id));
+      for (const id of ids) if (!keptIds.has(id)) lost.add(id);
+    };
+    const heartbeat = setInterval(() => void renew().catch(() => undefined), Math.max(1_000, Math.floor(this.p.config.workerLeaseMs / 3)));
+    heartbeat.unref?.();
+    try {
+      for (const item of claimed) {
+        if (this.stopping) {
+          // Shutdown: hand unstarted items back immediately instead of letting their leases run out.
+          await this.p.db.system((q) => q.q('update work_items set lease_owner = null, lease_until = null where id = $1 and lease_owner = $2', [item.id, this.workerId]));
+          pending.delete(item.id);
+          continue;
+        }
+        await this.processItem(item, now, () => !lost.has(item.id) && !this.stopping);
+        pending.delete(item.id);
+      }
+    } finally {
+      clearInterval(heartbeat);
+    }
+    return claimed.length;
+  }
+
+  /** Stops claiming and starting steps; in-flight steps finish. Used on SIGTERM before idle(). */
+  stop() {
+    this.stopping = true;
+  }
+
+  private async processItem(item: { id: string; tenant_id: string; run_id: string; attempts: number }, now: Date, owned: () => boolean) {
+    {
+      // The lease may have been lost while earlier items of the batch ran: never advance a run another worker holds.
+      const held = await this.p.db.system((q) => q.one('select 1 from work_items where id = $1 and lease_owner = $2 and lease_until > $3', [item.id, this.workerId, this.p.clock.now()]));
+      if (!held) return;
       try {
-        await this.processRun(item.tenant_id, item.run_id);
+        await this.processRun(item.tenant_id, item.run_id, owned);
+        if (!owned()) {
+          // Stopped early. Lost lease: the new owner continues, touch nothing. Shutdown: release so another worker
+          // resumes from the persisted node states right away.
+          if (this.stopping) await this.p.db.system((q) => q.q('update work_items set lease_owner = null, lease_until = null where id = $1 and lease_owner = $2', [item.id, this.workerId]));
+          return;
+        }
         await this.p.db.tenant(item.tenant_id, (q) =>
           q.q('delete from work_items where run_id = $1 and (id = $2 or (available_at <= $3 and lease_until is null))', [item.run_id, item.id, now]),
         );
       } catch (e) {
-        if (e instanceof SimulatedCrash) continue; // the "dead" worker leaves its lease to expire
+        if (e instanceof SimulatedCrash) return; // the "dead" worker leaves its lease to expire
         const info = toErrorInfo(e);
         console.error(`[engine] run ${item.run_id} failed to advance: ${info.message}`);
         await this.p.db.tenant(item.tenant_id, async (q) => {
@@ -321,20 +380,18 @@ export class WorkflowEngine {
             await q.q('update work_items set lease_owner = null, lease_until = null, available_at = $2 where id = $1', [item.id, new Date(now.getTime() + 5_000 * item.attempts)]);
           }
         });
-      } finally {
-        clearInterval(heartbeat);
       }
     }
-    return claimed.length;
   }
 
   /** Process everything currently due (tests, CLI, and the dev server's background loop). */
   async drain(maxRounds = 1000): Promise<void> {
-    for (let i = 0; i < maxRounds; i++) if (!(await this.tick())) return;
+    for (let i = 0; i < maxRounds && !this.stopping; i++) if (!(await this.tick())) return;
   }
 
   /** Fire-and-forget drain used by the HTTP server after state changes and by the polling loop. */
   kick() {
+    if (this.stopping) return;
     if (this.draining) {
       this.again = true;
       return;
@@ -358,11 +415,14 @@ export class WorkflowEngine {
   }
 
   // ------------------------------------------------------------------------------------------ interpreter
-  async processRun(tenantId: string, runId: string): Promise<void> {
+  async processRun(tenantId: string, runId: string, owned: () => boolean = () => true): Promise<void> {
     // Waiting nodes are re-checked once per wake-up (their own handler decides whether the awaited event happened);
     // pending nodes with a future resumeAt (retry backoff) are not due yet.
     const checked = new Set<string>();
     for (let guard = 0; guard < 500; guard++) {
+      // Fencing: stop before every step once the lease is lost (or shutdown began); the next owner resumes from
+      // the persisted node states. Side effects are still deduplicated by the tool ledger.
+      if (!owned()) return;
       const run = await this.p.db.tenant(tenantId, (q) => this.loadRun(q, runId));
       if (!run || TERMINAL.has(run.status)) return;
       const plan = run.plan;
@@ -387,6 +447,7 @@ export class WorkflowEngine {
       }
       let progressed = step.skipped.length > 0;
       for (const id of work) {
+        if (!owned()) return;
         const r = await this.executeNode(run, states, id);
         if (r === 'finalized') return;
         if (r === 'progress') progressed = true;
@@ -603,7 +664,15 @@ export class WorkflowEngine {
       id: run.id,
       tenantId: run.tenant_id,
       label: `workflow run ${run.id.slice(0, 8)}`,
-      attrs: { workflowId: run.workflow_id, version: run.version, isTest: run.is_test, onBehalfOfUserId: run.started_by ?? undefined },
+      attrs: {
+        workflowId: run.workflow_id,
+        version: run.version,
+        isTest: run.is_test,
+        onBehalfOfUserId: run.started_by ?? undefined,
+        // Provenance: a run an agent started carries model-written input, so policies can treat it like the agent.
+        triggerType: run.trigger_type,
+        agentOriginated: run.trigger_type === 'agent' || (run.call_chain ?? []).some((c) => c.startsWith('agent:')),
+      },
     };
   }
 

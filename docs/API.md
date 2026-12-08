@@ -36,7 +36,8 @@ check the permission in the resource's workspace.
 
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| GET | `/healthz` | none | `{ok, db, modelProvider, authMode}` |
+| GET | `/healthz` | none | liveness, shallow (no DB call): `{ok: true}`. Load balancer and container health checks use it. A worker-only process (`ROLE=worker`) serves it on `127.0.0.1:$PORT`, healthy while claim queries keep completing |
+| GET | `/readyz` | none | readiness: runs `select 1` against the database, `200 {ok: true, db}` or `503` |
 | GET | `/api/meta` | none | `{authMode, modelProvider, models[], version, oidc?: {authorizeUrl, tokenUrl, clientId, scopes}}` (public PKCE parameters only) |
 
 ## Session and organizations
@@ -68,12 +69,14 @@ check the permission in the resource's workspace.
 |---|---|---|---|---|
 | GET | `/api/agents?workspaceId=` | `agent:read` | — | list |
 | POST | `/api/agents` | `agent:write` (workspace) | `{workspaceId, spec}` | spec: `{name, description, instructions, model: {tier: small|large, modelId?, temperature}, tools["<connection>.<action>"], workflowTools[], subAgents[], knowledge: {enabled, topK, required, tags[]}, memory: {mode}, outputSchema?, limits: {maxIterations, maxToolCalls, maxTokens, timeoutMs}}` |
+| POST | `/api/agents/draft` | `agent:write` (workspace) | `{workspaceId, description}` | the model drafts an agent spec from a plain-language description; returns a draft for review, nothing is published |
 | GET | `/api/agents/:id` | `agent:read` | — | draft + versions |
 | PUT | `/api/agents/:id` | `agent:write` | `{spec}` | updates the draft |
 | POST | `/api/agents/:id/publish` | `agent:publish` | `{changelog?}` | validates tools/workflow tools/sub-agents → new immutable version; response includes `capabilities` (Rule of Two profile); `403 POLICY_DENIED` when the tenant enforces the Rule of Two and the profile fails |
+| POST | `/api/agents/:id/deprecate` | `agent:publish` | — | marks the agent deprecated: no new runs; running ones finish on their pinned version |
 | GET | `/api/agents/:id/capabilities` | `agent:read` | — | `{capabilityPolicy, draft, published}`: profiles with `privateData`, `stateChange`, `ungated[]`, `gated[]`, `blocked[]`, `ruleOfTwo`, `summary` |
 | POST | `/api/agents/:id/rollback` | `agent:publish` | `{version}` | republishes that version's spec as a new version |
-| POST | `/api/agents/:id/run` | `agent:run` | `{input, draft?, version?}` | interactive run (test console); same gateways and policies |
+| POST | `/api/agents/:id/run` | `agent:run` | `{input, draft?, version?}` | interactive run (test console); same gateways and policies. With `draft: true`, refused (`403 POLICY_DENIED`) when the tenant enforces the Rule of Two and the draft fails it, as on publish |
 | GET | `/api/agents/:id/runs`, `/api/agent-runs`, `/api/agent-runs/:id` | `agent:read` | — | runs with steps (model calls, tool calls, decisions), usage |
 
 ## Workflows
@@ -88,7 +91,8 @@ check the permission in the resource's workspace.
 | POST | `/api/workflows/:id/publish` | `workflow:publish` | `{changelog?}` | `{workflowId, versionId, version, warnings, endpoint?: {kind, url, token, signingSecret}}`: secret only on first creation |
 | POST | `/api/workflows/:id/rollback` | `workflow:publish` | `{version}` | new version from an old definition |
 | GET | `/api/workflows/:id/versions/:version` | `workflow:read` | — | immutable definition + compiled plan |
-| POST | `/api/workflows/:id/test` | `workflow:run` | `{payload}` | runs the **draft** (`isTest`) |
+| POST | `/api/workflows/:id/nodes/:nodeId/test` | `workflow:run` | `{trigger?, nodes?: {<nodeId>: output}}` | executes one node of the draft with sample upstream data (test step) |
+| POST | `/api/workflows/:id/test` | `workflow:run` | `{payload}` | runs the **draft** (`isTest`): write and destructive tool calls need approval (platform baseline rule) |
 | POST | `/api/workflows/:id/run` | `workflow:run` | `{payload}` | runs the published version asynchronously: `{runId, status}` |
 | POST | `/api/workflows/:id/endpoints/:kind/rotate` | `workflow:publish` | — | `kind` = `webhook` or `email`; new token + signing secret (shown once) |
 
@@ -177,7 +181,9 @@ any approval, credential or external call; in *monitor* mode the call proceeds a
 | POST | `/hooks/email/:token` | same | `{from, to, subject, text}` | `202 {runId}` |
 
 Signature: `x-signature = hex(HMAC_SHA256(signingSecret, "<x-timestamp>.<raw request body>"))`, timestamp within
-±300 s. Node.js sender:
+±300 s. The body must be `application/json` (other content types: `400`/`415`). A delivery whose signature was
+already accepted in the last hour is a replay: `409 CONFLICT "duplicate delivery"`; senders retrying after a timeout
+must re-sign with a new timestamp. Payloads are stored with known secret fields redacted. Node.js sender:
 
 ```js
 import { createHmac } from 'node:crypto';

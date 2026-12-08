@@ -46,15 +46,22 @@ export function runValidationRules(rules: ValidationRuleConfig[]): { valid: bool
         break;
       }
       case 'regex': {
+        // Patterns are tenant-authored and run on the shared worker: bound them to keep catastrophic backtracking
+        // (ReDoS) out. Heuristic, not a proof: length caps plus a ban on nested quantifiers and backreferences.
+        const unsafe = unsafeRegexReason(r.pattern);
         let re: RegExp;
         try {
+          if (unsafe) throw new Error(unsafe);
           re = new RegExp(r.pattern);
-        } catch {
-          issues.push({ ruleId: r.id, severity: 'error', message: `invalid pattern ${r.pattern}` });
+        } catch (e) {
+          issues.push({ ruleId: r.id, severity: 'error', message: `invalid pattern: ${(e as Error).message}` });
           break;
         }
-        const values = Array.isArray(r.value) ? r.value : [r.value];
-        const bad = values.filter((v) => !re.test(String(v ?? '')));
+        const values = (Array.isArray(r.value) ? r.value : [r.value]).slice(0, MAX_REGEX_VALUES);
+        const bad = values.filter((v) => {
+          const s = String(v ?? '');
+          return s.length > MAX_REGEX_INPUT || !re.test(s);
+        });
         if (bad.length) issues.push({ ruleId: r.id, severity, message: r.message, actual: bad });
         break;
       }
@@ -70,4 +77,17 @@ export function runValidationRules(rules: ValidationRuleConfig[]): { valid: bool
     }
   }
   return { valid: !issues.some((i) => i.severity === 'error'), issues, checked: rules.length };
+}
+
+const MAX_REGEX_PATTERN = 200;
+const MAX_REGEX_INPUT = 1_000;
+const MAX_REGEX_VALUES = 500;
+
+/** Returns why a tenant-supplied pattern is refused, or undefined when it is accepted. */
+export function unsafeRegexReason(pattern: string): string | undefined {
+  if (pattern.length > MAX_REGEX_PATTERN) return `pattern longer than ${MAX_REGEX_PATTERN} characters`;
+  if (/\\[1-9]|\\k</.test(pattern)) return 'backreferences are not allowed';
+  // A quantified group that itself contains a quantifier: (a+)+, (\w*)*, (a|b+){2,}
+  if (/\((?:[^()\\]|\\.)*[+*}](?:[^()\\]|\\.)*\)\s*[+*{]/.test(pattern)) return 'nested quantifiers are not allowed';
+  return undefined;
 }

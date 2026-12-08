@@ -44,7 +44,14 @@ export function Approvals() {
               <span className="spacer" style={{ flex: 1 }} />
               <span className="small muted">{fmtDate(a.createdAt)} · expires {fmtDate(a.expiresAt)}</span>
             </div>
-            {a.summary && <div style={{ whiteSpace: 'pre-wrap' }}>{a.summary}</div>}
+            {a.summary && (
+              <div className="stack">
+                {String(a.requestedByType).toLowerCase() === 'agent' && (
+                  <span className="small muted">Summary written by the requesting agent (model-generated, unverified): decide on the exact action below.</span>
+                )}
+                <div style={{ whiteSpace: 'pre-wrap' }}>{a.summary}</div>
+              </div>
+            )}
             <div className="grid2">
               <div>
                 <h3>{a.kind === 'policy_gate' ? 'Exact action that will run' : 'Details'}</h3>

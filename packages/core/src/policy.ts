@@ -65,6 +65,25 @@ export const PLATFORM_BASELINE_RULES: PolicyRule[] = [
     enabled: true,
     cedar: 'permit(principal is Agent, action in Action::"risk:destructive", resource);',
   },
+  {
+    id: 'platform.agent-originated-run-destructive-needs-approval',
+    name: 'Workflow runs started by agents need approval for destructive actions',
+    description: 'A workflow an agent starts runs on model-written input: it gets the same approval gate as the agent itself.',
+    effect: 'require_approval',
+    source: 'platform',
+    enabled: true,
+    cedar: 'permit(principal is WorkflowRun, action in Action::"risk:destructive", resource) when { principal has agentOriginated && principal.agentOriginated };',
+  },
+  {
+    id: 'platform.test-run-effects-need-approval',
+    name: 'Test runs of drafts need approval for state changes',
+    description: 'Drafts have not been reviewed or published: their write and destructive actions wait for a human.',
+    effect: 'require_approval',
+    source: 'platform',
+    enabled: true,
+    cedar:
+      'permit(principal is WorkflowRun, action, resource) when { principal has isTest && principal.isTest && (context has risk && (context.risk == "write" || context.risk == "destructive")) };',
+  },
 ];
 
 // ---------------------------------------------------------------------------------------------------------------

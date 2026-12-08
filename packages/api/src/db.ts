@@ -16,13 +16,16 @@ export interface Q {
 /**
  * The only two ways to touch the database:
  *  - tenant(tenantId, fn): runs as app_user with app.tenant_id set → RLS confines every statement to that tenant.
- *  - system(fn): platform role (bypasses RLS). Restricted to provisioning, queue claiming, webhook
- *    resolution and login lookups; every call site is listed in the system design.
+ *  - system(fn): runs as app_system (an explicit permissive RLS policy on every table, migration 0004). Restricted
+ *    to provisioning, queue claiming, webhook resolution and login lookups; every call site is listed in the
+ *    system design.
+ *  - admin(fn): the connecting (owner) role with no role switch. Migrations bookkeeping only.
  */
 export interface Db {
   readonly kind: 'pglite' | 'pg';
   tenant<T>(tenantId: string, fn: (q: Q) => Promise<T>): Promise<T>;
   system<T>(fn: (q: Q) => Promise<T>): Promise<T>;
+  admin<T>(fn: (q: Q) => Promise<T>): Promise<T>;
   exec(sql: string): Promise<void>;
   close(): Promise<void>;
 }
@@ -60,6 +63,13 @@ export class PgliteDb implements Db {
   }
 
   system<T>(fn: (q: Q) => Promise<T>): Promise<T> {
+    return this.pglite.transaction(async (tx) => {
+      await tx.query('set local role app_system');
+      return fn(this.wrap(tx));
+    });
+  }
+
+  admin<T>(fn: (q: Q) => Promise<T>): Promise<T> {
     return this.pglite.transaction(async (tx) => fn(this.wrap(tx)));
   }
 
@@ -81,7 +91,7 @@ export class PgPoolDb implements Db {
   readonly kind = 'pg' as const;
   constructor(
     private readonly pool: pg.Pool,
-    private readonly opts: { tenantRole?: string; systemRole?: string } = { tenantRole: 'app_user' },
+    private readonly opts: { tenantRole?: string; systemRole?: string } = { tenantRole: 'app_user', systemRole: 'app_system' },
   ) {}
 
   private async run<T>(prelude: (c: pg.PoolClient) => Promise<void>, fn: (q: Q) => Promise<T>): Promise<T> {
@@ -116,6 +126,10 @@ export class PgPoolDb implements Db {
     return this.run(async (c) => {
       if (this.opts.systemRole) await c.query(`set local role ${this.opts.systemRole}`);
     }, fn);
+  }
+
+  admin<T>(fn: (q: Q) => Promise<T>): Promise<T> {
+    return this.run(async () => undefined, fn);
   }
 
   async exec(sql: string) {
@@ -156,7 +170,7 @@ export async function migrate(db: Db, dir = defaultMigrationsDir()): Promise<str
     // concurrent "create table if not exists" can collide on the catalog; the other process created it
   }
   const applied = new Set(
-    (await db.system((q) => q.q<{ name: string }>('select name from schema_migrations'))).map((r) => r.name),
+    (await db.admin((q) => q.q<{ name: string }>('select name from schema_migrations'))).map((r) => r.name),
   );
   const files = (await readdir(dir)).filter((f) => f.endsWith('.sql')).sort();
   const ran: string[] = [];

@@ -12,11 +12,11 @@ Background: ADR-0002 (pool + RLS), ADR-0003 (tenant context), ADR-0018 (fairness
 ## How it works here
 - `db.tenant(tenantId, fn)` opens a transaction, `SET LOCAL ROLE app_user`, `set_config('app.tenant_id', id, true)`.
   Policies compare to `app_current_tenant()`; with no tenant set they match **nothing** (deny by default).
-- `db.system(fn)` runs as the connecting role with no `SET ROLE`. With `force row level security`, even the table
-  owner is subject to RLS — `system()` only sees all rows because the test DB connects as a **superuser** (PGlite
-  `postgres`). On Aurora the master user is (prior knowledge, unverified) neither superuser nor `BYPASSRLS`, so
-  system queries may see nothing there. Target: a dedicated `app_system` role with `BYPASSRLS` via `SET LOCAL ROLE`.
-  `system()` is allowed only for: provisioning, queue claiming /
+- `db.system(fn)` runs `SET LOCAL ROLE app_system` (migration 0004): not owner, not superuser, admitted to tenant
+  tables by `platform_system` policies (`to app_system using (true) with check (true)`), no UPDATE/DELETE on audit
+  and usage events. **Every new RLS table needs its `platform_system` policy and grants to `app_system`** (0004's
+  loop only covered tables that existed then). `db.admin(fn)` (owner, no role switch) is for migration bookkeeping
+  only. `system()` is allowed only for: provisioning, queue claiming /
   leases (`services/engine.ts`), webhook endpoint resolution, login + invitation lookups (`services/tenants.ts`).
 - Tenant is selected by the `x-tenant-id` header (OIDC mode) or the token's `tid` claim (dev tokens), and is
   **authorized** by reloading the principal's membership from the DB on every request (`services/auth.ts`). Never
@@ -46,10 +46,12 @@ Append-only tables (audit, ledger): grant `select, insert` only.
   Keep every query parameterized.
 - Don't return global identity sequences to tenants (`audit_events.id` reveals platform-wide volume).
 - Raw Postgres error messages must not reach clients (constraint names, input syntax).
-- **Known gap (review 2026-12-08):** API/worker/ops tasks connect as the Aurora master (table owner) and
-  `PgPoolDb` sets only `tenantRole`; `systemRole` is unused. Inside a tenant transaction a `RESET ROLE` would drop
-  RLS. Target: a non-owner runtime login that is only a member of `app_user`, and a separate system login. Don't add
-  code that relies on the connection being the owner.
+- **Known gap (2026-12):** API/worker/ops tasks still *log in* as the Aurora master (table owner); `system()` and
+  `tenant()` switch role per transaction, but a `RESET ROLE` inside one would return to the owner. Target: a
+  non-owner runtime login (IAM DB auth) that is a member of `app_user` and `app_system` only. Don't add code that
+  relies on the connection being the owner.
+- Foreign keys bypass RLS: a client-supplied id (workspace, user, connection) inserted as an FK must first be
+  selected under `db.tenant()`, else NOT_FOUND (cases in `api/test/review-fixes.test.ts`).
 - Forgetting `force row level security` → the table owner (used by `system()`) and any owner-run query sees all rows.
 - Be explicit with `with check` (as `0002_rls.sql` does in its table loop). A `for all` policy reuses `using` as the
   check, but per-command policies (`for insert`/`for update`) without `with check` let a write set another tenant's id.

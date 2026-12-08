@@ -39,6 +39,8 @@ export class ContextService {
   async create(principal: UserPrincipal, input: { title: string; body: string; tags?: string[]; workspaceId?: string | null; source?: string }) {
     assertCan(principal, 'knowledge:write', input.workspaceId);
     return this.p.db.tenant(principal.tenantId, async (q) => {
+      // FKs are checked without RLS: the workspace must be visible in this tenant.
+      if (input.workspaceId && !(await q.one('select 1 from workspaces where id = $1', [input.workspaceId]))) throw new PlatformError('NOT_FOUND', 'workspace not found');
       const row = await q.one(
         'insert into knowledge_docs (tenant_id, workspace_id, title, body, tags, source) values ($1, $2, $3, $4, $5, $6) returning id, title, tags, source, created_at',
         [principal.tenantId, input.workspaceId ?? null, input.title, input.body, input.tags ?? [], input.source ?? 'manual'],

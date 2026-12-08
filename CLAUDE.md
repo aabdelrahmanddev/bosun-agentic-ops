@@ -27,7 +27,8 @@ touch web → `npm run build`. The `verify` skill runs the right set.
 
 ## Invariants (break one only with a new/updated ADR)
 - All tenant data access goes through `db.tenant(tenantId, fn)` (sets `app_user` role + `app.tenant_id`, RLS
-  enforces). `db.system(fn)` bypasses RLS and is restricted to provisioning, queue claiming, webhook resolution and
+  enforces). `db.system(fn)` runs as `app_system` (admitted by `platform_system` RLS policies; new RLS tables need
+  one) and is restricted to provisioning, queue claiming/leases, webhook resolution, readiness and
   login/invitation lookups — every call site is listed in the system design. Adding one needs a justification there.
 - Tenant is selected by the token (`tid`) or the `x-tenant-id` header and authorized by reloading the principal's
   membership from the DB on every request (ADR-0003). Never take tenant id from a body/query param.

@@ -50,9 +50,9 @@ export class BedrockProvider implements ModelProvider {
   readonly id = 'bedrock';
   constructor(private readonly client = new BedrockRuntimeClient({})) {}
 
-  async invoke(modelId: string, req: ModelRequest): Promise<ProviderResult> {
+  async invoke(modelId: string, req: ModelRequest, opts?: { signal?: AbortSignal }): Promise<ProviderResult> {
     try {
-      const res = await this.client.send(new ConverseCommand(toConverseInput(modelId, req)));
+      const res = await this.client.send(new ConverseCommand(toConverseInput(modelId, req)), { abortSignal: opts?.signal });
       const blocks = res.output?.message?.content ?? [];
       return {
         text: blocks.map((b) => b.text ?? '').join(''),
@@ -64,6 +64,7 @@ export class BedrockProvider implements ModelProvider {
       };
     } catch (e) {
       const name = (e as { name?: string }).name ?? '';
+      if (opts?.signal?.aborted) throw new ProviderError('aborted after gateway timeout', true, 'timeout');
       if (/Throttling|TooManyRequests/.test(name)) throw new ProviderError(name, true, 'throttled');
       if (/ServiceUnavailable|InternalServer|ModelNotReady|ModelTimeout/.test(name)) throw new ProviderError(name, true, 'unavailable');
       if (/AccessDenied|Unrecognized/.test(name)) throw new ProviderError(name, false, 'auth');

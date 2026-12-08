@@ -46,14 +46,35 @@ export class ToolService {
               }
             : null;
         },
+        // Atomic reservation: wins the insert, or takes over a reservation older than the stale window (its
+        // executor crashed; connector calls time out long before that).
+        reserve: (e) =>
+          p.db.tenant(e.tenantId, async (q) => {
+            const now = p.clock.now();
+            const row = await q.one(
+              `insert into tool_invocations (tenant_id, idempotency_key, tool_ref, connection_id, principal, input_hash, status, decision, created_at)
+               values ($1, $2, $3, $4, $5::jsonb, $6, 'pending', $7::jsonb, $8)
+               on conflict (tenant_id, idempotency_key) do update set created_at = excluded.created_at
+                 where tool_invocations.status = 'pending' and tool_invocations.created_at < $9
+               returning id`,
+              [e.tenantId, e.idempotencyKey, e.toolRef, e.connectionId, j(e.principal), e.inputHash, j(e.decision), now, new Date(now.getTime() - 5 * 60_000)],
+            );
+            return Boolean(row);
+          }),
+        // Completes the reservation; a completed entry is never overwritten.
         put: (e) =>
           p.db.tenant(e.tenantId, (q) =>
             q.q(
               `insert into tool_invocations (tenant_id, idempotency_key, tool_ref, connection_id, principal, input_hash, status, decision, output, error, duration_ms)
-               values ($1, $2, $3, $4, $5::jsonb, $6, $7, $8::jsonb, $9::jsonb, $10::jsonb, $11) on conflict (tenant_id, idempotency_key) do nothing`,
+               values ($1, $2, $3, $4, $5::jsonb, $6, $7, $8::jsonb, $9::jsonb, $10::jsonb, $11)
+               on conflict (tenant_id, idempotency_key) do update
+                 set status = excluded.status, output = excluded.output, error = excluded.error, duration_ms = excluded.duration_ms
+                 where tool_invocations.status = 'pending'`,
               [e.tenantId, e.idempotencyKey, e.toolRef, e.connectionId, j(e.principal), e.inputHash, e.status, j(e.decision), j(e.output), j(e.error), e.durationMs],
             ),
           ).then(() => undefined),
+        release: (tenantId, key) =>
+          p.db.tenant(tenantId, (q) => q.q(`delete from tool_invocations where idempotency_key = $1 and status = 'pending'`, [key])).then(() => undefined),
       },
       credentials: async (tenantId, ref) => {
         if (!ref) return {};
@@ -162,6 +183,8 @@ export class ToolService {
   ) {
     const connector = CONNECTOR_MAP[input.connectorId];
     if (!connector) throw new PlatformError('VALIDATION_FAILED', `unknown connector ${input.connectorId}`);
+    // FKs are checked without RLS: the workspace must be visible in this tenant.
+    if (input.workspaceId && !(await q.one('select 1 from workspaces where id = $1', [input.workspaceId]))) throw new PlatformError('NOT_FOUND', 'workspace not found');
     const exists = await q.one('select 1 from connections where name = $1', [input.name]);
     if (exists) throw new PlatformError('CONFLICT', `connection "${input.name}" already exists`);
     const row = await q.one(

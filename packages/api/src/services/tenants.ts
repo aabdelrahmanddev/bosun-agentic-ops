@@ -181,6 +181,8 @@ export class TenantService {
     const inv = await this.p.db.system((q) => q.one('select * from invitations where token_hash = $1', [sha256(token)]));
     if (!inv || inv.accepted_at) throw new PlatformError('NOT_FOUND', 'invitation not found or already used');
     if (new Date(inv.expires_at) < this.p.clock.now()) throw new PlatformError('CONFLICT', 'invitation expired');
+    const tenant = await this.p.db.system((q) => q.one<{ status: string }>('select status from tenants where id = $1', [inv.tenant_id]));
+    if (tenant?.status !== 'active') throw new PlatformError('NOT_FOUND', 'invitation not found or already used');
     const user = await this.p.db.system((q) => this.upsertUser(q, inv.email, displayName));
     await this.p.db.tenant(inv.tenant_id, async (q) => {
       const isWorkspaceRole = Boolean(inv.workspace_id);
@@ -204,8 +206,21 @@ export class TenantService {
       if (!isRole(input.role)) throw new PlatformError('VALIDATION_FAILED', `unknown role ${input.role}`);
       if (!canGrantRole(principal, input.role)) throw new PlatformError('FORBIDDEN', `you cannot grant the role ${input.role}`);
     }
-    if (userId === principal.userId && input.status === 'suspended') throw new PlatformError('CONFLICT', 'you cannot suspend yourself');
+    if (userId === principal.userId && (input.status !== undefined || input.role !== undefined || input.attributes !== undefined)) {
+      // Self-service escalation guard: nobody changes their own role, status or attributes (e.g. approval limits).
+      throw new PlatformError('FORBIDDEN', 'you cannot change your own membership');
+    }
     return this.p.db.tenant(principal.tenantId, async (q) => {
+      const target = await q.one<{ role: string; status: string }>('select role, status from memberships where user_id = $1', [userId]);
+      if (!target) throw new PlatformError('NOT_FOUND', 'member not found');
+      // The caller must be able to grant the role the target holds now, not just the new one:
+      // an org_admin cannot demote, suspend or edit an org_owner.
+      if (!isRole(target.role) || !canGrantRole(principal, target.role)) throw new PlatformError('FORBIDDEN', `you cannot change a member with the role ${target.role}`);
+      const losesOwner = target.role === 'org_owner' && target.status === 'active' && ((input.role !== undefined && input.role !== 'org_owner') || input.status === 'suspended');
+      if (losesOwner) {
+        const owners = await q.one<{ n: number }>("select count(*)::int as n from memberships where role = 'org_owner' and status = 'active'");
+        if ((owners?.n ?? 0) <= 1) throw new PlatformError('CONFLICT', 'an organization needs at least one active owner');
+      }
       const row = await q.one(
         `update memberships set role = coalesce($2, role), status = coalesce($3, status), attributes = coalesce($4::jsonb, attributes) where user_id = $1 returning user_id, role, status, attributes`,
         [userId, input.role ?? null, input.status ?? null, input.attributes ? j(input.attributes) : null],
@@ -221,6 +236,11 @@ export class TenantService {
     if (!isRole(role) || role.startsWith('org_')) throw new PlatformError('VALIDATION_FAILED', `invalid workspace role ${role}`);
     if (!canGrantRole(principal, role)) throw new PlatformError('FORBIDDEN', `you cannot grant the role ${role}`);
     return this.p.db.tenant(principal.tenantId, async (q) => {
+      // Foreign keys are checked without RLS: verify both ids are visible in this tenant before inserting,
+      // otherwise a row could reference another tenant's workspace (and FK errors would reveal which ids exist).
+      const ws = await q.one('select id from workspaces where id = $1', [workspaceId]);
+      const member = await q.one('select user_id from memberships where user_id = $1', [userId]);
+      if (!ws || !member) throw new PlatformError('NOT_FOUND', 'workspace or member not found');
       await q.q('insert into workspace_members (tenant_id, workspace_id, user_id, role) values ($1, $2, $3, $4) on conflict do nothing', [principal.tenantId, workspaceId, userId, role]);
       await this.p.audit.record(q, { tenantId: principal.tenantId, actorType: 'user', actorId: principal.userId, action: 'member.workspace_role_added', resourceType: 'workspace', resourceId: workspaceId, details: { userId, role } });
       return { ok: true };

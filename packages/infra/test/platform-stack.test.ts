@@ -131,4 +131,22 @@ describe('PlatformStack (CDK assertions)', () => {
     expect(Object.keys(dev.findResources('AWS::EC2::VPCEndpoint')).length).toBe(1); // S3 gateway only
     prod.hasResourceProperties('AWS::EC2::VPCEndpoint', { ServiceName: 'com.amazonaws.eu-central-1.bedrock-runtime' });
   });
+
+  it('limits Bedrock invocation to EU Regions (no wildcard Region in foundation-model ARNs)', () => {
+    const arns = JSON.stringify(dev.findResources('AWS::IAM::Policy')).match(/arn:[^"]*bedrock[^"]*/g) ?? [];
+    const joined = JSON.stringify(dev.findResources('AWS::IAM::Policy'));
+    expect(joined).toContain('bedrock:eu-central-1::foundation-model/');
+    expect(joined).not.toContain('bedrock:*::');
+    expect(arns.every((a) => !a.includes(':us-'))).toBe(true);
+  });
+
+  it('health-checks the worker container and alarms and scales on queue age', () => {
+    const defs = dev.findResources('AWS::ECS::TaskDefinition');
+    const worker = Object.values(defs)
+      .flatMap((d) => (d as { Properties: { ContainerDefinitions: Array<{ Name: string; HealthCheck?: unknown }> } }).Properties.ContainerDefinitions)
+      .find((c) => c.Name === 'worker');
+    expect(worker?.HealthCheck).toBeDefined();
+    dev.hasResourceProperties('AWS::CloudWatch::Alarm', { MetricName: 'QueueAgeSeconds', Namespace: 'AgenticPlatform', Threshold: 300 });
+    dev.hasResourceProperties('AWS::CloudWatch::Alarm', { MetricName: 'QueueAgeSeconds', Namespace: 'AgenticPlatform', ComparisonOperator: 'GreaterThanOrEqualToThreshold' });
+  });
 });

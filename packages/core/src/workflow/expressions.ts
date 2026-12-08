@@ -190,7 +190,7 @@ export function evaluateAst(ast: Ast, scope: Scope): unknown {
       return ast.v;
     case 'call': {
       if (ast.fn === 'now') return scope.now ?? new Date().toISOString();
-      const fn = FUNCTIONS[ast.fn];
+      const fn = Object.hasOwn(FUNCTIONS, ast.fn) ? FUNCTIONS[ast.fn] : undefined;
       if (!fn) throw new ExpressionError(`Unknown function "${ast.fn}"`);
       return fn(...ast.args.map((a) => evaluateAst(a, scope)));
     }
@@ -266,7 +266,7 @@ export function analyseExpressions(value: unknown): { errors: string[]; nodeRefs
           if (!(ALLOWED_ROOTS as readonly string[]).includes(a.root)) errors.push(`Unknown root "${a.root}" in "${src}"`);
           if (a.root === 'nodes' && typeof a.segs[0] === 'string') nodeRefs.add(a.segs[0]);
         }
-        if (a.t === 'call' && a.fn !== 'now' && !FUNCTIONS[a.fn]) errors.push(`Unknown function "${a.fn}" in "${src}"`);
+        if (a.t === 'call' && a.fn !== 'now' && !Object.hasOwn(FUNCTIONS, a.fn)) errors.push(`Unknown function "${a.fn}" in "${src}"`);
       });
     } catch (e) {
       errors.push((e as Error).message);

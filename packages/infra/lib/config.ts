@@ -26,7 +26,17 @@ export interface StageConfig {
   logRetentionDays: number;
   deletionProtection: boolean;
   removalPolicy: RemovalPolicy;
+  /** Regions the Bedrock IAM policy allows foundation-model calls in (EU cross-Region inference destinations). */
+  bedrockRegions: string[];
+  /** Alarm when the oldest claimable work item has waited longer than this (seconds). */
+  queueAgeAlarmSeconds: number;
 }
+
+/**
+ * EU Regions an `eu.` cross-Region inference profile can route to. Prior knowledge (2026-12-08), not re-verified on
+ * the Bedrock "supported Regions for inference profiles" page: check it before deploying and when adding a model.
+ */
+export const EU_BEDROCK_REGIONS = ['eu-central-1', 'eu-central-2', 'eu-west-1', 'eu-west-3', 'eu-north-1', 'eu-south-1', 'eu-south-2'];
 
 export const STAGES: Record<string, StageConfig> = {
   dev: {
@@ -48,6 +58,8 @@ export const STAGES: Record<string, StageConfig> = {
     logRetentionDays: 14,
     deletionProtection: false,
     removalPolicy: RemovalPolicy.DESTROY,
+    bedrockRegions: EU_BEDROCK_REGIONS,
+    queueAgeAlarmSeconds: 300,
   },
   prod: {
     stage: 'prod',
@@ -68,5 +80,7 @@ export const STAGES: Record<string, StageConfig> = {
     logRetentionDays: 365,
     deletionProtection: true,
     removalPolicy: RemovalPolicy.RETAIN,
+    bedrockRegions: EU_BEDROCK_REGIONS,
+    queueAgeAlarmSeconds: 120,
   },
 };

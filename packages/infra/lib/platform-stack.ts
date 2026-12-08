@@ -1,4 +1,5 @@
 import { Annotations, CfnOutput, Duration, Fn, RemovalPolicy, Stack, Tags, type StackProps } from 'aws-cdk-lib';
+import * as appscaling from 'aws-cdk-lib/aws-applicationautoscaling';
 import * as acm from 'aws-cdk-lib/aws-certificatemanager';
 import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
 import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
@@ -294,6 +295,7 @@ export class PlatformStack extends Stack {
 
     const environment: Record<string, string> = {
       NODE_ENV: 'production',
+      STAGE: cfg.stage,
       AUTH_MODE: 'oidc',
       OIDC_ISSUER: `https://cognito-idp.${this.region}.amazonaws.com/${userPool.userPoolId}`,
       OIDC_AUDIENCE: webClient.userPoolClientId,
@@ -353,9 +355,11 @@ export class PlatformStack extends Stack {
       role.addToPrincipalPolicy(
         new iam.PolicyStatement({
           actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
+          // Data residency: foundation models only in the Regions an EU cross-Region inference profile may route to,
+          // never `*` (which would let a misconfigured model id send tenant data outside the EU).
           resources: [
-            `arn:${this.partition}:bedrock:*::foundation-model/${props.bedrockModelPattern ?? 'amazon.nova-*'}`,
-            `arn:${this.partition}:bedrock:${this.region}:${this.account}:inference-profile/*`,
+            ...cfg.bedrockRegions.map((r) => `arn:${this.partition}:bedrock:${r}::foundation-model/${props.bedrockModelPattern ?? 'amazon.nova-*'}`),
+            `arn:${this.partition}:bedrock:${this.region}:${this.account}:inference-profile/eu.*`,
           ],
         }),
       );
@@ -419,6 +423,7 @@ export class PlatformStack extends Stack {
       image: props.image,
       environment: { ...environment, ROLE: 'worker', WORKER_POLL_MS: '1000', WORKER_LEASE_MS: '60000' },
       secrets,
+      healthCheck, // worker-only processes serve a loopback /healthz that fails when the claim loop stalls
       stopTimeout: Duration.seconds(90),
       logging: ecs.LogDrivers.awsLogs({ streamPrefix: 'worker', logGroup: new logs.LogGroup(this, 'WorkerLogs', { retention: cfg.logRetentionDays as logs.RetentionDays, removalPolicy: removal }) }),
     });
@@ -434,6 +439,18 @@ export class PlatformStack extends Stack {
     });
     const workerScaling = workerService.autoScaleTaskCount({ minCapacity: cfg.workerMinTasks, maxCapacity: cfg.workerMaxTasks });
     workerScaling.scaleOnCpuUtilization('Cpu', { targetUtilizationPercent: 60 });
+    // Work waits on model and connector I/O, so CPU under-reports load: also scale out on queue age.
+    workerScaling.scaleOnMetric('QueueAge', {
+      metric: new cloudwatch.Metric({ namespace: 'AgenticPlatform', metricName: 'QueueAgeSeconds', dimensionsMap: { Stage: cfg.stage }, statistic: 'Maximum', period: Duration.minutes(1) }),
+      // Scale-out only: scale-in stays with the CPU policy, so the two never fight over an empty queue.
+      scalingSteps: [
+        { upper: 60, change: 0 },
+        { lower: 60, change: +1 },
+        { lower: 180, change: +3 },
+      ],
+      adjustmentType: appscaling.AdjustmentType.CHANGE_IN_CAPACITY,
+      cooldown: Duration.minutes(2),
+    });
 
     // One-off operations task (migrations, tenant provisioning): `aws ecs run-task` with a command override.
     const opsTask = new ecs.FargateTaskDefinition(this, 'OpsTask', { cpu: 256, memoryLimitMiB: 512, runtimePlatform });
@@ -468,6 +485,14 @@ export class PlatformStack extends Stack {
     alarm('ApiUnhealthy', unhealthy, 0, 'API targets failing health checks', 2);
     alarm('DbCpu', dbCpu, 80, 'Aurora CPU above 80 %');
     alarm('DbAcu', dbAcu, 90, 'Aurora Serverless v2 close to max ACU: raise auroraMaxAcu or investigate load');
+    const queueAge = new cloudwatch.Metric({
+      namespace: 'AgenticPlatform',
+      metricName: 'QueueAgeSeconds',
+      dimensionsMap: { Stage: cfg.stage },
+      statistic: 'Maximum',
+      period: Duration.minutes(1),
+    });
+    alarm('QueueAge', queueAge, cfg.queueAgeAlarmSeconds, 'Oldest claimable work item is waiting too long: workers stalled or under-provisioned', 5);
     alarm('WorkerCpu', workerService.metricCpuUtilization({ period: Duration.minutes(5) }), 85, 'Workers saturated: raise workerMaxTasks');
     new cloudwatch.Dashboard(this, 'Dashboard', {
       dashboardName: `agentic-platform-${cfg.stage}`,

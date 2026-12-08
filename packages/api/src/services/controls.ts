@@ -239,7 +239,7 @@ export class ControlsService {
       );
       const used = await q.q(
         `select principal->>'id' as agent_id, tool_ref, count(*)::int as calls from tool_invocations
-          where principal->>'type' = 'Agent' and created_at >= $1 group by 1, 2`,
+          where principal->>'type' = 'Agent' and status <> 'pending' and created_at >= $1 group by 1, 2`,
         [since],
       );
       const refused = await q.q(

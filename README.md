@@ -13,7 +13,7 @@ policies, human approvals bound to the exact action, an idempotency ledger) *dec
 - **Governance layer:** tenant egress rules on every run-time destination, a Rule of Two check when agents are
   published, budgets per tenant, workspace and run, and a review report: the "AI operating layer" controls compared in
   [docs/research/ai-operating-layer.md](docs/research/ai-operating-layer.md).
-- **Tests:** 124 automated tests (unit, integration, API, workflow, agent runtime, tenant isolation, authorization,
+- **Tests:** 144 automated tests (unit, integration, API, workflow, agent runtime, tenant isolation, authorization,
   OIDC, failure, concurrency, governance controls, migrations, CDK assertions).
 
 ![Platform architecture on AWS](docs/diagrams/01-platform-architecture.svg)

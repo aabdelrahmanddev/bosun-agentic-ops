@@ -104,7 +104,15 @@ export class ModelGateway {
     }
 
     const attempts: ModelResponse['attempts'] = [];
+    // Throttling is quota back-pressure, not a model fault: it does not trip the breaker, and it does not escalate to
+    // the other tier (small → large would multiply cost exactly when the account is at its limit).
+    let onlyThrottled = false;
     for (const modelId of chain) {
+      const tier = this.deps.catalog.find((m) => m.id === modelId)?.tier;
+      if (onlyThrottled && tier !== req.tier) {
+        attempts.push({ modelId, skipped: 'not escalating tier after throttling' });
+        continue;
+      }
       if (this.breakerOpen(modelId)) {
         attempts.push({ modelId, skipped: 'circuit open' });
         continue;
@@ -116,11 +124,15 @@ export class ModelGateway {
         continue;
       }
       const started = this.now();
+      const abort = new AbortController();
       try {
         const res = await withTimeout(
-          provider.invoke(modelId, req),
+          provider.invoke(modelId, req, { signal: abort.signal }),
           this.deps.timeoutMs ?? 60_000,
-          () => new ProviderError(`model ${modelId} timed out`, true, 'timeout'),
+          () => {
+            abort.abort();
+            return new ProviderError(`model ${modelId} timed out`, true, 'timeout');
+          },
         );
         this.recordSuccess(modelId);
         const costUsd =
@@ -141,7 +153,9 @@ export class ModelGateway {
         if (e instanceof ProviderError && !e.retryable) {
           throw new PlatformError('BAD_REQUEST', `Model request rejected by ${modelId}: ${e.message}`);
         }
-        this.recordFailure(modelId);
+        const throttled = e instanceof ProviderError && e.kind === 'throttled';
+        if (!throttled) this.recordFailure(modelId);
+        onlyThrottled = throttled && (attempts.length === 0 || onlyThrottled);
         attempts.push({ modelId, error: (e as Error).message });
       }
     }

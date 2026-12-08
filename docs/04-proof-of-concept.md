@@ -105,7 +105,7 @@ email reply.
 
 ## 6. Test results
 
-`npm test` (Vitest) on 2026-12-08: **17 files, 124 tests, all passing** (about 60 s on a laptop). Typecheck passes for
+`npm test` (Vitest) on 2026-12-08: **19 files, 144 tests, all passing** (about 60 s on a laptop). Typecheck passes for
 all four packages; `vite build` succeeds; `cdk synth` succeeds.
 
 | File | Tests | Covers |
@@ -126,7 +126,9 @@ all four packages; `vite build` succeeds; `cdk synth` succeeds.
 | api/test/engine-concurrency.test.ts | 1 | one live lease per run with two workers |
 | api/test/migrate.test.ts | 3 | migration ordering, concurrent start-up skip, rollback of failed migration |
 | api/test/bedrock.test.ts | 3 | Converse request/response mapping, error classification |
-| infra/test/platform-stack.test.ts | 9 | encryption, private networking, secrets not in env, IAM tenant-path conditions, ALB origin header, Cognito PKCE client, alarms |
+| infra/test/platform-stack.test.ts | 11 | encryption, private networking, secrets not in env, IAM tenant-path conditions, ALB origin header, Cognito PKCE client, alarms, Bedrock IAM limited to EU Regions, worker health check, queue-age alarm and scaling |
+| core/test/review-fixes.test.ts | 9 | model gateway: throttling neither trips the breaker nor escalates tier, timeout aborts the provider call; ReDoS bounds on regex rules; own-property expression functions; baseline approval for agent-originated destructive actions and test-run writes; atomic idempotency reservation under a race |
+| api/test/review-fixes.test.ts | 9 | member management (no owner demotion by admins, no self-edit), cross-tenant workspace ids refused (FKs bypass RLS), webhook replay and non-JSON bodies, `/healthz` vs `/readyz`, generic 500s, AWS secret-name ownership check |
 
 ## 7. Production-shaped behaviour you can trigger locally
 

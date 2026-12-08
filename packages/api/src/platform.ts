@@ -159,6 +159,12 @@ export async function createPlatform(opts: CreatePlatformOptions = {}): Promise<
   const authMode = (env.AUTH_MODE ?? 'dev') as 'dev' | 'oidc';
   const modelProvider = (env.MODEL_PROVIDER ?? 'demo') as 'demo' | 'bedrock';
   if (env.NODE_ENV === 'production' && authMode === 'dev') throw new Error('AUTH_MODE=dev is not allowed when NODE_ENV=production');
+  // Real infrastructure configured → refuse the built-in development secrets, whatever NODE_ENV says.
+  // A local AWS emulator (AWS_ENDPOINT_URL, used by `npm run demo:aws` and compose) does not count as real infrastructure.
+  const realInfra = Boolean(env.DB_HOST || env.DATABASE_URL?.includes('.rds.amazonaws.com') || ((env.S3_BUCKET || env.SECRETS_BACKEND === 'aws') && !env.AWS_ENDPOINT_URL));
+  if (realInfra && authMode === 'dev' && env.ALLOW_DEV_AUTH_WITH_REAL_INFRA !== 'true') throw new Error('AUTH_MODE=dev is not allowed with real AWS infrastructure configured');
+  if (realInfra && env.SECRETS_BACKEND !== 'aws' && !env.SECRETS_MASTER_KEY) throw new Error('SECRETS_MASTER_KEY is required when real infrastructure is configured');
+  if (authMode === 'oidc' && (!env.OIDC_ISSUER || !env.OIDC_AUDIENCE)) throw new Error('AUTH_MODE=oidc requires OIDC_ISSUER and OIDC_AUDIENCE');
   const jwtSecret = env.JWT_SECRET ?? (authMode === 'dev' ? 'dev-only-jwt-secret-change-me-0123456789' : '');
   if (jwtSecret.length < 32) throw new Error('JWT_SECRET must be at least 32 characters');
 
@@ -166,7 +172,7 @@ export async function createPlatform(opts: CreatePlatformOptions = {}): Promise<
   if (!db) {
     const poolConfig = pgPoolConfig(env, Number(env.DB_POOL_SIZE ?? 10));
     if (poolConfig) {
-      db = new PgPoolDb(new pg.Pool(poolConfig), { tenantRole: 'app_user' });
+      db = new PgPoolDb(new pg.Pool(poolConfig), { tenantRole: 'app_user', systemRole: 'app_system' });
     } else {
       db = await PgliteDb.create(env.PGLITE_DATA_DIR || undefined);
     }
@@ -185,7 +191,7 @@ export async function createPlatform(opts: CreatePlatformOptions = {}): Promise<
       : new MemoryObjectStore();
 
   const demo = new DemoModelProvider();
-  const providers: ModelProvider[] = modelProvider === 'bedrock' ? [new BedrockProvider(new BedrockRuntimeClient({ region: env.BEDROCK_REGION ?? env.AWS_REGION }))] : [demo];
+  const providers: ModelProvider[] = modelProvider === 'bedrock' ? [new BedrockProvider(new BedrockRuntimeClient({ region: env.BEDROCK_REGION ?? env.AWS_REGION, maxAttempts: 1 }))] : [demo];
   const config: PlatformConfig = {
     jwtSecret,
     authMode,

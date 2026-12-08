@@ -74,7 +74,8 @@ export class ProviderError extends Error {
 /** Adapter interface. Bedrock (Converse), Bedrock Gateway (when GA), OpenAI-compatible endpoints and the offline demo model implement it. */
 export interface ModelProvider {
   readonly id: string;
-  invoke(modelId: string, req: ModelRequest): Promise<ProviderResult>;
+  /** `signal` is aborted when the gateway gives up on the call (timeout); providers must pass it to their transport. */
+  invoke(modelId: string, req: ModelRequest, opts?: { signal?: AbortSignal }): Promise<ProviderResult>;
 }
 
 export interface ModelCatalogEntry {

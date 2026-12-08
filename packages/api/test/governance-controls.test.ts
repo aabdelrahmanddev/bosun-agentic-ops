@@ -139,6 +139,8 @@ describe('governance controls', () => {
 
   describe('spend scopes (control the spend)', () => {
     const startManifest = async (text = MANIFEST_CLEAN) => {
+      // Distinct deliveries: identical bytes with an identical timestamp are rejected as a replay (409).
+      c.clock.advance(1_000);
       const r = await c.hook(c.seed.hanse.endpoints.manifest, { filename: 'm.txt', text });
       expect(r.status).toBe(202);
       await c.drain();

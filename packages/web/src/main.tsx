@@ -1,4 +1,4 @@
-import { StrictMode } from 'react';
+import { StrictMode, lazy } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import '@xyflow/react/dist/style.css';
@@ -7,11 +7,9 @@ import { SessionProvider, useSession } from './state';
 import { Layout } from './pages/Layout';
 import { Login } from './pages/Login';
 import { Workflows } from './pages/Workflows';
-import { WorkflowEditor } from './editor/WorkflowEditor';
 import { Agents } from './pages/Agents';
 import { AgentEditor } from './pages/AgentEditor';
 import { Runs } from './pages/Runs';
-import { RunDetail } from './pages/RunDetail';
 import { Approvals } from './pages/Approvals';
 import { Connections } from './pages/Connections';
 import { Policies } from './pages/Policies';
@@ -20,6 +18,10 @@ import { Knowledge } from './pages/Knowledge';
 import { Members } from './pages/Members';
 import { Usage } from './pages/Usage';
 import { DevTools } from './pages/DevTools';
+
+// React Flow is the heaviest dependency and only the editor and run-detail routes render a graph.
+const WorkflowEditor = lazy(() => import('./editor/WorkflowEditor').then((m) => ({ default: m.WorkflowEditor })));
+const RunDetail = lazy(() => import('./pages/RunDetail').then((m) => ({ default: m.RunDetail })));
 
 function Routed() {
   const { me, loading } = useSession();

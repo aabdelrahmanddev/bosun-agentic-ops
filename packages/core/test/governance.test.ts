@@ -79,7 +79,7 @@ describe('tool gateway: egress step', () => {
       decide: async (r) =>
         evaluatePolicies(r, [...PLATFORM_BASELINE_RULES, { id: 'allow-all', name: 'allow', effect: 'allow', cedar: 'permit(principal, action, resource);', enabled: true, source: 'tenant' }]),
       approvals: { find: async () => null, request: async () => ({ id: `apr-${++approvalsRequested}` }), markExecuted: async () => {} },
-      ledger: { get: async () => null, put: async () => {} },
+      ledger: { get: async () => null, reserve: async () => true, put: async () => {}, release: async () => {} },
       credentials: async () => ({ apiKey: 'k' }),
       execute: async (_t, input) => (sent.push(input), { messageId: 'm1' }),
       egress,

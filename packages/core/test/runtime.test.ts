@@ -94,7 +94,18 @@ function toolGateway(overrides: Partial<ToolGatewayDeps> = {}) {
       },
       markExecuted: async (_t, id) => void (approvals.get(id)!.status = 'executed'),
     },
-    ledger: { get: async (_t, k) => ledger.get(k) ?? null, put: async (e) => void ledger.set(e.idempotencyKey, e) },
+    ledger: {
+      get: async (_t, k) => ledger.get(k) ?? null,
+      reserve: async (e) => {
+        if (ledger.has(e.idempotencyKey)) return false;
+        ledger.set(e.idempotencyKey, { ...e, status: 'pending', durationMs: 0 });
+        return true;
+      },
+      put: async (e) => void ledger.set(e.idempotencyKey, e),
+      release: async (_t, k) => {
+        if (ledger.get(k)?.status === 'pending') ledger.delete(k);
+      },
+    },
     credentials: async () => ({ apiKey: 'sk_live_secret' }),
     execute: async (_tool, input, cred, opts) => {
       executed.push({ input, key: opts.idempotencyKey });
