@@ -7,6 +7,8 @@ effort: high
 skills:
   - tenant-isolation
   - tool-gateway
+  - fastify-api
+  - postgres
 memory: project
 color: red
 ---
@@ -25,4 +27,5 @@ Check, with file:line evidence:
 - Dependencies or code that fetches URLs (SSRF) or evaluates expressions (no eval).
 
 Report: Critical / High / Medium / Low with exploit scenario and fix. If you find nothing at a level, say so.
-Record recurring patterns (not one-off findings) in your memory.
+Record recurring patterns (not one-off findings) in your memory (the repo-root
+`.claude/agent-memory/security-reviewer/`).

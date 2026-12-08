@@ -1,7 +1,7 @@
 ---
 name: verify
 description: Verify a change in this repo before calling it done — picks and runs the right checks (typecheck, targeted and full Vitest suites, web build, cdk synth, demo smoke test) for the files that changed and reports results with evidence. Use after any code/infra/migration edit, before a commit or PR, or when the user asks "does it work", "run the tests", "check everything".
-allowed-tools: Bash(npm run *) Bash(npx vitest *) Bash(npx tsc *) Bash(git status *) Bash(git diff *) Bash(bash *)
+allowed-tools: Bash(npm run *) Bash(npx vitest *) Bash(npx tsc *) Bash(git status *) Bash(git diff *) Bash(bash *) Bash(python3 *)
 ---
 
 # Verify
@@ -24,6 +24,9 @@ allowed-tools: Bash(npm run *) Bash(npx vitest *) Bash(npx tsc *) Bash(git statu
 | `packages/api/**`, `db/migrations/**` | api typecheck, `npx vitest run packages/api` (migrations → also `migrate.test.ts`, `isolation.test.ts`) |
 | `packages/web/**` | web typecheck, `npm run build -w @platform/web` |
 | `packages/infra/**` | infra typecheck, `npx vitest run packages/infra`, `npm run synth` |
+| `.claude/**`, `CLAUDE.md` | `bash ${CLAUDE_SKILL_DIR}/scripts/lint-claude-config.sh` (frontmatter, JSON, hook exec bits, lengths) |
+| `db/migrations/**` (also) | `python3 .claude/skills/postgres/scripts/schema-audit.py` |
+| `packages/api/src/http/**` (also) | `bash .claude/skills/fastify-api/scripts/api-doc-coverage.sh` |
 | docs only | check links/anchors you touched; diagrams → `python3 docs/diagrams/build.py` |
 
 ## Gotchas

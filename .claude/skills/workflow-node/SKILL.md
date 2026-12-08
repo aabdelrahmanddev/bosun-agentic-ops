@@ -13,6 +13,8 @@ expressions), 0026 (composition, recursion limits), 0034 (catalog-driven editor)
    side-effect flag (drives default retries/idempotency), `defaultTimeoutMs`, editor `fields` (`FieldSpec`).
 2. `packages/core/src/workflow/validate.ts` / `compile.ts` — only if the node needs graph-level rules (ports,
    required upstream, loops) or compile-time resolution.
+   Triggers (`trigger.*`) set `isTrigger` and are consumed by `compile.ts` (the plan's `triggerId`/`triggerType`);
+   they need **no** engine handler — they start runs via the API, webhooks or schedules.
 3. `packages/api/src/services/engine.ts` — handler in `handlers` (`'type': async (c) => …`). Return `succeeded`
    with a port, `waiting` for human/time/external resume, or throw `PlatformError`. Side effects only via the tool
    gateway. If it is safe to run in the editor's "Test step", add it to the `executable` set.
@@ -26,6 +28,9 @@ expressions), 0026 (composition, recursion limits), 0034 (catalog-driven editor)
   compatible with already-published versions, or migrate via a new version.
 - Handlers must be **replay-safe**: the worker can crash after the effect and before the state write; anything
   external goes through the ledger with a stable idempotency key.
+- User-supplied regexes (`logic.validate` rules in `workflow/rules.ts`) run on the shared worker: catastrophic
+  backtracking blocks the event loop for every tenant and timeouts can't interrupt sync code — cap pattern/input
+  length or use a linear-time engine (RE2) for new pattern features.
 - Expressions: add functions only to the `FUNCTIONS` whitelist in `workflow/expressions.ts`; no `eval`, no user JS.
 - Waiting nodes persist state in `node_runs` with `status = 'waiting'` and resume via the outbox — don't hold a
   worker lease while waiting.

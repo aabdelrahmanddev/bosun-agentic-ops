@@ -29,8 +29,8 @@ touch web → `npm run build`. The `verify` skill runs the right set.
 - All tenant data access goes through `db.tenant(tenantId, fn)` (sets `app_user` role + `app.tenant_id`, RLS
   enforces). `db.system(fn)` bypasses RLS and is restricted to provisioning, queue claiming, webhook resolution and
   login/invitation lookups — every call site is listed in the system design. Adding one needs a justification there.
-- Tenant id comes from the verified token; the principal is reloaded from the DB per request (ADR-0003). Never take
-  tenant id from a body/query param.
+- Tenant is selected by the token (`tid`) or the `x-tenant-id` header and authorized by reloading the principal's
+  membership from the DB on every request (ADR-0003). Never take tenant id from a body/query param.
 - Every side-effecting tool call goes through `ToolGateway` (Cedar decision → egress check → approval → ledger).
   Fail closed when the policy store, secret store or egress rules are unavailable.
 - Approvals bind to `actionHash` (tenant, tool, input, idempotency key, connection). Changing what's hashed is a
@@ -52,5 +52,7 @@ touch web → `npm run build`. The `verify` skill runs the right set.
 - Status claims about AWS services must be labelled by evidence (verified on an AWS page / prior knowledge) with a date.
 
 ## Project skills (in `.claude/skills/`)
-`verify` · `tenant-isolation` · `tool-gateway` · `workflow-node` · `cdk-infra` · `aws-diagrams`.
+Platform: `verify` · `tenant-isolation` · `tool-gateway` · `workflow-node` · `cdk-infra` · `aws-diagrams`.
+Stack: `node-typescript` · `fastify-api` · `postgres` · `react-web` · `vitest-testing` · `docker-containers` ·
+`bedrock-models`. (No Terraform: IaC is CDK only.)
 General skills from `~/.claude/skills/`: `well-architected-review`, `system-design`, `adr`.

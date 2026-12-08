@@ -29,7 +29,15 @@ tests `test/platform-stack.test.ts` (synth both stages, `Template` assertions). 
   suppressions need a written reason.
 - Separate stateful and stateless stacks so app redeploys can never touch the database.
 
+## Known gaps (review 2026-12-08)
+- CloudFront → ALB is HTTP:80 guarded by an origin header secret; with real pilot data prefer VPC origins (internal
+  ALB) or HTTPS to the ALB. Verify VPC-origin support in eu-central-1 before proposing it.
+- Worker scales on CPU only and has no health check; no queue-age metric/alarm exists (ADR-0005's trigger can't fire).
+- `/healthz` (DB query) is both the ECS container check and the ALB check, and is public through CloudFront.
+
 ## Gotchas
+- Inspect the synthesized template, not just the TS: `npx cdk synth -c stage=prod -o <scratch dir>` keeps the repo
+  clean and shows rendered health checks, listeners and secret references.
 - `cdk synth` output goes to `cdk.out/` (gitignored); diff with `npx cdk diff` only when credentials exist.
 - Aurora engine versions are Region-specific — check availability before bumping `auroraPostgresVersion`.
 - CloudFront-scope WAF ACLs must be in us-east-1 (passed in by ARN).

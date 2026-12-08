@@ -15,7 +15,7 @@ fi
 
 [ -z "$files" ] && { echo "No changes detected."; exit 0; }
 
-core=0 api=0 web=0 infra=0 mig=0 docs=0 diag=0
+core=0 api=0 web=0 infra=0 mig=0 docs=0 diag=0 claude=0 http=0
 while IFS= read -r f; do
   case "$f" in
     packages/core/*) core=1 ;;
@@ -24,6 +24,8 @@ while IFS= read -r f; do
     packages/infra/*) infra=1 ;;
     db/migrations/*) mig=1; api=1 ;;
     docs/diagrams/*.py) diag=1 ;;
+    .claude/*|CLAUDE.md) claude=1 ;;
+    packages/api/src/http/*) http=1; api=1 ;;
     docs/*|*.md) docs=1 ;;
   esac
 done <<< "$files"
@@ -32,6 +34,9 @@ done <<< "$files"
 echo "Changed files:"; echo "$files" | sed 's/^/  /'
 echo; echo "Targeted checks:"
 [ $core = 1 ] && echo "  npx tsc -p packages/core/tsconfig.json && npx vitest run packages/core"
+[ $mig = 1 ] && echo "  python3 .claude/skills/postgres/scripts/schema-audit.py"
+[ $http = 1 ] && echo "  bash .claude/skills/fastify-api/scripts/api-doc-coverage.sh"
+[ $claude = 1 ] && echo "  bash .claude/skills/verify/scripts/lint-claude-config.sh"
 [ $mig = 1 ] && echo "  npx vitest run packages/api/test/migrate.test.ts packages/api/test/isolation.test.ts"
 [ $api = 1 ] && echo "  npx tsc -p packages/api/tsconfig.json && npx vitest run packages/api"
 [ $web = 1 ] && echo "  npx tsc -p packages/web/tsconfig.json && npm run build -w @platform/web"

@@ -20,16 +20,24 @@ approval/ledger/credentials/side effects — keep the two in sync when you add a
    it does and returns), `risk` (`ActionRisk` = `read` | `write` | `destructive`; drives default policy and retries), and a
    strict `inputSchema` (required fields, no `additionalProperties` surprises).
 2. Sandbox behaviour in `connectors/sandbox.ts` (deterministic; tests snapshot it).
-3. If it has a run-time destination (email recipient, URL, phone), make sure `egressTarget` extracts it so tenant
-   egress rules apply.
-4. Default policies in `packages/core/src/policy.ts` — new risk classes need explicit permit/require-approval rules;
-   no rule = deny.
+3. If it has a run-time destination (email recipient, URL, channel), declare it on the catalog action:
+   `egress: { channel: 'email', fields: ['to', 'cc'] }` — `egressTarget` is generic and reads that declaration.
+4. Policies: the platform baseline (non-overridable) lives in `packages/core/src/policy.ts`; tenant default rules
+   are `DEFAULT_TENANT_POLICIES` in `packages/api/src/services/tenants.ts`. No matching permit = deny.
 5. Rule of Two: if the action changes state or communicates externally, check `agent/capabilities.ts` classifies it so
    publishing an agent that also reads untrusted input + sensitive data is flagged.
 6. Tests: allowed, denied by policy, approval required → approve → executes exactly once, replay with same
    idempotency key doesn't re-execute, egress refused, policy store down → denied (fail closed).
 
 ## Gotchas
+- **Ledger is check-then-act (gap, 2026-12-08):** the ledger row is written after the connector returns, and both
+  `ApprovalService.decide` (API) and the engine's resume path execute approved calls — concurrent paths can run one
+  approval twice. Reserve first (insert a `pending` ledger row; conflict = in progress) or claim the approval with
+  `update … set status='executing' where status='approved'`.
+- Scrub connector **error** messages as well as outputs before they reach ledger, audit, traces or the model.
+- Publish-time controls (Rule of Two, review) are bypassed by draft agent runs and workflow test runs, and sub-agents
+  resolve the *current* published version — pin versions and carry run provenance (`triggerType`, call chain,
+  originating agent) into the principal so policies can require approval for agent-originated runs.
 - Never pass credentials or secret refs to the model or into traces; the gateway reads them after authorization.
 - Approval must execute the *stored* call, not a re-generated one — changing input after approval must invalidate it
   (that's what `actionHash` is for). Two identical calls from two runs are two approvals.

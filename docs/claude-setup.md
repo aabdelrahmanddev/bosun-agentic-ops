@@ -7,6 +7,8 @@
 | Path rules (migrations, core, web) | `.claude/rules/*.md` | only when Claude touches matching files |
 | General skills: `system-design`, `well-architected-review`, `adr` | `~/.claude/skills/` | on demand, any project |
 | Project skills: `verify`, `tenant-isolation`, `tool-gateway`, `workflow-node`, `cdk-infra`, `aws-diagrams` | `.claude/skills/` | on demand |
+| Stack skills: `node-typescript`, `fastify-api`, `postgres`, `react-web`, `vitest-testing`, `docker-containers`, `bedrock-models` | `.claude/skills/` | on demand |
+| Audit scripts: `verify/scripts/lint-claude-config.sh`, `postgres/scripts/schema-audit.py`, `fastify-api/scripts/api-doc-coverage.sh` | inside the skills | run by `verify` when relevant files change |
 | Subagents: `architecture-reviewer`, `security-reviewer` (read-only, Opus, high effort, own memory) | `.claude/agents/` | when delegated |
 | Hooks: block edits to applied migrations / lockfile / `.env` / generated files; typecheck the package after each TS edit | `.claude/settings.json`, `.claude/hooks/` | always (deterministic) |
 | Permissions: checks auto-allowed; deploy/`aws`/`git push` ask; real `.env` unreadable | `.claude/settings.json` | always |
