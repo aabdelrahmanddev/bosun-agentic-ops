@@ -1,0 +1,31 @@
+{
+  "name": "@bosun/agent-host",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node24 --packages=external --outfile=dist/main.js"
+  },
+  "dependencies": {
+    "@bosun/contracts": "*",
+    "@bosun/core": "*",
+    "@strands-agents/sdk": "^1.28.0",
+    "@modelcontextprotocol/client": "^2.5.0",
+    "zod": "^4.6.7",
+    "express": "^5.1.0",
+    "@opentelemetry/api": "^1.9.0",
+    "@smithy/signature-v4": "*",
+    "@aws-crypto/sha256-js": "*",
+    "@aws-sdk/credential-providers": "^3.1189.0",
+    "@aws-sdk/client-sts": "^3.1189.0",
+    "@aws-sdk/client-s3": "^3.1189.0",
+    "@aws-sdk/client-bedrock-runtime": "^3.1189.0"
+  },
+  "devDependencies": {
+    "@types/express": "*"
+  }
+}

@@ -1,0 +1,130 @@
+# Decisions made during the rebuild
+
+Decisions taken on the product owner's behalf while they were away, in the order they were taken. Architecture
+decisions that came from the design are in `SYSTEM_DESIGN.md` §12 (TD-01 to TD-25) and are not repeated here.
+Each entry: the decision, the alternatives, and why. Entries marked **Review** are the ones most worth a second look.
+
+## D-001 The POC is preserved at `poc-final`; the design is the first commit of the rebuild (2026-12-13)
+
+- **Decision.** Tag `poc-final` and branch `archive/poc` point at commit `63000f6`, the last POC commit. The only
+  uncommitted file, `SYSTEM_DESIGN.md`, was committed as the first commit on `rebuild/workflow-os`.
+- **Alternatives.** Commit the design first and tag after it.
+- **Why.** The tag should mark the POC as it was, without the document that replaces it.
+
+## D-002 Budget is $100 a month, not the brief's default of $200 (2026-12-13)
+
+- **Decision.** The AWS budget is $100 with alerts at 60 % and 85 %.
+- **Alternatives.** The brief's default of $200.
+- **Why.** The brief says the design wins where it sets a figure, and `SYSTEM_DESIGN.md` §13.2 sets $100 with an
+  alarm at $60 and a stop at $85.
+
+## D-003 No AWS access: build everything that needs none, and simulate nothing (2026-12-13) — Review
+
+- **Decision.** With no AWS credentials on the machine (`docs/BLOCKED.md`), the build covers code, IaC that
+  synthesises, and every test that needs no AWS. Integration tests, the end-to-end test and the demo exist and are
+  skipped with a message until a stage and credentials are present. No stand-in for a model, a gateway or a policy
+  engine was written to make them pass.
+- **Alternatives.** A local simulator of the AWS services, so that the demo "runs".
+- **Why.** The brief forbids a simulator in the demo path, and a simulator would produce evidence that proves
+  nothing about AWS. The cost is that nothing AWS-facing has been exercised; `docs/HANDOFF.md` says so.
+
+## D-004 Scope is Phase A of the design's roadmap (2026-12-13)
+
+- **Decision.** Build what `SYSTEM_DESIGN.md` §14.2 lists for Phase A: one cell, one pool account baseline, tenant
+  slices applied by the deployer, sign-up without billing, the manifest-discrepancy workflow end to end, the
+  governed tool path, approvals, the first cut of the freight pack, the custom-policy path, context graphs per
+  tenant, a smoke evaluation suite, trace and audit views, and conformance tests.
+- **Not built, by the design's own list.** The placement service and account creation on demand, billing, the free
+  trial, abuse controls, staging and weighted rollout, the general pack, Amazon Quick, disaster recovery.
+- **Why.** The design defines Phase A as the demo on production foundations, which is what the brief asks for.
+
+## D-005 Repository shape: the brief's folders, plus `libs/` for shared code (2026-12-13)
+
+- **Decision.** npm workspaces. `libs/contracts` (schemas and types), `libs/core` (pure logic), `libs/policy-kit`
+  (Cedar and Dogwood evaluation); `services/control-plane`, `services/executor`, `services/interceptor`,
+  `services/sandbox-tms`; `agents/host`; `policies`; `evals`; `demo`; `infra`; `web`. `workflows/` and `context/`
+  hold data. Package scope `@bosun`.
+- **Alternatives.** Put shared code inside `services/`; one package for everything.
+- **Why.** Pure logic with no I/O is the part that can be tested hard without AWS, and three runtimes (the API,
+  Lambda functions, the agent container) share it. Keeping it apart stops I/O leaking into it.
+
+## D-006 Infrastructure as code: AWS CDK in TypeScript (2026-12-13)
+
+- **Decision.** CDK v2 in TypeScript, using the L1 constructs in `aws-cdk-lib/aws-bedrockagentcore` for the
+  gateway, targets, policy engine, policies, runtime and workload identity.
+- **Alternatives.** CDK in Python; Terraform; the alpha L2 AgentCore module.
+- **Why.** One language across the repository lets infrastructure import the same stage config and names as the
+  code. The L1 constructs come from the CloudFormation specification, so they are the stable surface; the alpha
+  module can change between releases.
+
+## D-007 TypeScript 7 with Biome for lint and format (2026-12-13)
+
+- **Decision.** TypeScript 7.0 strict. Biome 2.6 does linting and formatting, including the floating-promise rule.
+- **Alternatives.** ESLint with typescript-eslint and Prettier.
+- **Why.** typescript-eslint 8.75 declares `typescript <6.1`, so it does not support the compiler in use.
+
+## D-008 The `dev` stage puts all three account roles in one account (2026-12-13) — Review
+
+- **Decision.** The stage config maps the cell, pool and sandbox roles to accounts. `dev` maps them to one.
+- **Alternatives.** Require AWS Organizations and three accounts for `dev`.
+- **Why.** There is one account and a $100 budget. Stacks, roles and IAM boundaries are identical; only the account
+  boundary is absent in `dev`. The `demo` stage can use three accounts without code changes.
+
+## D-009 Policies are tested with the official Cedar and Dogwood evaluators (2026-12-13)
+
+- **Decision.** `libs/policy-kit` wraps `@cedar-policy/cedar-wasm` and `@aws/dogwood-wasm`. Every policy in
+  `policies/` has allow and deny tests that run on these, including sequence rules.
+- **Alternatives.** Test policies only against a deployed policy engine.
+- **Why.** `@aws/dogwood-wasm` (Apache-2.0) provides `validate`, `replay` and an authorizer. This also settles the
+  design's assumption A-34 (offline replay of Dogwood rules) in the affirmative, pending a comparison with a live
+  engine.
+
+## D-010 Custom policies are labelled "analysed"; the proof job is not built (2026-12-13) — Review
+
+- **Decision.** The custom-policy path drafts, validates, replays and asks for confirmation. The proof step is an
+  interface with no implementation. Policies that pass are labelled "analysed", never "proven".
+- **Alternatives.** Write the Rust proof job without being able to compile or test it.
+- **Why.** The proof job needs Rust and cvc5 and rests on assumption A-33, which needs a deployed gateway to test.
+  The design names "analysed" as the fallback for exactly this case (§6.6, §13.6).
+
+## D-011 Agent Contexts are created by the deployer through the SDK (2026-12-13)
+
+- **Decision.** The tenant slice's Agent Contexts are created and deleted with `@aws-sdk/client-context` from the
+  deployer, not by CloudFormation.
+- **Alternatives.** A CloudFormation custom resource.
+- **Why.** No `AWS::Context::*` resource type exists in the installed CDK. The deployer already owns per-tenant
+  changes, and a custom resource would add a Lambda function whose only job is to call the same API.
+
+## D-012 Frontend: React 19, Vite, and a small component set of our own (2026-12-13)
+
+- **Decision.** React 19 with TypeScript and Vite. Styling with CSS custom properties and plain CSS modules. No UI
+  kit, no graph library, no canvas library: the ontology neighbourhood and the workflow view are small SVG
+  components. Sign-in through Amazon Cognito with `oidc-client-ts`.
+- **Alternatives.** A component library (MUI, Ant); Tailwind; React Flow for the workflow.
+- **Why.** The brief asks for restraint and a distinctive identity, which a template kit works against. The two
+  visualisations show a handful of nodes each, and a general canvas brings controls the product does not want.
+
+## D-013 Claude Code project config: hooks kept and repointed, POC skills removed (2026-12-13)
+
+- **Decision.** `.claude/settings.json` and both hooks stay. Their paths were updated to the new folders, with the
+  same protections (lockfile, env files, build output, applied migrations). The POC-specific skills, rules and
+  reviewer memories were removed; they described folders that no longer exist.
+- **Alternatives.** Leave them untouched.
+- **Why.** A hook that matches no path protects nothing.
+
+## D-014 The sandbox TMS is a Lambda function on Aurora through the Data API (2026-12-13)
+
+- **Decision.** The sandbox transport-management system is one Lambda function behind an HTTP API, storing data in
+  Aurora PostgreSQL Serverless v2 through the RDS Data API.
+- **Alternatives.** A container on Fargate with a direct database connection.
+- **Why.** The design asks for a real REST service on Aurora PostgreSQL. This form has no idle compute cost and
+  needs no VPC attachment, which matters with a $100 budget. Its tests run the same SQL on PGlite.
+
+## D-015 A fixture preview exists for visual checks of the web app only (2026-12-13) — Review
+
+- **Decision.** `web/preview` serves the web app against recorded fixture responses so that every screen can be
+  rendered and checked without AWS. It is not reachable from the demo scripts, and every preview screen carries a
+  "Preview data" marker.
+- **Alternatives.** No visual check until the platform is deployed.
+- **Why.** The brief asks for every screen to be checked by screenshot. The fixtures are test data for the UI, not
+  a model or platform simulator, and they are never used as demo evidence.

@@ -1,2 +1,0 @@
-- [Runtime review hotspots](runtime-review-hotspots.md) — gaps between ADR claims and code to re-check: leases, roles, DB identity, model gateway
-- [Review workflow tips](review-workflow-tips.md) — where Phase-2 deferrals live, read-only synth to scratchpad, sandbox connectors

@@ -1,8 +1,8 @@
-# Definition of done from CLAUDE.md: typecheck, tests, build, CDK synth. No AWS credentials needed (synth only).
+# Quality gates on every push. Nothing here needs AWS credentials: cdk synth runs offline.
+# Integration and end-to-end suites run against a deployed stage with `make test-integration` and `make test-e2e`.
 name: ci
 on:
   push:
-    branches: [main]
   pull_request:
 permissions:
   contents: read
@@ -15,32 +15,24 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v5
         with:
-          node-version: 24
+          node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run build
-      - run: npm run synth
-
-  # The presenter demo doubles as an end-to-end test: both use cases over real HTTP against a fresh seeded instance.
-  demo-smoke:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - name: Start a fresh demo instance
-        run: |
-          npm run demo > demo.log 2>&1 &
-      - name: Run both use cases through the API
-        run: npm run demo:api -- --auto
-      - name: Server log on failure
-        if: failure()
-        run: tail -100 demo.log
+      - name: Lint and format
+        run: npm run lint
+      - name: Type check
+        run: npm run typecheck
+      - name: Unit, contract and policy tests
+        run: npm test
+      - name: Build
+        run: npm run build
+      - name: Synthesize infrastructure (with cdk-nag)
+        run: npm run synth
+      - name: Secret scan
+        run: bash scripts/secret-scan.sh --all
+      - name: Dependency audit
+        run: npm audit --omit=dev --audit-level=high

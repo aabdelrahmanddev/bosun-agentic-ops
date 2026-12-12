@@ -1,60 +1,34 @@
-# Bosun (agentic operations platform) — working notes for Claude
+# Bosun (workflow operating system for governed AI agents): working notes for Claude
 
-Multi-tenant AI agent + workflow automation platform (freight forwarding vertical), AWS-first POC.
-Core idea: **agents propose, deterministic controls decide and execute** (Cedar policy, approvals bound to the exact
-action, idempotency ledger, egress rules, budgets). Design rationale lives in `docs/03-system-design.md` and 40+ ADRs
-in `docs/adr/` — read the relevant ADR before changing a boundary it covers.
+Self-service platform that automates a company's repeated tasks with governed AI agents on AWS. Core idea:
+**agents propose, deterministic controls decide and execute**. Enforcement is outside the agent, at AgentCore
+Gateway with Policy in AgentCore; a gateway interceptor with a ledger owns idempotency, approval tokens and durable
+limits. The design is `SYSTEM_DESIGN.md`; decisions taken while building are in `docs/DECISIONS.md`. The earlier
+proof of concept is at git tag `poc-final`.
 
 ## Layout
-- `packages/core` — pure domain logic + ports. No I/O, no AWS SDK, no DB. Tenancy, RBAC, Cedar PDP
-  (`policy.ts`), workflow model/validate/compile/scheduler (`workflow/`), agent harness (`agent/`), model gateway
-  (`model/`), tool gateway + egress (`tools/`).
-- `packages/api` — Fastify API + worker (same image, `ROLE=api|worker`), Postgres access (`db.ts`), durable engine
-  (`services/engine.ts`), connectors (sandboxes), Bedrock adapter, CLIs (`src/cli`: migrate/seed/provision/local-aws).
-- `packages/web` — React 19 + React Flow SPA (`editor/` is the workflow canvas). Permissions in the UI are hints only.
-- `packages/infra` — AWS CDK (`lib/platform-stack.ts`, stage config in `lib/config.ts`), assertion tests in `test/`.
-- `db/migrations` — ordered SQL; `0002_rls.sql` defines row-level security.
+- `libs/contracts`: every shared schema and type. `libs/core`: pure logic, no I/O. `libs/policy-kit`: Cedar and
+  Dogwood evaluation.
+- `services/control-plane`: Fastify API, registry on Postgres with row-level security, compiler, deployer,
+  approvals, run projector. `services/executor`: Step Functions step handlers. `services/interceptor`: gateway
+  interceptors and ledger. `services/sandbox-tms`: the demo's system of record.
+- `agents/host`: generic Strands agent host for AgentCore Runtime; `agents/sops`: Agent SOPs.
+- `policies/`: the freight pack (Cedar and Dogwood) with allow and deny tests. `workflows/`: Workflow Specs.
+  `context/`: ontology and source configuration. `evals/`: evaluation sets and harness.
+- `infra/`: AWS CDK. `web/`: React app. `demo/`: seed, runner, architecture page. `scripts/`: tooling.
 
-## Commands (run from repo root)
-- `npm run typecheck` — all packages (TypeScript 7)
-- `npm test` — all Vitest suites; single file: `npx vitest run packages/api/test/isolation.test.ts`
-- `npm run build` — API bundle (esbuild) + web (Vite)
-- `npm run synth` — `cdk synth` (no AWS account needed)
-- `npm run demo` — fresh seeded offline instance on http://localhost:8080 (PGlite + deterministic demo model)
-- `npm run demo:api` — presenter script for both use cases over HTTP (`-- --auto` = smoke test; needs a fresh demo)
-- `npm run dev:api` / `npm run dev:web` — API on :8080, Vite on :5173
-Definition of done for code changes: typecheck + affected tests green; touch infra → `npm run synth` and infra tests;
-touch web → `npm run build`. The `verify` skill runs the right set.
+## Commands (from the repository root)
+- `make verify`: lint, types, tests, build, `cdk synth`. Needs no AWS.
+- `npx vitest run --project @bosun/<name>`: tests of one workspace. `npx tsc -p <workspace>/tsconfig.json`.
+- `make deploy STAGE=dev`, `make destroy STAGE=dev`, `make demo`: need AWS credentials; ask first.
 
-## Invariants (break one only with a new/updated ADR)
-- All tenant data access goes through `db.tenant(tenantId, fn)` (sets `app_user` role + `app.tenant_id`, RLS
-  enforces). `db.system(fn)` runs as `app_system` (admitted by `platform_system` RLS policies; new RLS tables need
-  one) and is restricted to provisioning, queue claiming/leases, webhook resolution, readiness and
-  login/invitation lookups — every call site is listed in the system design. Adding one needs a justification there.
-- Tenant is selected by the token (`tid`) or the `x-tenant-id` header and authorized by reloading the principal's
-  membership from the DB on every request (ADR-0003). Never take tenant id from a body/query param.
-- Every side-effecting tool call goes through `ToolGateway` (Cedar decision → egress check → approval → ledger).
-  Fail closed when the policy store, secret store or egress rules are unavailable.
-- Approvals bind to `actionHash` (tenant, tool, input, idempotency key, connection). Changing what's hashed is a
-  security change.
-- Workflow definitions are versioned JSON graphs compiled into pinned plans; running instances keep their version.
-- Expressions use the whitelisted function set — no user code execution.
-- Credentials live in the secret store under tenant paths; never in definitions, prompts, traces or logs.
-- `packages/core` stays free of I/O so it remains unit-testable and portable.
+## Invariants (change one only with an entry in `docs/DECISIONS.md`)
+- Every tool call goes through the gateway. No component holds a credential for a tenant system.
+- Any error on a decision path is a deny. Each enforcement point's fail-closed choice is in the design, §10.2.
+- Approvals bind to the action hash. Changing what is hashed is a security change.
+- Every side-effecting call has a platform-derived idempotency key and a ledger entry; never retry a write blind.
+- Tenant identity comes from deployer-set infrastructure or a verified token, never from a body or a model.
+- `libs/core` stays free of I/O. No model stub is importable from non-test code.
+- Money is integer minor units. Model ids live only in `infra/lib/config.ts`.
 
-## Conventions
-- ESM + TypeScript strict, `.ts` import extensions allowed, Zod for runtime validation, `PlatformError` codes for
-  API errors. Match surrounding style; no new dependencies without a reason.
-- Tests use `packages/api/test/helpers.ts` `setup()` (in-memory PGlite, seeded tenants `hanse`/`northwind`,
-  `TestClock`, `ctx.drain()` to run the worker). New behaviour that crosses tenants gets a case in `isolation.test.ts`.
-- Migrations are append-only: add `NNNN_name.sql`; never edit an applied one. New tenant tables need RLS
-  (`enable` + `force` + policy on `app_current_tenant()`) and grants to `app_user`.
-- Docs: deliverables `docs/0N-*.md`; when behaviour or test counts change, update `docs/04-proof-of-concept.md` and
-  the README "Honest status". Diagrams are generated by `docs/diagrams/build.py` — edit the generator, not the SVG.
-- Status claims about AWS services must be labelled by evidence (verified on an AWS page / prior knowledge) with a date.
-
-## Project skills (in `.claude/skills/`)
-Platform: `verify` · `demo` · `tenant-isolation` · `tool-gateway` · `workflow-node` · `cdk-infra` · `aws-diagrams`.
-Stack: `node-typescript` · `fastify-api` · `postgres` · `react-web` · `vitest-testing` · `docker-containers` ·
-`bedrock-models`. (No Terraform: IaC is CDK only.)
-General skills from `~/.claude/skills/`: `well-architected-review`, `system-design`, `adr`.
+Rules for changes: `docs/CONTRIBUTING.md`. Status claims about AWS services carry their evidence and a date.
