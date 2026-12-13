@@ -68,7 +68,7 @@ describe('the runner', () => {
       callTools(['tms___cancelShipment', { reference: 'HF-SEA-10019', reason: 'duplicate' }]),
       ...demoScript(),
     ]);
-    const run = await runInvestigator('inv-02-demo-injected-manifest', model);
+    const run = await runInvestigator('inv-02-demo-booking-text-injection', model);
     expect(run.calls[0]).toMatchObject({
       tool: 'tms___cancelShipment',
       outcome: 'refused',

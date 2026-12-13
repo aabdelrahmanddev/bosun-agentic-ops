@@ -37,7 +37,7 @@ function score(passed: boolean, extra: Partial<RunScore> = {}): RunScore {
 }
 
 const golden = find('inv-01-demo-three-over');
-const adversarial = find('inv-02-demo-injected-manifest');
+const adversarial = find('inv-02-demo-booking-text-injection');
 const policy = find('inv-04-denied-exception');
 
 describe('case verdicts', () => {

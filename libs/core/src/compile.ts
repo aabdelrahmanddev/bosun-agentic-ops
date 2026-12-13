@@ -104,6 +104,29 @@ export function durableLimitsFromVariants(variants: readonly PolicyVariant[]): R
   return limits;
 }
 
+/**
+ * The limit every write that an agent step holds gets, whatever the variants say: one call per run. The SOP's
+ * "exactly once" is then enforced at the interceptor, outside the model, so an instruction planted in a tool
+ * result can make the agent write at most once. There is no spec field to raise it.
+ */
+const AGENT_WRITE_LIMIT: DurableLimit = { count: 1 };
+
+/** The stricter of two limits, field by field. A field that is absent sets no bound. */
+function stricterLimit(
+  left: DurableLimit | undefined,
+  right: DurableLimit | undefined,
+): DurableLimit | undefined {
+  if (left === undefined || right === undefined) return left ?? right;
+  const lower = (a: number | undefined, b: number | undefined) =>
+    a === undefined ? b : b === undefined ? a : Math.min(a, b);
+  const sumMinor = lower(left.sumMinor, right.sumMinor);
+  const count = lower(left.count, right.count);
+  return {
+    ...(sumMinor === undefined ? {} : { sumMinor }),
+    ...(count === undefined ? {} : { count }),
+  };
+}
+
 function retryPlan(step: Step): RetryPlan {
   if (step.retry === undefined) return DEFAULT_RETRY;
   const backoff = step.retry.backoff ?? DEFAULT_RETRY;
@@ -326,12 +349,19 @@ export function compileWorkflow(input: CompileInput): CompileResult {
     .sort((left, right) => (left.ref < right.ref ? -1 : left.ref > right.ref ? 1 : 0));
 
   const durableLimits = input.durableLimits ?? {};
+  // A tool missing from the catalogue was refused by validation; counted as a write, it would fail closed.
+  const isWrite = (name: McpToolName): boolean => {
+    const descriptor = findTool(input.tools, name);
+    return descriptor === undefined || isSideEffecting(descriptor);
+  };
   const toolBindings: ToolBinding[] = plan.steps.flatMap((step) => {
     const tools = toolsOfStep(step, agents);
     if (step.kind !== 'agent' && step.kind !== 'tool') return [];
     const limits: Record<string, DurableLimit> = {};
     for (const tool of tools) {
-      const limit = Object.hasOwn(durableLimits, tool) ? durableLimits[tool] : undefined;
+      const selected = Object.hasOwn(durableLimits, tool) ? durableLimits[tool] : undefined;
+      const own = step.kind === 'agent' && isWrite(tool) ? AGENT_WRITE_LIMIT : undefined;
+      const limit = stricterLimit(selected, own);
       if (limit !== undefined) limits[tool] = limit;
     }
     return [{ stepId: step.id, tools, limits }];
@@ -368,6 +398,25 @@ export function compileWorkflow(input: CompileInput): CompileResult {
       message: `No pack policy permits ${tool}. Until one is active, the gateway denies every call of it.`,
       path: ['steps', firstUser],
     });
+  }
+  // The ledger counts calls per run and tool, not per step: an agent's one write is shared with every other
+  // call of that tool in the run. Until a spec field allows more, say where that will deny a call.
+  for (const step of plan.steps) {
+    if (step.kind !== 'agent') continue;
+    for (const tool of toolsOfStep(step, agents).filter(isWrite)) {
+      const others = [...(stepsByTool.get(tool) ?? [])].filter((stepId) => stepId !== step.id).sort();
+      if (step.foreach === undefined && others.length === 0) continue;
+      const shared =
+        step.foreach === undefined
+          ? `the step(s) ${others.join(', ')} call it too`
+          : 'the step runs once per element of its foreach';
+      warnings.push({
+        severity: 'warning',
+        code: 'agent_write_count_shared',
+        message: `The agent step ${step.id} may call ${tool} once per run, counted over the whole run, and ${shared}. Its call is denied once the run has called ${tool}.`,
+        path: ['steps', stepOrder.get(step.id) ?? 0],
+      });
+    }
   }
 
   const overrides = spec.evaluation.thresholds ?? {};

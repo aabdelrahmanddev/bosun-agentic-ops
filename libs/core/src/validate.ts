@@ -16,16 +16,20 @@ import {
   versionedRef,
   type WorkflowSpec,
 } from '@bosun/contracts';
-import { isSideEffecting } from './action.ts';
+import { isSideEffecting, keyOnlyFields } from './action.ts';
 import { checkBudget, type PriceTable, worstCaseCallCost } from './cost.ts';
 import { MAX_DEADLINE_SECONDS, MAX_STEP_TIMEOUT_SECONDS } from './defaults.ts';
 import { parseIsoDurationSeconds } from './duration.ts';
 import {
   ExpressionError,
+  type ExpressionNode,
   hasExpression,
   type PathReference,
+  parseTemplate,
   referencesOf,
   stringsIn,
+  TEXT_FREE_FUNCTIONS,
+  type TemplatePart,
 } from './expressions.ts';
 import { checkSchemaSupported, validateJsonSchema } from './json-schema.ts';
 import { FREIGHT_RULES, possiblePorts, type RuleDefinition, type RuleRegistry } from './rules.ts';
@@ -490,7 +494,13 @@ export function validateWorkflow(spec: WorkflowSpec, context: ValidationContext)
     }
   };
 
-  const checkToolInput = (tool: ToolDescriptor, input: JsonObject, at: Path): void => {
+  /** `keyOnly`: business key fields the tool does not take; they feed the key and are never sent (action.ts). */
+  const checkToolInput = (
+    tool: ToolDescriptor,
+    input: JsonObject,
+    at: Path,
+    keyOnly: readonly string[] = [],
+  ): void => {
     const schema = tool.inputSchema;
     const properties = isObject(schema.properties) ? schema.properties : {};
     const { keyArgument } = tool.idempotency;
@@ -502,7 +512,7 @@ export function validateWorkflow(spec: WorkflowSpec, context: ValidationContext)
     }
     for (const name of Object.keys(input)) {
       const value = input[name];
-      if (value === undefined) continue;
+      if (value === undefined || keyOnly.includes(name)) continue;
       if (name === keyArgument) {
         warning(
           'key_argument_overwritten',
@@ -690,7 +700,9 @@ export function validateWorkflow(spec: WorkflowSpec, context: ValidationContext)
           error('unknown_tool', `The tool ${step.tool} does not exist on the gateway.`, [...at, 'tool']);
           break;
         }
-        checkToolInput(tool, step.input ?? {}, [...at, 'input']);
+        // Only a write has a business key, so only a write may carry a field the tool does not take.
+        const keyFields = isSideEffecting(tool) ? (step.idempotency?.key ?? []) : [];
+        checkToolInput(tool, step.input ?? {}, [...at, 'input'], keyOnlyFields(tool, keyFields));
         if (step.risk !== undefined && step.risk !== tool.risk) {
           error(
             'risk_mismatch',
@@ -799,6 +811,139 @@ export function validateWorkflow(spec: WorkflowSpec, context: ValidationContext)
         break;
       }
     }
+  });
+
+  // --- Rule of Two (§6.4, §9.3 layer 2) --------------------------------------------------------------
+  //
+  // An agent whose input may carry untrusted text holds no tool that changes state. Untrusted is the trigger
+  // payload (it comes from outside the company), the output of an agent step that read untrusted text, and a
+  // rule output that copies text from an untrusted input (`RuleDefinition.textSources`). A tool step's result
+  // is the system of record's data and an approval step's decision is the platform's, so both are trusted. A
+  // function in TEXT_FREE_FUNCTIONS yields no text, whatever it reads.
+  //
+  // An agent's own tool call cannot be approval-gated: an approval binds to the hash of one action, and the
+  // agent's call does not exist when its step starts. A write that needs a gate is therefore a tool step.
+
+  interface Untrusted {
+    /** Where the text enters the step. */
+    readonly path: Path;
+    /** The top-level input key it enters through. */
+    readonly key: string | number | undefined;
+    readonly why: string;
+  }
+  /** Per step, in step order: where untrusted text enters its input. */
+  const untrusted: (readonly Untrusted[])[] = [];
+  /** Per step with a foreach: why its `item` is untrusted, if it is. */
+  const itemWhy: (string | undefined)[] = [];
+
+  const pathText = (root: string, segments: readonly (string | number)[]): string =>
+    segments.reduce<string>(
+      (text, segment) => (typeof segment === 'number' ? `${text}[${segment}]` : `${text}.${segment}`),
+      root,
+    );
+
+  /** Why `steps.<id>[.<output>]`, read in step `index`, may carry untrusted text; `undefined` if it cannot. */
+  const stepOutputWhy = (index: number, segments: readonly (string | number)[]): string | undefined => {
+    const [id, output] = segments;
+    const targetIndex = typeof id === 'string' ? indexById.get(id) : undefined;
+    const target = targetIndex === undefined ? undefined : steps[targetIndex];
+    if (targetIndex === undefined || target === undefined || targetIndex >= index) {
+      // Reported above as an unknown, forward or self reference; counted as untrusted all the same.
+      return `"${pathText('steps', segments.slice(0, 1))}", which is not an earlier step`;
+    }
+    if (target.kind === 'tool' || target.kind === 'approval') return undefined;
+    const entering = untrusted[targetIndex] ?? [];
+    const [first] = entering;
+    if (first === undefined) return undefined;
+    if (target.kind === 'agent') return `the output of the agent step "${id}", which reads ${first.why}`;
+
+    // A rule step: an output is as trusted as the inputs it copies text from.
+    const definitions = target.rules.map((iri) => registry.get(iri));
+    if (definitions.some((definition) => definition === undefined)) {
+      return `the output of the rule step "${id}", which has a rule without an implementation`;
+    }
+    const names =
+      typeof output === 'string' ? [output] : definitions.flatMap((definition) => definition?.outputs ?? []);
+    for (const name of names) {
+      const owner = definitions.find((definition) => definition?.outputs.includes(name) ?? false);
+      // An output no rule declares, or a rule that does not say what it copies, copies every input.
+      const sources = owner?.textSources === undefined ? undefined : (owner.textSources[name] ?? []);
+      const copied = entering.find(
+        (entry) => sources === undefined || (typeof entry.key === 'string' && sources.includes(entry.key)),
+      );
+      if (copied !== undefined) return `"steps.${id}.${name}", which copies text from ${copied.why}`;
+    }
+    return undefined;
+  };
+
+  const nodeWhy = (node: ExpressionNode, index: number): string | undefined => {
+    if (node.type === 'literal') return undefined;
+    if (node.type === 'call') {
+      if (TEXT_FREE_FUNCTIONS.has(node.name)) return undefined;
+      for (const argument of node.args) {
+        const why = nodeWhy(argument, index);
+        if (why !== undefined) return why;
+      }
+      return undefined;
+    }
+    const segments = node.segments.map((segment) => ('key' in segment ? segment.key : segment.index));
+    switch (node.root) {
+      case 'trigger':
+        return `"${pathText('trigger', segments)}", which comes from outside the company`;
+      case 'item': {
+        const why = itemWhy[index];
+        return why === undefined ? undefined : `"item", an element of ${why}`;
+      }
+      case 'result':
+        // The answer to the step's own write: the system of record's data.
+        return undefined;
+      case 'steps':
+        return stepOutputWhy(index, segments);
+    }
+  };
+
+  /** Why the expressions of one string may yield untrusted text, first reason first. */
+  const whysIn = (text: string, index: number): string[] => {
+    if (!hasExpression(text)) return [];
+    let parts: readonly TemplatePart[];
+    try {
+      parts = parseTemplate(text);
+    } catch {
+      // Reported above, and the issue stops compilation.
+      return [];
+    }
+    return parts.flatMap((part) => {
+      const why = part.type === 'expression' ? nodeWhy(part.node, index) : undefined;
+      return why === undefined ? [] : [why];
+    });
+  };
+
+  steps.forEach((step, index) => {
+    if (step.foreach !== undefined) itemWhy[index] = whysIn(step.foreach, index)[0];
+    const entering: Untrusted[] = [];
+    for (const found of stringsIn(step.input ?? {})) {
+      const [why] = whysIn(found.text, index);
+      if (why !== undefined) {
+        entering.push({ path: ['steps', index, 'input', ...found.path], key: found.path[0], why });
+      }
+    }
+    untrusted[index] = entering;
+
+    if (step.kind !== 'agent') return;
+    const agent = agents.get(step.agent);
+    const [first] = entering;
+    if (agent === undefined || first === undefined) return;
+    const writes = agent.tools.filter((name) => {
+      const tool = findTool(context.tools, name);
+      return tool !== undefined && isSideEffecting(tool);
+    });
+    if (writes.length === 0) return;
+    const more = entering.length > 1 ? ` (and in ${entering.length - 1} more place(s) of its input)` : '';
+    error(
+      'rule_of_two_violation',
+      `The agent ${step.agent} holds a tool that changes state (${writes.join(', ')}), and this step gives it untrusted content: ${first.why}${more}. An agent that reads untrusted content may hold only reads (Rule of Two, §6.4). Give it only typed fields from rules and the system of record, or take the write out of the agent into a tool step, where policy and an approval can gate it.`,
+      first.path,
+    );
   });
 
   // --- Order of writes -------------------------------------------------------------------------------

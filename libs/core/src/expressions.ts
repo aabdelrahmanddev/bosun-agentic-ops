@@ -164,6 +164,13 @@ const DEFAULT_FUNCTION = 'default';
 /** Every function name an expression may call. */
 export const EXPRESSION_FUNCTIONS: readonly string[] = [...Object.keys(FUNCTIONS), DEFAULT_FUNCTION].sort();
 
+/**
+ * Functions whose result carries no text from their arguments: a count, a sum, an amount formatted from a
+ * whole number and a validated currency code. The compiler's Rule of Two check treats their result as trusted
+ * whatever they read. A function added to `FUNCTIONS` is not listed here unless the same holds for it.
+ */
+export const TEXT_FREE_FUNCTIONS: ReadonlySet<string> = new Set(['length', 'sum', 'formatMinor']);
+
 // --- Parser -----------------------------------------------------------------------------------------
 
 const OPEN = '{{';

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AGENT_HOST_ENV,
+  AgentHostEnvSchema,
   agentRuntimeName,
   auditObjectKey,
   bundleObjectKey,
@@ -20,6 +22,9 @@ import {
   ledgerTableName,
   logGroupName,
   McpToolNameSchema,
+  ModelProfilesJsonSchema,
+  modelProfileArn,
+  modelProfileName,
   PersonaSchema,
   payloadObjectPrefix,
   personaRoleName,
@@ -161,6 +166,61 @@ describe('resource names', () => {
     expect(dataBucketName('demo', '111122223333', 'ap-southeast-2').length).toBeLessThanOrEqual(63);
     expect(TenantIdSchema.safeParse('t'.repeat(21)).success).toBe(false);
     expect(WorkflowNameSchema.safeParse('w'.repeat(41)).success).toBe(false);
+  });
+});
+
+describe('application inference profiles', () => {
+  // The CloudFormation pattern of an inference profile name (UNVERIFIED on an AWS page, 2026-12-13).
+  const PROFILE_NAME = /^([0-9a-zA-Z][ _-]?)+$/;
+  const SONNET = 'us.anthropic.claude-sonnet-5-5';
+  const HAIKU = 'us.anthropic.claude-haiku-5-5';
+
+  it('names a profile after the stage, tenant, environment and model, in the profile alphabet', () => {
+    expect(modelProfileName('dev', hanse, 'test', HAIKU)).toBe(
+      'bosun-dev-hanse-test-us-anthropic-claude-haiku-5-5',
+    );
+    expect(modelProfileName('dev', hanse, 'prod', 'anthropic.claude-x-v1:0')).toBe(
+      'bosun-dev-hanse-prod-anthropic-claude-x-v1-0',
+    );
+  });
+
+  it('stays within 64 characters and unique per model for the longest tenant id', () => {
+    const tenant = TenantIdSchema.parse('t'.repeat(20));
+    const names = [SONNET, HAIKU, `${SONNET}-v2:0`, `${SONNET}-v3:0`].map((model) =>
+      modelProfileName('demo', tenant, 'prod', model),
+    );
+    for (const name of names) {
+      expect(name.length).toBeLessThanOrEqual(64);
+      expect(name).toMatch(PROFILE_NAME);
+      expect(name.startsWith(`bosun-demo-${tenant}-prod-us-anthropic-`)).toBe(true);
+    }
+    expect(new Set(names).size).toBe(names.length);
+    // Stable: the same model always gets the same name.
+    expect(modelProfileName('demo', tenant, 'prod', SONNET)).toBe(names[0]);
+  });
+
+  it('parses the model id to profile map and refuses anything else', () => {
+    const arn = 'arn:aws:bedrock:us-east-1:111122223333:application-inference-profile/a1b2c3d4e5f6';
+    const map = ModelProfilesJsonSchema.parse(JSON.stringify({ [HAIKU]: arn }));
+    expect(modelProfileArn(map, HAIKU)).toBe(arn);
+    expect(modelProfileArn(map, SONNET)).toBeUndefined();
+    expect(modelProfileArn(map, 'constructor')).toBeUndefined();
+    for (const wrong of [
+      'not json',
+      '{}',
+      JSON.stringify({ [HAIKU]: `arn:aws:bedrock:us-east-1:111122223333:inference-profile/${HAIKU}` }),
+      JSON.stringify({ [HAIKU]: 'arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-haiku-5-5' }),
+    ]) {
+      expect(ModelProfilesJsonSchema.safeParse(wrong).success, wrong).toBe(false);
+    }
+  });
+
+  it('is published per tenant environment and handed to the agent host', () => {
+    expect(tenantParameterName('dev', hanse, 'test', 'model-profiles')).toBe(
+      '/bosun/dev/tenants/hanse/test/model-profiles',
+    );
+    expect(AGENT_HOST_ENV.MODEL_PROFILES).toBe('MODEL_PROFILES');
+    expect(AgentHostEnvSchema.shape.MODEL_PROFILES.safeParse(undefined).success).toBe(false);
   });
 });
 

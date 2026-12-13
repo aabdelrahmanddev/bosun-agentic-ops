@@ -134,8 +134,9 @@ export const manifestDiscrepancySpec = {
       kind: 'agent',
       when: 'validate.discrepancy',
       agent: 'discrepancy-investigator@1',
+      // Typed fields only: the investigator holds a write, so it reads nothing a model extracted (Rule of Two).
       input: {
-        reference: '{{steps.extract.shipmentRef}}',
+        reference: '{{steps.booking.reference}}',
         discrepancies: '{{steps.validate.discrepantContainers}}',
       },
     },

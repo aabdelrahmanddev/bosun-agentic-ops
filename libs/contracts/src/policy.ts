@@ -1,17 +1,21 @@
 import { z } from 'zod';
 import { OntologyIriSchema } from './context.ts';
+import { payloadObjectPrefix } from './deployment.ts';
 import {
+  type Environment,
   EnvironmentSchema,
   LaneSchema,
   McpToolNameSchema,
   PolicyIdSchema,
+  type RunId,
   RunIdSchema,
   StepIdSchema,
+  type TenantId,
   TenantIdSchema,
   UserIdSchema,
   VersionNumberSchema,
 } from './ids.ts';
-import { IsoDateTimeSchema, JsonObjectSchema, Sha256HexSchema } from './primitives.ts';
+import { IsoDateTimeSchema, JsonObjectSchema, type Sha256Hex, Sha256HexSchema } from './primitives.ts';
 
 /**
  * Policy records (§6.6). Enforcement is done by the policy engine on each tenant gateway; these are the
@@ -228,12 +232,21 @@ export const ReplayDifferenceSchema = z.object({
 export type ReplayDifference = z.infer<typeof ReplayDifferenceSchema>;
 
 /**
+ * Where a replay's sessions came from: the tenant's own recorded calls of the environment (never another
+ * tenant's), or, while it has none, the pack's synthetic sessions, labelled as such.
+ */
+export const ReplaySourceSchema = z.enum(['tenant_recordings', 'pack_fixtures']);
+export type ReplaySource = z.infer<typeof ReplaySourceSchema>;
+
+/**
  * What the candidate would have changed in recorded sessions, call by call. Unlike `ReplayDifference` it can
  * describe the pack's synthetic fixture sessions, which have no run id; `synthetic` says which kind was used.
  */
 export const ReplayReportSchema = z.object({
   /** True when no recorded session of the tenant existed and the pack's synthetic sessions were replayed. */
   synthetic: z.boolean(),
+  /** Which sessions were replayed; the same fact as `synthetic`, named. */
+  source: ReplaySourceSchema,
   sessionsReplayed: z.int().nonnegative(),
   changes: z.array(
     z.object({
@@ -246,6 +259,84 @@ export const ReplayReportSchema = z.object({
   ),
 });
 export type ReplayReport = z.infer<typeof ReplayReportSchema>;
+
+// --- Recorded calls (TD-24) -------------------------------------------------------------------------
+
+/**
+ * The calls of a run as the interceptors record them for replay: one object per call the request interceptor let
+ * through, `calls/<requestTag>.json`, and one per answer the gateway gave, `calls/<requestTag>.answer.json`, under
+ * the run's payload prefix. They stay in the tenant's own prefix and under the bucket's retention; the control
+ * plane indexes their keys and reads them, with the tenant's `reader` session, only to replay.
+ *
+ * Writes are create-only and keyed by the request tag (SHA-256 of the run context and the JSON-RPC id), which a
+ * gateway retry of the same request repeats: the second write is a no-op. The ledger's claim relies on the same
+ * tag being unique per request.
+ */
+export function recordedCallPrefix(tenantId: TenantId, environment: Environment, runId: RunId): string {
+  return `${payloadObjectPrefix(tenantId, environment, runId)}calls/`;
+}
+
+export function recordedCallKey(
+  tenantId: TenantId,
+  environment: Environment,
+  runId: RunId,
+  requestTag: Sha256Hex,
+): string {
+  return `${recordedCallPrefix(tenantId, environment, runId)}${requestTag}.json`;
+}
+
+export function recordedCallAnswerKey(
+  tenantId: TenantId,
+  environment: Environment,
+  runId: RunId,
+  requestTag: Sha256Hex,
+): string {
+  return `${recordedCallPrefix(tenantId, environment, runId)}${requestTag}.answer.json`;
+}
+
+/**
+ * One tool call as it went on to the policy engine and the target. Never a header: no lane token, run context,
+ * approval token or credential. `input` is what replay evaluates policies on.
+ */
+export const RecordedCallObjectSchema = z.strictObject({
+  version: z.literal(1),
+  tenantId: TenantIdSchema,
+  environment: EnvironmentSchema,
+  runId: RunIdSchema,
+  stepId: StepIdSchema,
+  requestTag: Sha256HexSchema,
+  /** The policy session the call was evaluated in (the run id, or the run id and a generation). */
+  policySessionId: z.string().min(1).max(128),
+  tool: McpToolNameSchema,
+  lane: LaneSchema,
+  /** The arguments as sent on, the platform's idempotency key written in. */
+  input: JsonObjectSchema,
+  at: IsoDateTimeSchema,
+  /**
+   * Which interceptor wrote the record. The request interceptor writes it as it lets the call through; the
+   * response interceptor writes it, create-only, when the request interceptor never saw the call, which happens
+   * if the policy engine refuses a call before the request interceptor runs (their order is not documented).
+   */
+  recordedBy: z.enum(['request_interceptor', 'response_interceptor']),
+});
+export type RecordedCallObject = z.infer<typeof RecordedCallObjectSchema>;
+
+/** The gateway's answer to a recorded call, as the response interceptor saw it. */
+export const RecordedCallAnswerSchema = z.strictObject({
+  version: z.literal(1),
+  runId: RunIdSchema,
+  requestTag: Sha256HexSchema,
+  /**
+   * `allow` or `deny` by the policy engine; `session_invalidated` when the engine refused the policy session
+   * before evaluating the call, which therefore belongs to no session's history; `unknown` when the exchange
+   * failed and the answer says nothing either way.
+   */
+  verdict: z.enum(['allow', 'deny', 'session_invalidated', 'unknown']),
+  /** What came of the call: `success` only for a tool answer without an error; `not_sent` when it never left. */
+  outcome: z.enum(['success', 'failed', 'unknown', 'not_sent']),
+  answeredAt: IsoDateTimeSchema,
+});
+export type RecordedCallAnswer = z.infer<typeof RecordedCallAnswerSchema>;
 
 /**
  * The bounded check of a custom policy (D-010, D-019): every request of a finite probe grid, evaluated with

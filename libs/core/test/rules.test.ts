@@ -274,6 +274,63 @@ describe('ont:ReweighFeeRule', () => {
     expect(outcome.outputs.totalFeeMinor).toBe(18000);
   });
 
+  describe('the generation of each fee: how many charges of its type on its container were voided', () => {
+    const voided = (containerNo: string, chargeType = 'REWEIGH') => ({
+      containerNo,
+      chargeType,
+      amountMinor: 18000,
+      status: 'VOID',
+      voidedAt: '2026-11-02T10:00:00.000Z',
+    });
+    const generations = (charges: JsonObject[]) =>
+      Object.fromEntries(
+        (evaluate({ ...booking, charges }).outputs.feeContainers as JsonObject[]).map((fee) => [
+          fee.containerNo,
+          fee.priorVoidedCharges,
+        ]),
+      );
+
+    it('is 0 for a fee never posted before', () => {
+      expect(generations([])).toEqual({ MSKU1234565: 0, CSQU3054383: 0 });
+    });
+
+    it('counts every voided charge of the fee type on that container, and nothing else', () => {
+      expect(
+        generations([
+          voided('MSKU1234565'),
+          voided('MSKU1234565'),
+          // A charge reset by a rehearsal is voided too, never deleted: it counts the same way.
+          voided('CSQU3054383'),
+          voided('CSQU3054383', 'DEMURRAGE'),
+          voided('TGHU7654320'),
+        ]),
+      ).toEqual({ MSKU1234565: 2, CSQU3054383: 1 });
+    });
+
+    it('does not count a charge that was not voided: that container owes nothing and has no fee', () => {
+      const outcome = evaluate({
+        ...booking,
+        charges: [
+          voided('MSKU1234565'),
+          { containerNo: 'MSKU1234565', chargeType: 'REWEIGH', amountMinor: 18000, voidedAt: null },
+          { containerNo: 'CSQU3054383', chargeType: 'REWEIGH', amountMinor: 18000 },
+        ],
+      });
+      expect(outcome.outputs.feeContainers).toEqual([]);
+      expect(outcome.outputs.alreadyChargedContainers).toEqual(['MSKU1234565', 'CSQU3054383']);
+    });
+
+    it('goes up by one with each void, so a post, a void and a post again never repeat a key', () => {
+      const history: JsonObject[] = [];
+      const seen: unknown[] = [];
+      for (let round = 0; round < 3; round += 1) {
+        seen.push(generations(history).MSKU1234565);
+        history.push(voided('MSKU1234565'));
+      }
+      expect(seen).toEqual([0, 1, 2]);
+    });
+  });
+
   it('charges a repeated line of the document once', () => {
     const outcome = evaluate({
       declared: [{ containerNo: 'MSKU1234565', declaredKg: 20000 }],
@@ -477,5 +534,28 @@ describe('the registry', () => {
     expect(possiblePorts([rule(TOLERANCE.iri), rule(FEE.iri)])).toEqual(['clean', 'discrepancy']);
     expect(possiblePorts([rule(LIMIT.iri)])).toEqual(['withinLimit', 'approvalRequired']);
     expect(possiblePorts([])).toEqual([]);
+  });
+
+  it('says, for each rule, which outputs copy text from which inputs (the Rule of Two check reads it)', () => {
+    const declared = ['declared', 'compared', 'charges', 'declaredWeightField', 'comparedWeightField'];
+    for (const definition of FREIGHT_RULES.values()) {
+      const sources = definition.textSources;
+      expect(sources, definition.iri).toBeDefined();
+      for (const [output, inputs] of Object.entries(sources ?? {})) {
+        expect(definition.outputs, `${definition.iri} ${output}`).toContain(output);
+        for (const input of inputs) expect(declared, `${definition.iri} ${output}`).toContain(input);
+      }
+    }
+    // An unmatched line or an invalid number is whatever the compared document held; a matched line is a
+    // booking's container, and a valid number is eleven checked characters.
+    expect(rule(TOLERANCE.iri).textSources).toMatchObject({
+      discrepantContainers: ['declared'],
+      unmatchedContainers: ['compared'],
+    });
+    expect(rule(CHECK_DIGIT.iri).textSources).toEqual({ invalidContainerNumbers: ['compared'] });
+    expect(rule(FEE.iri).textSources).toEqual({
+      feeContainers: ['declared'],
+      alreadyChargedContainers: ['declared'],
+    });
   });
 });

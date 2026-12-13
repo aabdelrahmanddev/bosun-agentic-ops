@@ -52,13 +52,17 @@
             "type": "string"
           },
           "kind": {
-            "type": "string"
+            "type": "string",
+            "enum": ["WEIGHT_DISCREPANCY", "DOCUMENT_MISMATCH", "OTHER"]
           },
           "summary": {
             "type": "string"
           },
           "evidence": {
-            "type": "string"
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "clientRef": {
             "type": "string"

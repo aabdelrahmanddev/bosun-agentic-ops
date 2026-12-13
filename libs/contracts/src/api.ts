@@ -22,6 +22,7 @@ import {
   ConnectionIdSchema,
   EnvironmentSchema,
   McpToolNameSchema,
+  OperatorRequestIdSchema,
   PersonaSchema,
   PolicyIdSchema,
   RunIdSchema,
@@ -32,6 +33,7 @@ import {
   WorkflowNameSchema,
 } from './ids.ts';
 import { MicroUsdSchema } from './money.ts';
+import { OperatorDecisionSchema, OperatorRequestSchema, OperatorRequestStateSchema } from './operator.ts';
 import {
   CustomPolicyPipelineSchema,
   EnforcementModeSchema,
@@ -39,6 +41,7 @@ import {
   PolicyKindSchema,
   PolicyRecordSchema,
   PolicyVariantSchema,
+  ReplaySourceSchema,
   VariantSelectionSchema,
 } from './policy.ts';
 import {
@@ -205,10 +208,9 @@ export const DraftWorkflowRequestSchema = z.object({
 
 /**
  * The model that answered a drafting call: the configured id of the call's role, or its fallback when the
- * primary failed. Returned so that a reviewer, and the demo's evidence, can name it. The control plane always
- * sends it; it is optional only until the web app's preview fixtures carry it (`web/preview/fixtureTransport.ts`).
+ * primary failed. Returned so that a reviewer, and the demo's evidence, can name it.
  */
-export const AnsweredByModelSchema = z.string().min(1).max(200).optional();
+export const AnsweredByModelSchema = z.string().min(1).max(200);
 
 export const DraftWorkflowResponseSchema = z.object({
   draft: WorkflowDraftSchema,
@@ -261,7 +263,11 @@ export const WorkflowTriggerResponseSchema = z.object({
 export const SelectVariantRequestSchema = z.object({
   tool: McpToolNameSchema,
   variantId: z.string().min(1).max(80),
-  /** The verification report the person had open when confirming. Recorded with the choice. */
+  /**
+   * The report the person had open when confirming, recorded with the choice: the variant's
+   * `verificationReportRef` once that report exists, or, for a variant labelled `tested`, its `replayReportRef`.
+   * Any other value, a ref of another variant included, is refused.
+   */
   reportShownRef: z.string().min(1),
 });
 
@@ -279,6 +285,8 @@ export const VariantReportSchema = z.object({
   replay: z.object({
     /** True when the tenant had no recorded session and the pack's synthetic sessions were replayed. */
     synthetic: z.boolean(),
+    /** Which sessions were replayed; the same fact as `synthetic`, named. */
+    source: ReplaySourceSchema,
     sessions: z.array(
       z.object({
         sessionId: z.string().min(1),
@@ -302,10 +310,25 @@ export const VariantReportSchema = z.object({
 });
 export type VariantReport = z.infer<typeof VariantReportSchema>;
 
-/** The policy engine's mode on one environment's gateway. In `LOG_ONLY` every call succeeds. */
+/**
+ * The policy engine's mode on one environment's gateway, as the gateway reports it (D-026). In `LOG_ONLY` every
+ * call succeeds.
+ */
 export const EnforcementStateSchema = z.object({
   environment: EnvironmentSchema,
   mode: EnforcementModeSchema,
+  /**
+   * The mode the registry last recorded for the environment, when it has one. It differs from `mode` after a
+   * stack deploy reset the gateway: the screen shows that drift. `updatedAt` and `updatedBy` are present only
+   * while the two agree.
+   */
+  recordedMode: EnforcementModeSchema.optional(),
+  /**
+   * When and by whom `recordedMode` was set. Sent whenever a person set the mode, whether or not the gateway
+   * still has it, so a drift note can say who set the mode the gateway lost, and when.
+   */
+  recordedAt: IsoDateTimeSchema.optional(),
+  recordedBy: UserIdSchema.optional(),
   updatedAt: IsoDateTimeSchema.optional(),
   updatedBy: UserIdSchema.optional(),
 });
@@ -461,6 +484,27 @@ export const ImprovementProposalSchema = z.object({
   createdAt: IsoDateTimeSchema,
 });
 export type ImprovementProposal = z.infer<typeof ImprovementProposalSchema>;
+
+// --- Operator requests ------------------------------------------------------------------------------
+
+/** An operator request in the list, with the status of its run. */
+export const OperatorRequestSummarySchema = OperatorRequestSchema.extend({ runStatus: RunStatusSchema });
+export type OperatorRequestSummary = z.infer<typeof OperatorRequestSummarySchema>;
+
+export const OperatorRequestDetailResponseSchema = z.object({
+  request: OperatorRequestSchema,
+  runStatus: RunStatusSchema,
+  decision: OperatorDecisionSchema.optional(),
+  /** Whether the request can be decided now: it is open and its run has not ended. */
+  canDecide: z.boolean(),
+  cannotDecideReason: z.string().min(1).optional(),
+});
+
+export const DecideOperatorRequestSchema = z.object({
+  decision: OperatorDecisionSchema.shape.decision,
+  /** Always required: the decision is audited with it. */
+  reason: z.string().trim().min(1).max(1000),
+});
 
 // --- The route table --------------------------------------------------------------------------------
 
@@ -695,7 +739,9 @@ export const routes = {
     method: 'POST',
     path: '/api/policies/variants/select',
     journey: 'govern',
-    summary: 'Choose a variant for a tool. It enforces on test at once.',
+    summary:
+      'Choose a variant for a tool. It enforces on test at once, and on prod when a workflow version is next ' +
+      'promoted there.',
     body: SelectVariantRequestSchema,
     response: z.object({ selection: VariantSelectionSchema, policy: PolicyRecordSchema }),
   },
@@ -984,6 +1030,35 @@ export const additionalRoutes = {
     response: z.object({ policy: PolicyRecordSchema }),
   },
 
+  listOperatorRequests: {
+    method: 'GET',
+    path: '/api/operator-requests',
+    journey: 'run',
+    summary: 'Runs parked for a person: a denied call that escalates, or a write whose outcome is unknown.',
+    query: z.object({ state: OperatorRequestStateSchema.optional(), runId: RunIdSchema.optional() }),
+    response: z.object({ requests: z.array(OperatorRequestSummarySchema) }),
+  },
+
+  getOperatorRequest: {
+    method: 'GET',
+    path: '/api/operator-requests/:requestId',
+    journey: 'run',
+    summary: 'One operator request, its run status, its decision if any, and whether it can be decided now.',
+    params: z.object({ requestId: OperatorRequestIdSchema }),
+    response: OperatorRequestDetailResponseSchema,
+  },
+
+  decideOperatorRequest: {
+    method: 'POST',
+    path: '/api/operator-requests/:requestId/decision',
+    journey: 'run',
+    summary:
+      'Resume a parked run: retry the call, continue past it, or abandon the run. A reason is required.',
+    params: z.object({ requestId: OperatorRequestIdSchema }),
+    body: DecideOperatorRequestSchema,
+    response: z.object({ request: OperatorRequestSchema, decision: OperatorDecisionSchema }),
+  },
+
   getApprovalEvidence: {
     method: 'GET',
     path: '/api/approvals/:approvalId/evidence',
@@ -1023,6 +1098,36 @@ export type RouteOutput<Name extends RouteName, Part extends 'params' | 'query' 
 >;
 /** The parsed response of a route. */
 export type RouteResponse<Name extends RouteName> = z.infer<(typeof routes)[Name]['response']>;
+
+// The same for every route the control plane serves (`allRoutes`).
+
+type AnyPartOf<Name extends AnyRouteName, Part extends 'params' | 'query' | 'body'> =
+  (typeof allRoutes)[Name] extends Record<Part, infer Schema extends z.ZodType> ? Schema : never;
+
+/** What a client passes for one part of any route (before parsing). */
+export type AnyRouteInput<Name extends AnyRouteName, Part extends 'params' | 'query' | 'body'> = z.input<
+  AnyPartOf<Name, Part>
+>;
+/** What a server handler receives for one part of any route (after parsing). */
+export type AnyRouteOutput<Name extends AnyRouteName, Part extends 'params' | 'query' | 'body'> = z.infer<
+  AnyPartOf<Name, Part>
+>;
+
+/** A part is required when its schema has a required field, optional when `{}` satisfies it, absent otherwise. */
+type AnyRequestPart<Name extends AnyRouteName, Part extends 'params' | 'query' | 'body'> =
+  (typeof allRoutes)[Name] extends Record<Part, infer Schema extends z.ZodType>
+    ? Record<never, never> extends z.input<Schema>
+      ? { [K in Part]?: z.input<Schema> }
+      : { [K in Part]: z.input<Schema> }
+    : { [K in Part]?: never };
+
+/** What a client passes to call any route: its path parameters, query and body, as the route table declares them. */
+export type AnyRouteRequest<Name extends AnyRouteName> = AnyRequestPart<Name, 'params'> &
+  AnyRequestPart<Name, 'query'> &
+  AnyRequestPart<Name, 'body'>;
+
+/** The parsed response of any route. */
+export type AnyRouteResponse<Name extends AnyRouteName> = z.infer<(typeof allRoutes)[Name]['response']>;
 
 /** Fills the `:name` parameters of a route path. */
 export function buildPath(path: string, params: Readonly<Record<string, string | number>> = {}): string {

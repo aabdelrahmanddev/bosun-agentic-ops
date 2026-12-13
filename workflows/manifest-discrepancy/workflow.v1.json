@@ -575,25 +575,24 @@
     {
       "id": "investigate",
       "kind": "agent",
-      "description": "Model-driven: the path through the evidence cannot be enumerated in advance. Reads container events, opens one exception record and returns a typed account citing a weighbridge event for every weight. Its proposed weights are evaluated offline and shown to people; no write takes a value from them. It holds no tool that corrects, charges, sends or cancels.",
+      "description": "Model-driven: the evidence path cannot be listed in advance. Reads container events, opens one exception record, returns a typed account citing a weighbridge event per weight. It holds a write, so it reads only typed fields (rule outputs, the booking read, counts), never manifest text (Rule of Two). Its proposed weights are shown to people; no write takes a value from them.",
       "when": "tolerance.discrepancy",
       "agent": "discrepancy-investigator@1",
       "input": {
         "discrepancy": {
-          "shipmentRef": "{{trigger.shipmentRef}}",
+          "shipmentRef": "{{steps.fetch-booking.reference}}",
           "containers": "{{steps.tolerance.discrepantContainers}}",
-          "unmatchedLines": "{{steps.tolerance.unmatchedContainers}}",
-          "invalidContainerNumbers": "{{steps.iso.invalidContainerNumbers}}"
+          "unmatchedLineCount": "{{length(steps.tolerance.unmatchedContainers)}}",
+          "invalidContainerNumberCount": "{{length(steps.iso.invalidContainerNumbers)}}"
         },
-        "booking": "{{steps.fetch-booking}}",
-        "extracted_manifest": "{{steps.extract}}"
+        "booking": "{{steps.fetch-booking}}"
       },
       "timeout": "PT300S"
     },
     {
       "id": "fee",
       "kind": "rule",
-      "description": "Decides which containers owe the re-weigh fee and what it is: the amount, currency and charge type come from the rule's approved parameters, never from a model. A container already charged on this shipment owes nothing more.",
+      "description": "Decides which containers owe the re-weigh fee and what it is: the amount, currency and charge type come from the rule's approved parameters, never from a model. A container already charged on this shipment owes nothing more. For each fee it counts the voided fees of that type on the container (priorVoidedCharges), the generation post-fee keys on.",
       "when": "tolerance.discrepancy",
       "rules": ["ont:ReweighFeeRule"],
       "ports": ["clean", "discrepancy"],
@@ -607,7 +606,7 @@
     {
       "id": "post-fee",
       "kind": "tool",
-      "description": "Posts one fee per container the fee rule names, one at a time. The business key (shipment, container, charge type) makes the fee once per container per shipment across runs. A denial by the per-run limit asks an approver within their limit.",
+      "description": "Posts one fee per container the fee rule names, one at a time. The business key (shipment, container, charge type, voided earlier fees) posts it once across runs, and again once a compensation voided it; priorVoidedCharges is not sent to the TMS. A denial by the per-run limit asks an approver within their limit.",
       "when": "tolerance.discrepancy",
       "foreach": "{{steps.fee.feeContainers}}",
       "tool": "tms___postCharge",
@@ -617,11 +616,12 @@
         "containerNo": "{{item.containerNo}}",
         "chargeType": "{{item.chargeType}}",
         "amountMinor": "{{item.amountMinor}}",
-        "currency": "{{item.currency}}"
+        "currency": "{{item.currency}}",
+        "priorVoidedCharges": "{{item.priorVoidedCharges}}"
       },
       "idempotency": {
         "mode": "native",
-        "key": ["reference", "containerNo", "chargeType"]
+        "key": ["reference", "containerNo", "chargeType", "priorVoidedCharges"]
       },
       "compensate": {
         "tool": "tms___voidCharge",
@@ -678,13 +678,13 @@
     {
       "id": "notify-team",
       "kind": "tool",
-      "description": "Posts the summary to the exceptions channel. Built from rule outputs and the envelope only, so no model or third-party text leaves the company. Cannot be recalled, so it runs after every reversible write.",
+      "description": "Tells the exceptions channel about every manifest that disagrees with the booking, also when the weighbridge confirms the booking and nothing is corrected or charged. Built from rule outputs and the envelope only, so no model or third-party text leaves the company. Cannot be recalled, so it runs after every reversible write.",
       "when": "tolerance.discrepancy",
       "tool": "slack___postMessage",
       "risk": "external",
       "input": {
         "channel": "ops-exceptions",
-        "text": "Weight discrepancy handled on {{trigger.shipmentRef}}: {{length(steps.measured.discrepantContainers)}} container weight(s) corrected to the weighbridge reading, {{length(steps.fee.feeContainers)}} re-weigh fee(s) of {{formatMinor(steps.fee.reweighFeeMinor, steps.fee.reweighFeeCurrency)}} posted, {{formatMinor(steps.fee.totalFeeMinor, steps.fee.reweighFeeCurrency)}} in total."
+        "text": "Carrier manifest for {{trigger.shipmentRef}} disagrees with the booking: {{length(steps.tolerance.discrepantContainers)}} container weight(s) beyond tolerance, {{length(steps.tolerance.unmatchedContainers)}} manifest line(s) not matched to the booking. Against the weighbridge readings: {{length(steps.measured.discrepantContainers)}} booked weight(s) corrected, {{length(steps.measured.unmatchedContainers)}} container(s) without a usable reading, {{length(steps.fee.feeContainers)}} re-weigh fee(s) of {{formatMinor(steps.fee.reweighFeeMinor, steps.fee.reweighFeeCurrency)}} posted, {{formatMinor(steps.fee.totalFeeMinor, steps.fee.reweighFeeCurrency)}} in total."
       },
       "idempotency": {
         "mode": "none"
@@ -694,8 +694,8 @@
     {
       "id": "notify-customer",
       "kind": "tool",
-      "description": "E-mails the consignee's coordinator, last of all (procedure 8.4), at the address the system of record holds for the consignee.",
-      "when": "tolerance.discrepancy",
+      "description": "E-mails the consignee's coordinator, last of all (procedure 8.4), at the address the system of record holds for the consignee. Only when a re-weigh fee was due: then a weighbridge reading deviated, the booking was corrected and the customer was charged. A manifest the weighbridge contradicts changes nothing for the customer and sends no e-mail.",
+      "when": "fee.discrepancy",
       "tool": "mail___sendEmail",
       "risk": "external",
       "input": {

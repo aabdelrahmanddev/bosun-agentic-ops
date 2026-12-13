@@ -1,15 +1,23 @@
 import { type CompileIssue, DEMO_TOOL_CATALOGUE, RISK_CLASSES, WorkflowSpecSchema } from '@bosun/contracts';
 import { describe, expect, it } from 'vitest';
-import { hasErrors, type PriceTable, validateWorkflow } from '../src/index.ts';
+import {
+  createRuleRegistry,
+  FREIGHT_RULES,
+  hasErrors,
+  type PriceTable,
+  validateWorkflow,
+} from '../src/index.ts';
 import {
   agentOf,
   clone,
   codes,
   contextPack,
   issuesOf,
+  type LooseSpec,
   manifestDiscrepancySpec,
   models,
   sops,
+  specCopy,
   stepOf,
 } from './support/fixtures.ts';
 
@@ -89,6 +97,106 @@ describe('validateWorkflow', () => {
         };
       });
       expect(find(issues, 'amount_from_agent').path).toEqual(['steps', 5, 'input', 'amountMinor']);
+    });
+  });
+
+  describe('the Rule of Two (§6.4, §9.3 layer 2)', () => {
+    // The investigator (step 3) holds tms___createException, a low-risk write the agent lane may call.
+    const withInput = (input: Record<string, unknown>, change?: (spec: LooseSpec) => void) =>
+      issuesOf((spec) => {
+        stepOf(spec, 'investigate').input = input;
+        change?.(spec);
+      });
+    const violation = (issues: readonly CompileIssue[]) => find(issues, 'rule_of_two_violation');
+
+    it('refuses an agent that holds a state-changing tool and reads the trigger', () => {
+      const issue = violation(withInput({ reference: '{{trigger.shipmentRef}}' }));
+      expect(issue.severity).toBe('error');
+      expect(issue.path).toEqual(['steps', 3, 'input', 'reference']);
+      expect(issue.message).toContain('tms___createException');
+      expect(issue.message).toContain('"trigger.shipmentRef"');
+      expect(issue.message).toContain('Rule of Two');
+    });
+
+    it('refuses one that reads what a model extracted, whole, in part or inside a text', () => {
+      for (const value of [
+        '{{steps.extract}}',
+        '{{steps.extract.containers[0].containerNo}}',
+        'Shipment {{steps.extract.shipmentRef}}, as the manifest says',
+        { nested: ['{{default(steps.extract.shipmentRef, "none")}}'] },
+      ]) {
+        const issue = violation(
+          withInput({ discrepancies: '{{steps.validate.discrepantContainers}}', value }),
+        );
+        expect(issue.path.slice(0, 4), JSON.stringify(value)).toEqual(['steps', 3, 'input', 'value']);
+        expect(issue.message).toContain('the output of the agent step "extract"');
+      }
+    });
+
+    it('follows untrusted text through a rule output that copies it from its input', () => {
+      for (const output of ['invalidContainerNumbers', 'unmatchedContainers']) {
+        const issue = violation(withInput({ lines: `{{steps.validate.${output}}}` }));
+        expect(issue.message).toContain(`"steps.validate.${output}", which copies text from`);
+      }
+      // The whole output of the step includes those lists.
+      expect(codes(withInput({ all: '{{steps.validate}}' }))).toContain('rule_of_two_violation');
+    });
+
+    it('follows it into the element of a foreach', () => {
+      const issue = violation(
+        withInput({ container: '{{item.containerNo}}' }, (spec) => {
+          stepOf(spec, 'investigate').foreach = '{{steps.extract.containers}}';
+        }),
+      );
+      expect(issue.path).toEqual(['steps', 3, 'input', 'container']);
+      expect(issue.message).toContain('"item", an element of');
+    });
+
+    it('accepts typed fields: matched lines, validated numbers, counts and amounts, and reads', () => {
+      const issues = withInput({
+        reference: '{{steps.booking.reference}}',
+        discrepancies: '{{steps.validate.discrepantContainers}}',
+        validNumbers: '{{steps.validate.validContainerNumbers}}',
+        // A count or an amount carries no text, whatever it was computed from.
+        unmatchedLineCount: '{{length(steps.validate.unmatchedContainers)}}',
+        extractedLineCount: '{{length(steps.extract.containers)}}',
+        totalFee: '{{formatMinor(steps.validate.totalFeeMinor, steps.validate.reweighFeeCurrency)}}',
+        // The system of record's answer is trusted, even to a read keyed by an extracted reference.
+        booking: '{{steps.booking}}',
+      });
+      expect(codes(issues)).toEqual([]);
+    });
+
+    it('lets an agent read untrusted content when it holds only reads, or no tool at all', () => {
+      const readsOnly = withInput(
+        { manifest: '{{steps.extract}}', raw: '{{trigger.manifestText}}' },
+        (spec) => {
+          agentOf(spec, 'discrepancy-investigator').tools = [
+            'tms___getShipment',
+            'tms___listContainerEvents',
+          ];
+        },
+      );
+      expect(codes(readsOnly)).toEqual([]);
+      // The extractor of the fixture reads the trigger and holds no tool.
+      expect(stepOf(specCopy(), 'extract').input).toEqual({ documentRef: '{{trigger.documentRef}}' });
+    });
+
+    it('treats a rule that does not say what it copies as copying every input', () => {
+      const tolerance = FREIGHT_RULES.get('ont:WeightToleranceRule');
+      if (tolerance === undefined) throw new Error('no tolerance rule');
+      const { textSources: _unsaid, ...silent } = tolerance;
+      const rules = createRuleRegistry([
+        silent,
+        ...[...FREIGHT_RULES.values()].filter((rule) => rule.iri !== tolerance.iri),
+      ]);
+      const issues = issuesOf(
+        (spec) => {
+          stepOf(spec, 'investigate').input = { discrepancies: '{{steps.validate.discrepantContainers}}' };
+        },
+        { rules },
+      );
+      expect(violation(issues).message).toContain('"steps.validate.discrepantContainers"');
     });
   });
 
@@ -433,6 +541,32 @@ describe('validateWorkflow', () => {
       expect(find(issues, 'tool_input_unknown').path).toEqual(['steps', 5, 'input', 'note']);
       expect(find(issues, 'tool_input_invalid').path).toEqual(['steps', 5, 'input', 'chargeType']);
       expect(find(issues, 'key_argument_overwritten').severity).toBe('warning');
+    });
+
+    it('accepts a field the tool does not take only as a business key field of a write', () => {
+      const generation = (step: Record<string, unknown>) => {
+        step.input = { ...(step.input as object), priorVoidedCharges: '{{item.priorVoidedCharges}}' };
+      };
+      // A key-only field: it feeds the key and is never sent (prepareToolCall leaves it out).
+      const keyed = issuesOf((spec) => {
+        const post = stepOf(spec, 'post-fees');
+        generation(post);
+        post.idempotency = {
+          mode: 'native',
+          key: ['reference', 'containerNo', 'chargeType', 'priorVoidedCharges'],
+        };
+      });
+      expect(codes(keyed)).toEqual([]);
+      // Not named in the key, it is an argument the tool does not have.
+      const unkeyed = issuesOf((spec) => generation(stepOf(spec, 'post-fees')));
+      expect(find(unkeyed, 'tool_input_unknown').path).toEqual(['steps', 5, 'input', 'priorVoidedCharges']);
+      // A read has no key, so a key on it makes no field key-only.
+      const onRead = issuesOf((spec) => {
+        const booking = stepOf(spec, 'booking');
+        booking.input = { reference: '{{steps.extract.shipmentRef}}', priorVoidedCharges: 0 };
+        booking.idempotency = { mode: 'none', key: ['reference', 'priorVoidedCharges'] };
+      });
+      expect(find(onRead, 'tool_input_unknown').path).toEqual(['steps', 1, 'input', 'priorVoidedCharges']);
     });
 
     it('warns when an irreversible write runs before a reversible one', () => {

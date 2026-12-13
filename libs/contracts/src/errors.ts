@@ -36,6 +36,8 @@ export const ERROR_CODES = [
   'tool_failed',
   /** The outcome of a write cannot be established by the platform; a person reconciles it. */
   'tool_outcome_unknown',
+  /** A temporal policy changed and the gateway refused the policy session (409); nothing was sent. */
+  'policy_session_invalidated',
   /** A model, a tool target or an AWS service did not answer in time. */
   'upstream_timeout',
   /** The Workflow Spec did not compile. `details.issues` lists why. */
@@ -66,6 +68,7 @@ export const ERROR_HTTP_STATUS: Readonly<Record<ErrorCode, number>> = {
   reconcile_required: 409,
   tool_failed: 502,
   tool_outcome_unknown: 502,
+  policy_session_invalidated: 409,
   upstream_timeout: 504,
   compile_error: 422,
   isolation_violation: 403,

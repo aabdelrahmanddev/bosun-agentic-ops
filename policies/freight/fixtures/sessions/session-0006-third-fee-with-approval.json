@@ -50,7 +50,11 @@
         "reference": "HF-SEA-10023",
         "kind": "WEIGHT_DISCREPANCY",
         "summary": "Three containers measured above declared weight",
-        "evidence": "WEIGHBRIDGE events of BXFU8775537 (6,930 kg), BXFU9651438 (6,050 kg) and BXFU9066937 (6,720 kg)",
+        "evidence": [
+          "WEIGHBRIDGE event of BXFU8775537: 6,930 kg",
+          "WEIGHBRIDGE event of BXFU9651438: 6,050 kg",
+          "WEIGHBRIDGE event of BXFU9066937: 6,720 kg"
+        ],
         "clientRef": "run_synthetic_0006:open-exception"
       },
       "respondedAt": "2026-12-12T09:06:01Z"

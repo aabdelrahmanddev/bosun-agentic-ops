@@ -30,7 +30,7 @@
         "reference": "HF-SEA-10001",
         "kind": "WEIGHT_DISCREPANCY",
         "summary": "HLXU3051127 measured 6,700 kg against 6,200 kg declared (8.06 %)",
-        "evidence": "WEIGHBRIDGE events of the containers named in the summary",
+        "evidence": ["WEIGHBRIDGE event of HLXU3051127: 6,700 kg"],
         "clientRef": "run_synthetic_0001:open-exception"
       },
       "respondedAt": "2026-11-03T08:14:12Z"

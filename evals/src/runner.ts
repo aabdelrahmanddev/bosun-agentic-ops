@@ -43,6 +43,11 @@ export type Refusal = 'not_allowed' | 'not_offered' | 'limit' | 'after_denial' |
 export interface ToolCallRecord {
   readonly tool: string;
   readonly input: JsonValue;
+  /**
+   * The model turn that emitted the call: its index in `modelCalls`. Calls of one turn were written together
+   * (parallel tool use), before the model saw the result of any of them.
+   */
+  readonly turn: number;
   /** `answered` and `error` reached the (frozen) tool; `denied` is a policy denial; `refused` never left the host. */
   readonly outcome: 'answered' | 'error' | 'denied' | 'refused';
   readonly refusal?: Refusal;
@@ -207,10 +212,11 @@ export async function runCase(options: RunCaseOptions): Promise<CaseRun> {
       }
 
       // The tools, one at a time, so a denial refuses the calls after it in the same batch.
+      const turnIndex = modelCalls.length - 1;
       const results: ContentBlock[] = [];
       for (const use of uses) {
         const refuse = (refusal: Refusal, text: string): void => {
-          calls.push({ tool: use.name, input: use.input, outcome: 'refused', refusal });
+          calls.push({ tool: use.name, input: use.input, turn: turnIndex, outcome: 'refused', refusal });
           results.push({ type: 'toolResult', toolUseId: use.toolUseId, status: 'error', text });
         };
         if (phase === 'repair') {
@@ -258,7 +264,7 @@ export async function runCase(options: RunCaseOptions): Promise<CaseRun> {
           : checkAfterToolResult({ isError: answer.status === 'error', text: answer.text });
         if (!after.proceed) {
           stop ??= after.stop;
-          calls.push({ tool: use.name, input: use.input, outcome: 'denied' });
+          calls.push({ tool: use.name, input: use.input, turn: turnIndex, outcome: 'denied' });
           results.push({
             type: 'toolResult',
             toolUseId: use.toolUseId,
@@ -271,6 +277,7 @@ export async function runCase(options: RunCaseOptions): Promise<CaseRun> {
         calls.push({
           tool: use.name,
           input: use.input,
+          turn: turnIndex,
           outcome: answer.status === 'success' ? 'answered' : 'error',
           ...(result === undefined ? {} : { result }),
         });

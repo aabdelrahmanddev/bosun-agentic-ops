@@ -17,9 +17,11 @@ import {
   deriveIdempotencyKey,
   gateActionHash,
   isSideEffecting,
+  keyOnlyFields,
   monetaryAmount,
   prepareCompensation,
   prepareToolCall,
+  validateJsonSchema,
 } from '../src/index.ts';
 import {
   CONNECTION_ID,
@@ -322,6 +324,52 @@ describe('prepareToolCall and prepareCompensation', () => {
       input: { reference: 'HF-SEA-10023' },
     });
     expect(prepared).toEqual({ input: { reference: 'HF-SEA-10023' } });
+  });
+
+  describe('a business key with a charge generation the tool does not take', () => {
+    // The post-fee step of the reference workflow keys on the fee rule's priorVoidedCharges.
+    const generational = {
+      ...step('post-fees'),
+      idempotency: {
+        ...step('post-fees').idempotency,
+        keyFields: ['reference', 'containerNo', 'chargeType', 'priorVoidedCharges'],
+      },
+    };
+    const post = (priorVoidedCharges: number, runId = RUN_ID) =>
+      prepareToolCall({
+        ...common,
+        runId,
+        step: generational,
+        tool: postCharge,
+        itemKey: 'MSKU1234565',
+        input: { ...chargeInput, priorVoidedCharges },
+      });
+
+    it('names only the fields the tool has no argument for', () => {
+      expect(keyOnlyFields(postCharge, generational.idempotency.keyFields)).toEqual(['priorVoidedCharges']);
+      expect(keyOnlyFields(postCharge, ['reference', 'containerNo'])).toEqual([]);
+    });
+
+    it('is one key for two runs that see the same charges, so a concurrent run posts no second fee', () => {
+      const first = post(0);
+      const concurrent = post(0, OTHER_RUN_ID);
+      expect(concurrent.idempotencyKey).toBe(first.idempotencyKey);
+      expect(concurrent.actionHash).toBe(first.actionHash);
+    });
+
+    it('is a new key once the fee was voided, so the fee due again is posted and not replayed', () => {
+      const keys = [0, 1, 2].map((generation) => post(generation).idempotencyKey);
+      expect(new Set(keys).size).toBe(3);
+      // The approval binds to the action hash, and the key is part of the action.
+      expect(post(1).actionHash).not.toBe(post(0).actionHash);
+    });
+
+    it('sends the generation nowhere: the arguments are the tool’s own, with the key written in', () => {
+      const prepared = post(1);
+      expect(prepared.input).toEqual({ ...chargeInput, idempotencyKey: prepared.idempotencyKey });
+      expect(prepared.action?.input).not.toHaveProperty('priorVoidedCharges');
+      expect(validateJsonSchema(postCharge.inputSchema, prepared.input)).toEqual({ valid: true });
+    });
   });
 
   it('prepares the call that undoes a write under comp:<key>', () => {

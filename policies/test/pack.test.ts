@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { validatePolicySet } from '@bosun/policy-kit';
+import { DEMO_TOOL_CATALOGUE } from '@bosun/contracts';
+import { buildSchema, type FieldSpec, validatePolicySet } from '@bosun/policy-kit';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { loadCustomExamples, loadSessions, selectPolicies } from '../src/index.ts';
 import { DEMO_VARIANT, type Freight, loadFreight } from './support.ts';
@@ -39,6 +40,18 @@ describe('the freight-forwarding pack', () => {
     expect(everything).toHaveLength(freight.pack.manifest.policies.length);
     expect(validatePolicySet(everything, freight.schema)).toEqual([]);
     expect(validatePolicySet(freight.demo.enforced, freight.schema)).toEqual([]);
+  });
+
+  it('types every tool argument as the platform tool catalogue does, so policies test the real shapes', () => {
+    const catalogue = buildSchema(
+      DEMO_TOOL_CATALOGUE.map((tool) => ({ name: tool.mcpName, inputSchema: tool.inputSchema })),
+    );
+    const byName = (fields: readonly FieldSpec[]) => [...fields].sort((a, b) => a.name.localeCompare(b.name));
+    for (const tool of freight.schema.tools) {
+      const expected = catalogue.tools.find((entry) => entry.name === tool.name);
+      expect(expected, `${tool.name} is not in the tool catalogue`).toBeDefined();
+      expect(byName(tool.fields), tool.name).toEqual(byName(expected?.fields ?? []));
+    }
   });
 
   it('validates the custom examples and their property against the gateway schema', () => {

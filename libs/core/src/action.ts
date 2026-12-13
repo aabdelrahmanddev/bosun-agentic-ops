@@ -155,6 +155,30 @@ export function isSideEffecting(tool: Pick<ToolDescriptor, 'risk'>): boolean {
 }
 
 /**
+ * The business key fields that are not arguments of the tool. They tell one effect from another where the
+ * target has no field for the difference, such as the generation of a fee that was voided and is due again
+ * (`priorVoidedCharges`). They enter the idempotency key and are never sent to the target.
+ */
+export function keyOnlyFields(
+  tool: Pick<ToolDescriptor, 'inputSchema'>,
+  keyFields: readonly string[],
+): string[] {
+  const { properties } = tool.inputSchema;
+  const declared =
+    typeof properties === 'object' && properties !== null && !Array.isArray(properties) ? properties : {};
+  return keyFields.filter((field) => !Object.hasOwn(declared, field));
+}
+
+function withoutFields(input: JsonObject, fields: readonly string[]): JsonObject {
+  const kept: JsonObject = {};
+  for (const name of Object.keys(input)) {
+    const value = input[name];
+    if (value !== undefined && !fields.includes(name)) kept[name] = value;
+  }
+  return kept;
+}
+
+/**
  * Writes the platform's key into the tool's key argument, replacing whatever was there. A tool without a
  * key argument (mode `none`, and reads) gets its input back unchanged.
  */
@@ -216,7 +240,8 @@ export interface PreparedToolCall {
 
 /**
  * Everything the executor needs to make a tool step's call, from the compiled step and its resolved input:
- * the key, the arguments with the key written in, and for a write the action and its hash.
+ * the key, the arguments with the key written in, and for a write the action and its hash. Key-only fields
+ * (`keyOnlyFields`) are read for the key and left out of the arguments.
  */
 export function prepareToolCall(call: {
   step: CompiledToolStep;
@@ -229,18 +254,18 @@ export function prepareToolCall(call: {
   connectionId: ConnectionId;
 }): PreparedToolCall {
   const { step, tool, tenantId, environment, runId, itemKey, input, connectionId } = call;
-  if (!isSideEffecting(tool)) return { input: { ...input } };
+  const { keyFields } = step.idempotency;
+  const args = keyFields === undefined ? { ...input } : withoutFields(input, keyOnlyFields(tool, keyFields));
+  if (!isSideEffecting(tool)) return { input: args };
   const idempotencyKey = deriveIdempotencyKey({
     tenantId,
     environment,
     runId,
     stepId: step.id,
     ...(itemKey === undefined ? {} : { itemKey }),
-    ...(step.idempotency.keyFields === undefined
-      ? {}
-      : { business: { tool: tool.mcpName, fields: step.idempotency.keyFields, input } }),
+    ...(keyFields === undefined ? {} : { business: { tool: tool.mcpName, fields: keyFields, input } }),
   });
-  const action = buildAction({ tenantId, environment, tool, input, idempotencyKey, connectionId });
+  const action = buildAction({ tenantId, environment, tool, input: args, idempotencyKey, connectionId });
   const amount = monetaryAmount(tool, action.input);
   return {
     input: action.input,

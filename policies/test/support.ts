@@ -116,7 +116,9 @@ const DEFAULTS: Readonly<Record<string, () => ToolInput>> = {
     reference: DEMO_SHIPMENT,
     kind: 'WEIGHT_DISCREPANCY',
     summary: 'Three containers over declared weight',
-    evidence: 'WEIGHBRIDGE events',
+    evidence: DEMO_CONTAINERS.map(
+      ({ containerNo, correctedKg }) => `WEIGHBRIDGE event of ${containerNo}: ${correctedKg} kg`,
+    ),
     clientRef: 'run_test:open-exception',
   }),
   tms___correctWeight: () => ({

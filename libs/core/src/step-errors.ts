@@ -36,6 +36,9 @@ const STEP_ERROR_BY_CODE: Readonly<Record<ErrorCode, StepErrorName>> = {
   reconcile_required: STEP_ERRORS.reconcilePending,
   tool_failed: STEP_ERRORS.retryable,
   tool_outcome_unknown: STEP_ERRORS.outcomeUnknown,
+  // Nothing was sent, and the executor renews in-step (Fatal at the cap); one that escapes gets a fresh attempt,
+  // which re-reads the generation.
+  policy_session_invalidated: STEP_ERRORS.retryable,
   upstream_timeout: STEP_ERRORS.retryable,
   compile_error: STEP_ERRORS.fatal,
   isolation_violation: STEP_ERRORS.fatal,

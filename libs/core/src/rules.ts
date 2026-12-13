@@ -41,6 +41,13 @@ export interface RuleDefinition {
   readonly inputs: readonly string[];
   /** Names of the outputs the rule always writes. */
   readonly outputs: readonly string[];
+  /**
+   * For each output that can carry a string copied from the step input, the input keys it copies from. An
+   * output not named here carries only numbers, enumerations, identifiers the rule has validated and the
+   * rule's own approved parameters. The compiler's Rule of Two check (§9.3, layer 2) reads this: such an output
+   * is as trusted as those inputs. Without it, every output counts as a copy of every input.
+   */
+  readonly textSources?: Readonly<Record<string, readonly string[]>>;
   /** A sentence saying what is wrong with the parameters, or `undefined` when they are usable. */
   checkParameters(parameters: JsonObject | undefined): string | undefined;
   /** Throws `PlatformError('validation')` when parameters or input do not fit. */
@@ -59,17 +66,19 @@ function defineRule<Parameters, Input>(definition: {
   failPorts: readonly string[];
   inputs: readonly string[];
   outputs: readonly string[];
+  textSources: Readonly<Record<string, readonly string[]>>;
   parameters: z.ZodType<Parameters>;
   input: z.ZodType<Input>;
   evaluate: (parameters: Parameters, input: Input) => RuleOutcome;
 }): RuleDefinition {
-  const { iri, passPort, failPorts, inputs, outputs } = definition;
+  const { iri, passPort, failPorts, inputs, outputs, textSources } = definition;
   return {
     iri,
     passPort,
     failPorts,
     inputs,
     outputs,
+    textSources,
     checkParameters(parameters) {
       const parsed = definition.parameters.safeParse(parameters ?? {});
       return parsed.success ? undefined : describeIssues(parsed.error);
@@ -201,6 +210,13 @@ function lineOutput(line: WeightLine, rule: string): JsonObject {
   return { ...line, rule };
 }
 
+/**
+ * A matched line's container number equals one of `declared`, so it carries no more text than `declared` does;
+ * an unmatched line's number is whatever `compared` held.
+ */
+const COPIES_DECLARED = ['declared'] as const;
+const COPIES_COMPARED = ['compared'] as const;
+
 const WEIGHT_TOLERANCE = 'ont:WeightToleranceRule';
 
 const weightToleranceRule = defineRule({
@@ -215,6 +231,13 @@ const weightToleranceRule = defineRule({
     'withinToleranceContainers',
     'unmatchedContainers',
   ],
+  textSources: {
+    discrepantContainers: COPIES_DECLARED,
+    overweightContainers: COPIES_DECLARED,
+    underweightContainers: COPIES_DECLARED,
+    withinToleranceContainers: COPIES_DECLARED,
+    unmatchedContainers: COPIES_COMPARED,
+  },
   parameters: z.object({ tolerancePct: Percent }),
   input: WeightInputSchema,
   evaluate: ({ tolerancePct }, input) => {
@@ -258,6 +281,10 @@ const reweighFeeRule = defineRule({
     'reweighFeeChargeType',
     'totalFeeMinor',
   ],
+  textSources: {
+    feeContainers: COPIES_DECLARED,
+    alreadyChargedContainers: COPIES_DECLARED,
+  },
   parameters: z.object({
     thresholdPct: Percent,
     feeAmountMinor: z.int().positive(),
@@ -268,16 +295,20 @@ const reweighFeeRule = defineRule({
     /**
      * Charges the shipment already carries, as the system of record lists them. A container that has a
      * charge of the fee's type that was not voided owes nothing more: the fee is due once per container.
+     * A charge is never deleted; a voided one stays, with `voidedAt` set.
      */
     charges: z.array(JsonObjectSchema).default([]),
   }),
   evaluate: ({ thresholdPct, feeAmountMinor, feeCurrency, feeChargeType }, input) => {
     const { lines } = compareWeights(REWEIGH_FEE, input);
-    const charged = new Set(
-      input.charges
-        .filter((charge) => charge.chargeType === feeChargeType && (charge.voidedAt ?? null) === null)
-        .flatMap((charge) => (typeof charge.containerNo === 'string' ? [charge.containerNo] : [])),
-    );
+    const charged = new Set<string>();
+    const voidedByContainer = new Map<string, number>();
+    for (const charge of input.charges) {
+      if (charge.chargeType !== feeChargeType || typeof charge.containerNo !== 'string') continue;
+      // One test for both sets, so that every charge of the type is either live or voided, never neither.
+      if ((charge.voidedAt ?? null) === null) charged.add(charge.containerNo);
+      else voidedByContainer.set(charge.containerNo, (voidedByContainer.get(charge.containerNo) ?? 0) + 1);
+    }
     const beyond = lines.filter((line) => deviatesByMoreThan(line, thresholdPct));
     const due = beyond.filter((line) => !charged.has(line.containerNo));
     const already = beyond.filter((line) => charged.has(line.containerNo));
@@ -294,6 +325,12 @@ const reweighFeeRule = defineRule({
           amountMinor: feeAmountMinor,
           currency: feeCurrency,
           chargeType: feeChargeType,
+          /**
+           * The generation of the fee: how many charges of its type on this container were voided before. A
+           * posting step puts it in its business key, so that a fee a compensation voided can be posted again
+           * under a new key, while two runs that see the same charges still derive one key and post once.
+           */
+          priorVoidedCharges: voidedByContainer.get(line.containerNo) ?? 0,
         })),
         alreadyChargedContainers: already.map((line) => line.containerNo),
         reweighFeeMinor: feeAmountMinor,
@@ -318,6 +355,10 @@ const weightCorrectionLimitRule = defineRule({
   failPorts: ['approvalRequired'],
   inputs: ['declared', 'compared'],
   outputs: ['autoCorrectableContainers', 'approvalRequiredContainers'],
+  textSources: {
+    autoCorrectableContainers: COPIES_DECLARED,
+    approvalRequiredContainers: COPIES_DECLARED,
+  },
   parameters: z.object({ limitPct: Percent }),
   input: WeightInputSchema,
   evaluate: ({ limitPct }, input) => {
@@ -351,6 +392,8 @@ const iso6346Rule = defineRule({
   failPorts: ['discrepancy'],
   inputs: ['compared'],
   outputs: ['validContainerNumbers', 'invalidContainerNumbers'],
+  // A valid number is four letters, seven digits and a correct check digit: it cannot carry an instruction.
+  textSources: { invalidContainerNumbers: COPIES_COMPARED },
   parameters: z.object({ checkAlgorithm: z.literal(ISO6346_ALGORITHM) }),
   input: z.object({ compared: z.array(JsonObjectSchema) }),
   evaluate: ({ checkAlgorithm }, input) => {

@@ -40,7 +40,7 @@
         "reference": "HF-SEA-10002",
         "kind": "WEIGHT_DISCREPANCY",
         "summary": "MSKU7719043 and MSKU7719064 measured above declared weight",
-        "evidence": "WEIGHBRIDGE events of the containers named in the summary",
+        "evidence": ["WEIGHBRIDGE event of MSKU7719043", "WEIGHBRIDGE event of MSKU7719064"],
         "clientRef": "run_synthetic_0002:open-exception"
       },
       "respondedAt": "2026-11-04T10:02:50Z"

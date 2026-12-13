@@ -52,6 +52,13 @@ export const ApprovalIdSchema = z
   .brand<'ApprovalId'>();
 export type ApprovalId = z.infer<typeof ApprovalIdSchema>;
 
+/** An operator request (a run parked for a person, §6.9): `opr_` followed by a ULID. */
+export const OperatorRequestIdSchema = z
+  .string()
+  .regex(new RegExp(`^opr_${ULID}$`), 'expected "opr_" followed by a ULID')
+  .brand<'OperatorRequestId'>();
+export type OperatorRequestId = z.infer<typeof OperatorRequestIdSchema>;
+
 /** A policy in the registry: `pol_` followed by a ULID. Not the policy engine's own id. */
 export const PolicyIdSchema = z
   .string()

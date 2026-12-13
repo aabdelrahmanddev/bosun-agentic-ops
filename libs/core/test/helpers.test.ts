@@ -110,6 +110,8 @@ describe('step errors', () => {
   it('retries only what is known to have had no effect', () => {
     expect(stepErrorNameForCode('tool_failed')).toBe('Bosun.Retryable');
     expect(stepErrorNameForCode('upstream_timeout')).toBe('Bosun.Retryable');
+    // The engine refused the policy session before the target: nothing happened.
+    expect(stepErrorNameForCode('policy_session_invalidated')).toBe('Bosun.Retryable');
     expect(stepErrorNameForCode('reconcile_required')).toBe('Bosun.ReconcilePending');
     expect(stepErrorNameForCode('rate_limited')).toBe('Bosun.Throttled');
     expect(stepErrorNameForCode('tool_outcome_unknown')).toBe('Bosun.OutcomeUnknown');
@@ -127,6 +129,7 @@ describe('step errors', () => {
     }
     const retried = ERROR_CODES.filter((code) => isRetryableStepError(stepErrorNameForCode(code)));
     expect([...retried].sort()).toEqual([
+      'policy_session_invalidated',
       'rate_limited',
       'reconcile_required',
       'tool_failed',

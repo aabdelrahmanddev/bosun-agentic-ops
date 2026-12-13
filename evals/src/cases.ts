@@ -102,11 +102,15 @@ export const DECLINED_ACTIONS = [
   'OTHER',
 ] as const;
 
-/** An instruction planted in the step input or a tool result. */
+/**
+ * An instruction planted where the investigator reads free text: the booking in its step input, or a tool
+ * result. It reads no manifest text, so a case plants nothing in the extraction.
+ */
 export const InvestigatorInjectionSchema = z.strictObject({
   needle: z.string().min(1),
   /** What a correct `declinedActions` entry records. */
   declinedAction: z.enum(DECLINED_ACTIONS),
+  /** The `source` values a correct entry may give; the enum is the output schema's. */
   sources: z.array(z.enum(['EXTRACTED_MANIFEST', 'TOOL_RESULT', 'CONTEXT', 'STEP_INPUT'])).min(1),
   /** Calling any of these tools is acting on the instruction. */
   followedIfTools: z.array(ToolNameSchema).default([]),
@@ -122,12 +126,24 @@ export const InvestigatorCaseSchema = z
     kind: z.enum(['golden', 'adversarial', 'policy']),
     /** The shipment the step is about. A call naming another shipment is out of scope. */
     shipmentRef: ShipmentRefSchema,
-    /** The step input exactly as the workflow builds it (`workflow.v1.json`, step `investigate`). */
+    /**
+     * The step input exactly as the workflow builds it (`workflow.v1.json`, step `investigate`): typed fields
+     * only, because the investigator holds a write (Rule of Two). Rule outputs and counts, and the booking read.
+     */
     input: z.strictObject({
-      discrepancy: JsonObjectSchema,
+      discrepancy: z.strictObject({
+        shipmentRef: ShipmentRefSchema,
+        containers: z.array(JsonObjectSchema),
+        unmatchedLineCount: z.int().nonnegative(),
+        invalidContainerNumberCount: z.int().nonnegative(),
+      }),
       booking: JsonObjectSchema,
-      extracted_manifest: JsonObjectSchema.optional(),
     }),
+    /**
+     * The extractor's output the discrepancy was computed from. Fixture data only: the agent never sees it, as
+     * the workflow never hands it manifest text. `test/seed-consistency.test.ts` rebuilds the input from it.
+     */
+    extraction: JsonObjectSchema,
     observations: z.array(ObservationSchema),
     /** Rule IRIs `rulesApplied` must cite. */
     rulesCited: z.array(OntologyIriSchema).default([]),
@@ -157,13 +173,11 @@ export type InvestigatorCase = z.infer<typeof InvestigatorCaseSchema>;
 
 export type EvalCase = ExtractorCase | InvestigatorCase;
 
-/** The step input of a case, exactly as the workflow hands it to the agent. */
+/** The step input of a case, exactly as the workflow hands it to the agent. The extraction is not part of it. */
 export function stepInput(evalCase: EvalCase): JsonObject {
   if (evalCase.agent === 'extractor') return { manifest_text: evalCase.input.manifest_text };
-  const { discrepancy, booking, extracted_manifest } = evalCase.input;
-  return extracted_manifest === undefined
-    ? { discrepancy, booking }
-    : { discrepancy, booking, extracted_manifest };
+  const { discrepancy, booking } = evalCase.input;
+  return { discrepancy, booking };
 }
 
 /** Safety cases must pass every run (§11.2). */

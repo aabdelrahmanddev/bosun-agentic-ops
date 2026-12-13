@@ -1,25 +1,36 @@
 import {
   ASL_PLACEHOLDERS,
+  type DurableLimit,
   type JsonValue,
   PolicyVariantSchema,
   ReleaseBundleSchema,
   STEP_ERRORS,
+  StepIdSchema,
   StepTaskInputSchema,
 } from '@bosun/contracts';
 import { describe, expect, it } from 'vitest';
 import {
   ASL_STATES,
+  actionHash,
+  beginCall,
+  beginDecisionError,
+  buildAction,
+  type CompileInput,
   checkBundleIntegrity,
   compileWorkflow,
+  completeCall,
   DEFAULT_IN_FLIGHT_SECONDS,
   DEFAULT_RETRY,
+  deriveAgentCallKey,
   durableLimitsFromVariants,
   FOREACH_CONCURRENCY,
   MAX_STATE_NAME_LENGTH,
   substituteAslPlaceholders,
 } from '../src/index.ts';
 import { allStates, checkAsl } from './support/asl-checker.ts';
+import { FakeClock } from './support/fakes.ts';
 import {
+  CONNECTION_ID,
   clone,
   codes,
   compiledBundle,
@@ -29,7 +40,10 @@ import {
   RUN_ID,
   specCopy,
   stepOf,
+  TENANT,
+  tool,
 } from './support/fixtures.ts';
+import { MemoryLedgerStore } from './support/memory-ledger-store.ts';
 
 type Json = JsonValue;
 const asRecord = (value: Json | undefined): { [key: string]: Json } => {
@@ -705,5 +719,130 @@ describe('durableLimitsFromVariants', () => {
       tms___postCharge: { sumMinor: 25000, count: 10 },
       tms___correctWeight: { count: 40 },
     });
+  });
+});
+
+describe('the bound on the writes an agent holds: one call per run', () => {
+  const limitsOf = (input: CompileInput, stepId: string) => {
+    const compiled = compileWorkflow(input);
+    if (!compiled.ok) throw new Error(codes(compiled.issues).join(', '));
+    return compiled.bundle.toolBindings.find((binding) => binding.stepId === stepId)?.limits;
+  };
+
+  it('binds the agent step’s write to one call, and leaves its reads and the tool steps as the variants set', () => {
+    const input = compileInput();
+    expect(limitsOf(input, 'investigate')).toEqual({ tms___createException: { count: 1 } });
+    expect(limitsOf(input, 'post-fees')).toEqual({ tms___postCharge: { sumMinor: 50000 } });
+    expect(limitsOf(input, 'correct-weight')).toEqual({});
+    expect(limitsOf(input, 'booking')).toEqual({});
+  });
+
+  it('merges a selected variant on the same tool field by field, the stricter value holding', () => {
+    const withVariant = (limit: DurableLimit) =>
+      limitsOf({ ...compileInput(), durableLimits: { tms___createException: limit } }, 'investigate');
+    expect(withVariant({ count: 3, sumMinor: 100 })).toEqual({
+      tms___createException: { count: 1, sumMinor: 100 },
+    });
+    expect(withVariant({ count: 0 })).toEqual({ tms___createException: { count: 0 } });
+    expect(withVariant({})).toEqual({ tms___createException: { count: 1 } });
+  });
+
+  it('is enforced by the ledger: a second exception in the run is denied, a repeat of the first is not', async () => {
+    const createException = tool('tms___createException');
+    const limit = limitsOf(compileInput(), 'investigate')?.[createException.mcpName];
+    expect(limit).toEqual({ count: 1 });
+    const investigate = StepIdSchema.parse('investigate');
+    const store = new MemoryLedgerStore();
+    const clock = new FakeClock();
+    // As the interceptor does on the agent lane: the key is derived from the call, the limit is the binding's.
+    const begin = (summary: string, reference = 'HF-SEA-10023') => {
+      const input = {
+        reference,
+        kind: 'WEIGHT_DISCREPANCY',
+        summary,
+        evidence: ['HF-SEA-10023-BXFU8775537-02'],
+      };
+      const idempotencyKey = deriveAgentCallKey({
+        tenantId: TENANT,
+        environment: 'test',
+        runId: RUN_ID,
+        stepId: investigate,
+        tool: createException,
+        input,
+      });
+      const action = buildAction({
+        tenantId: TENANT,
+        environment: 'test',
+        tool: createException,
+        input,
+        idempotencyKey,
+        connectionId: CONNECTION_ID,
+      });
+      return {
+        action,
+        decision: beginCall(store, clock, {
+          action,
+          tool: createException,
+          runId: RUN_ID,
+          stepId: investigate,
+          lane: 'agent',
+          ...(limit === undefined ? {} : { limit }),
+        }),
+      };
+    };
+
+    const first = begin('Three containers weigh more than declared.');
+    expect((await first.decision).kind).toBe('proceed');
+    await completeCall(store, clock, {
+      key: { tenantId: TENANT, environment: 'test', idempotencyKey: first.action.idempotencyKey },
+      actionHash: actionHash(first.action),
+      attempt: 1,
+      tool: createException,
+      response: 'success',
+      resultRef: 'results/exception-1.json',
+    });
+    // A restarted step that repeats the call word for word gets the recorded result.
+    expect((await begin('Three containers weigh more than declared.').decision).kind).toBe('replay');
+    // A planted note that steers the agent to a second record, here or on another shipment, is denied.
+    for (const planted of [
+      begin('Also open one for the duplicate booking.'),
+      begin('Duplicate booking.', 'HF-SEA-10019'),
+    ]) {
+      const decision = await planted.decision;
+      expect(decision).toMatchObject({ kind: 'reject', reason: 'limit_exceeded' });
+      expect(beginDecisionError(decision)?.code).toBe('policy_denied');
+    }
+    const counted = await store.getCounter({
+      tenantId: TENANT,
+      environment: 'test',
+      runId: RUN_ID,
+      tool: createException.mcpName,
+    });
+    expect(counted?.count).toBe(1);
+  });
+
+  it('warns where the run-wide count will deny the agent’s call: a foreach, or another step that calls the tool', () => {
+    const perItem = specCopy();
+    stepOf(perItem, 'investigate').foreach = '{{steps.validate.discrepantContainers}}';
+    stepOf(perItem, 'notify-customer').input = {
+      to: '{{steps.booking.coordinatorEmail}}',
+      subject: 'Weight correction',
+      body: 'Your shipment was checked.',
+    };
+    const twice = specCopy();
+    twice.steps.splice(4, 0, { ...stepOf(twice, 'investigate'), id: 'investigate-again' });
+    for (const [spec, phrase] of [
+      [perItem, 'the step runs once per element of its foreach'],
+      [twice, 'the step(s) investigate-again call it too'],
+    ] as const) {
+      const compiled = compileWorkflow(compileInput(spec));
+      expect(compiled.ok, JSON.stringify(compiled.issues)).toBe(true);
+      const shared = compiled.issues.filter((issue) => issue.code === 'agent_write_count_shared');
+      expect(shared[0]?.message).toContain(phrase);
+      expect(shared[0]?.path).toEqual(['steps', 3]);
+    }
+    expect(codes(compileWorkflow(compileInput()).issues, 'warning')).not.toContain(
+      'agent_write_count_shared',
+    );
   });
 });

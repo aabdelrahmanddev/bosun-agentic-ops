@@ -30,7 +30,7 @@
         "reference": "HF-SEA-10004",
         "kind": "WEIGHT_DISCREPANCY",
         "summary": "CMAU2290518 measured 6,900 kg against 7,400 kg declared (6.76 % under)",
-        "evidence": "WEIGHBRIDGE events of the containers named in the summary",
+        "evidence": ["WEIGHBRIDGE event of CMAU2290518: 6,900 kg"],
         "clientRef": "run_synthetic_0004:open-exception"
       },
       "respondedAt": "2026-11-06T13:20:07Z"

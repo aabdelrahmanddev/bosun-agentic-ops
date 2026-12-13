@@ -252,6 +252,43 @@ export function personaRoleName(stage: StageName, tenantId: TenantId, persona: P
   return hyphenated(resourcePrefix(stage), tenantId, 'persona', persona);
 }
 
+// Application inference profile names: letters and digits, each followed by at most one " ", "_" or "-", at
+// most 64 characters (the CloudFormation resource schema of AWS::Bedrock::ApplicationInferenceProfile, prior
+// knowledge, 2026-12-13, UNVERIFIED on an AWS page; `infra` tests the synthesised names against it).
+const MODEL_PROFILE_NAME_MAX = 64;
+
+/** FNV-1a, 32 bits, as 8 hex digits: a short stable tag for a name that would not fit otherwise. Not security. */
+function shortTag(text: string): string {
+  let hash = 0x811c9dc5;
+  for (const char of text) {
+    hash ^= char.codePointAt(0) ?? 0;
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0');
+}
+
+/**
+ * The application inference profile of one model in one tenant environment (§5.3), so that Bedrock's own usage
+ * is attributed to the tenant. The model id's punctuation becomes "-" (`us.vendor.model-1-0` →
+ * `…-us-vendor-model-1-0`); when the whole would pass 64 characters, the model part is shortened
+ * and a tag of the full model id keeps the name unique.
+ */
+export function modelProfileName(
+  stage: StageName,
+  tenantId: TenantId,
+  environment: Environment,
+  modelId: string,
+): string {
+  const model = modelId.replace(/[^0-9A-Za-z]+/g, '-').replace(/^-+|-+$/g, '');
+  const head = hyphenated(resourcePrefix(stage), tenantId, environment);
+  const full = model === '' ? hyphenated(head, shortTag(modelId)) : hyphenated(head, model);
+  if (full.length <= MODEL_PROFILE_NAME_MAX) return full;
+  const tag = shortTag(modelId);
+  const room = MODEL_PROFILE_NAME_MAX - head.length - tag.length - 2;
+  const shortened = model.slice(0, Math.max(0, room)).replace(/-+$/, '');
+  return shortened === '' ? hyphenated(head, tag) : hyphenated(head, shortened, tag);
+}
+
 /** The tenant's user pool that issues the lane tokens. */
 export function laneUserPoolName(stage: StageName, tenantId: TenantId): string {
   return hyphenated(resourcePrefix(stage), tenantId, 'lanes');
@@ -278,6 +315,14 @@ export function laneClientSecretName(
 }
 
 /**
+ * The signing secret of one webhook endpoint. The control plane creates it in the cell account when the endpoint is
+ * created and reads it to verify a delivery; the registry keeps only this name (D-028).
+ */
+export function webhookSecretName(stage: StageName, tenantId: TenantId, hookId: string): string {
+  return `bosun/${stage}/${tenantId}/webhooks/${hookId}`;
+}
+
+/**
  * Values the deployer writes for a tenant environment, as SSM parameters. Shared components (the executor
  * serves every tenant of a pool account) read them by name, because no environment variable can hold a
  * value per tenant.
@@ -291,6 +336,8 @@ export const TENANT_PARAMETERS = [
   'lane-token-endpoint',
   'agent-runtime-arn',
   'agent-context-arn',
+  /** JSON: model id → the tenant environment's application inference profile for it (`ModelProfilesJsonSchema`). */
+  'model-profiles',
 ] as const;
 export type TenantParameter = (typeof TENANT_PARAMETERS)[number];
 
@@ -301,6 +348,45 @@ export function tenantParameterName(
   parameter: TenantParameter,
 ): string {
   return `/bosun/${stage}/tenants/${tenantId}/${environment}/${parameter}`;
+}
+
+/**
+ * An application inference profile. AWS gives each one a generated id; the shape of that id is UNVERIFIED
+ * (2026-12-13), so only the service, account and resource type are held to.
+ */
+export const ApplicationInferenceProfileArnSchema = z
+  .string()
+  .regex(
+    /^arn:aws[a-z-]*:bedrock:[a-z0-9-]+:\d{12}:application-inference-profile\/[A-Za-z0-9]+$/,
+    'expected the ARN of an application inference profile',
+  );
+
+/**
+ * Model id → the tenant environment's application inference profile for that model. Model calls go to the
+ * profile, so that Bedrock records the usage against the tenant; prices, usage records and traces stay keyed
+ * by the model id. A model without an entry is not called (a deployment fault, `internal`).
+ */
+export const ModelProfileMapSchema = z
+  .record(z.string().min(1).max(256), ApplicationInferenceProfileArnSchema)
+  .refine((map) => Object.keys(map).length > 0, 'expected at least one model');
+export type ModelProfileMap = z.infer<typeof ModelProfileMapSchema>;
+
+/** The map as JSON text: the `model-profiles` parameter and the agent host's `MODEL_PROFILES`. */
+export const ModelProfilesJsonSchema = z
+  .string()
+  .transform((text, ctx) => {
+    try {
+      return JSON.parse(text) as unknown;
+    } catch {
+      ctx.addIssue({ code: 'custom', message: 'expected JSON' });
+      return z.NEVER;
+    }
+  })
+  .pipe(ModelProfileMapSchema);
+
+/** The profile to call for `modelId`, or undefined. Own keys only: `constructor` is not a model. */
+export function modelProfileArn(map: ModelProfileMap, modelId: string): string | undefined {
+  return Object.hasOwn(map, modelId) ? map[modelId] : undefined;
 }
 
 // Object keys in the data bucket. Every key starts with the tenant id, which IAM compares with the session tag.
@@ -482,6 +568,11 @@ export const AgentHostEnvSchema = z.object({
   RUN_CONTEXT_PUBLIC_KEY: PublicKeySchema,
   /** The tenant environment's context graph. Absent until the first graph build. */
   AGENT_CONTEXT_ARN: ArnSchema.optional(),
+  /**
+   * JSON of the tenant environment's application inference profiles by model id (`ModelProfilesJsonSchema`,
+   * which the host parses at start-up). Every model call goes to the profile of its model.
+   */
+  MODEL_PROFILES: z.string().min(2),
   /**
    * The pool's Bedrock Guardrail, applied to every model call of the host. Set together; the host refuses to start
    * with only one of them.
