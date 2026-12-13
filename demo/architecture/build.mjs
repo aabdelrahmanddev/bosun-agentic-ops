@@ -7,7 +7,7 @@
 // Icons are embedded byte for byte as base64 data URIs: the page must work from file://, where an external
 // image would taint the canvas the PNG export draws on, and the official AWS icons must not be altered.
 
-import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,19 +40,15 @@ export function iconId(key) {
   return `ic-${key.replace(/[^A-Za-z0-9]+/g, '-')}`;
 }
 
-/** Short hash of the commit the model was built at, or "unversioned" outside a git checkout. */
+/**
+ * Fingerprint of the model the page is drawn from: the first 12 hex digits of the SHA-256 of src/model.mjs.
+ * A commit hash would be stale the moment the page is committed; this changes only when the drawing does.
+ */
 export function revision() {
-  try {
-    const out = execFileSync('git', ['rev-parse', '--short', 'HEAD'], {
-      cwd: here,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 5000,
-    }).trim();
-    return /^[0-9a-f]{4,40}$/.test(out) ? out : 'unversioned';
-  } catch {
-    return 'unversioned';
-  }
+  return createHash('sha256')
+    .update(readFileSync(join(here, 'src', 'model.mjs')))
+    .digest('hex')
+    .slice(0, 12);
 }
 
 function iconDefs() {
@@ -95,7 +91,7 @@ ${legend}
 </section>`;
 }
 
-/** The complete page. Deterministic for a given revision. */
+/** The complete page. Deterministic for a given model fingerprint. */
 export function build(rev = revision()) {
   const css = readFileSync(join(here, 'src', 'page.css'), 'utf8').trim();
   const js = readFileSync(join(here, 'src', 'page.js'), 'utf8').trim();
@@ -105,7 +101,7 @@ export function build(rev = revision()) {
         `<button type="button" role="tab" id="tab-${view.id}" aria-controls="view-${view.id}" aria-selected="${index === 0}" tabindex="${index === 0 ? 0 : -1}"><span class="key">${index + 1}</span> ${esc(view.title)}</button>`,
     )
     .join('\n');
-  const asBuilt = `Model of the infrastructure code at ${rev}, stage ${BUILT.stages}`;
+  const asBuilt = `Model ${rev} of the infrastructure code, stage ${BUILT.stages}`;
   return `<!doctype html>
 <html lang="en">
 <head>

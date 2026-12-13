@@ -43,8 +43,8 @@ workstation, a third-party service). The rule:
   `src/model.mjs` in the same commit, and `index.html` is rebuilt.
 - Nothing is drawn that the infrastructure code does not create. A service that is planned but not built stays
   out, or is drawn outside AWS Cloud with a label that says so (AWS Greenlight: a plugin on a workstation).
-- The footer line `Model of the infrastructure code at <hash>, stage dev/demo` is the commit the page was built
-  at. `build.mjs` reads it with `git rev-parse --short HEAD` and prints `unversioned` outside a git checkout.
+- The footer line `Model <fingerprint> of the infrastructure code, stage dev/demo` carries the first 12 hex
+  digits of the SHA-256 of `src/model.mjs`, so it changes only when the drawing changes.
 
 The model was written from the build brief, before `infra/` existed. The construct names in `resource` are the
 names used in the code and the brief; reconcile them with the CDK construct ids once the stacks are written.

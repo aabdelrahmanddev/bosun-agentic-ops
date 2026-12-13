@@ -28,11 +28,8 @@ test('the build is deterministic', () => {
 
 test('the committed index.html is what the sources build', () => {
   assert.ok(existsSync(OUTPUT), 'index.html exists; run node demo/architecture/build.mjs');
-  // The footer carries the commit the page was built at, which moves with every commit.
-  const asBuilt = /Model of the infrastructure code at [0-9a-z]+,/;
   const committed = readFileSync(OUTPUT, 'utf8');
-  assert.match(committed, asBuilt);
-  assert.equal(committed.replace(asBuilt, ''), html.replace(asBuilt, ''), 'index.html is stale: rebuild it');
+  assert.equal(committed, build(), 'index.html is stale: rebuild it');
 });
 
 test('there are five views with unique ids', () => {
@@ -167,5 +164,5 @@ test('the page is self-contained and accessible', () => {
     assert.match(section, /<desc id="desc-/);
     assert.match(section, /<ol>/);
   }
-  assert.ok(html.includes(`Model of the infrastructure code at ${REV}, stage dev/demo`));
+  assert.ok(html.includes(`Model ${REV} of the infrastructure code, stage dev/demo`));
 });

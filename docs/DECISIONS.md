@@ -192,3 +192,33 @@ The design left these open; `libs/contracts` settles them, and every package fol
   declares `eventResource`. Whether AgentCore's response events carry the request input, whether history is kept
   per principal or per session, whether denied requests stay in history, and how the limit of three temporal
   operators is counted are all undocumented. `docs/VERIFICATION.md` lists them as the first checks after deploy.
+
+## D-020 Infrastructure as built: where it differs from the design, and why (2026-12-13) — Review
+
+- **No NAT gateway.** The control plane's Fargate tasks have public IP addresses in public subnets; the load
+  balancer is internal and reached from CloudFront through a VPC origin. *Alternative:* private subnets with a
+  NAT gateway (about $33 a month) or interface endpoints (about $7 each a month). *Why:* the $100 budget
+  (§13.2). The task's security group admits only the load balancer. Production (Phase B) moves to private
+  subnets with endpoints; `docs/BACKLOG.md` BL-02.
+- **The audit bucket is in the pool account**, with the release bundles and payloads, under Object Lock in
+  compliance mode. *Why:* TD-16 keeps audit data with the tenant data, and one bucket per pool account is what
+  the tenant-session role is scoped to.
+- **One AgentCore Runtime per tenant environment**, from one image, in the tenant stack. *Alternative:* one
+  runtime per pool. *Why:* the host's tenant and environment then come from deployer-set configuration, like the
+  interceptor's (D-018). Its network mode is PUBLIC, not VPC as §6.8 wants, because the stage has no private
+  subnets with endpoints; same backlog item.
+- **`slack` and `mail` targets are optional.** The Slack target is created when the owner has stored a bot token
+  in Secrets Manager; the mail target (a small Lambda function calling Amazon SES) when a verified sender is
+  configured. *Why:* both need something only the owner can supply, and the stacks must deploy without it.
+- **Deploy order.** Guardrails, Build, Cell, Web, Pool, Sandbox, then the tenant stacks; the cell stack is
+  deployed a second time on the first run, because the sign-in callback needs the web address.
+- **Secret rotation is off** for the registry secret and the lane client secrets in `dev` and `demo`.
+  *Why:* rotation needs a network path from a rotation function to the database and to Secrets Manager, which
+  these stages do not have. BL-03.
+- **No AWS WAF on CloudFront** in `dev` and `demo`. *Why:* its fixed monthly price is a noticeable share of the
+  budget; the API authenticates every call and rate-limits per tenant. BL-04.
+- **The CDK command-line tool's telemetry is switched off** in `infra/cdk.json`. It was on by default, so the
+  first `cdk synth` runs of this build sent the tool's usage metrics to AWS before this was noticed.
+- **Checked on 2026-12-13 (Amazon Cognito pricing page):** machine-to-machine app clients carry no charge per
+  client; the charge is $0.00225 per successful token response, with no free tier. The lane clients are
+  therefore not a fixed cost, and tokens are cached until shortly before they expire.

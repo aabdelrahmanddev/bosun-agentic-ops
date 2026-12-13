@@ -1,4 +1,10 @@
 {
   "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    // aws-cdk-lib is not compiled with this flag: a class there may declare an optional property as
+    // `T | undefined` where the interface it implements declares it as `T`, so under the flag a `Bucket` is
+    // not an `IBucket` and a `Vpc` is not an `IVpc`. Every other strict flag of the base stays on.
+    "exactOptionalPropertyTypes": false
+  },
   "include": ["bin", "lib", "test"]
 }
