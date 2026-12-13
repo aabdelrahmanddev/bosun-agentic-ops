@@ -65,7 +65,7 @@ make seed STAGE=dev
 |---|---|---|
 | Control plane image | Automatic: the ECS deployment circuit breaker rolls back a deployment whose tasks fail `/health`. By hand: check out the previous commit and run `make deploy --from images` | Images are content-addressed, so the previous digest is rebuilt only if it was deleted |
 | Registry schema | Forward only. A bad migration is fixed by a new migration | Never edit an applied migration file |
-| Workflow version | In the app (Describe) or `POST /api/workflows/:id/versions/:version/rollback`: the previous promoted version becomes current | Running executions finish on the version they started with |
+| Workflow version | In the app (Describe) or `POST /api/workflows/:name/rollback` with the environment: the version that was live before the current one becomes live again | Running executions finish on the version they started with |
 | A policy that blocks wrongly | Govern: select the previous variant, or switch the tenant environment to log-only | Log-only records decisions without enforcing: use it minutes, not days |
 | Infrastructure | `git revert` the change, then `make deploy` | CloudFormation rolls a failed stack update back by itself |
 | Agent host image | As the control plane image | The runtime keeps serving the old version until the new one is ready |
@@ -76,9 +76,10 @@ make seed STAGE=dev
 make destroy STAGE=dev
 ```
 
-It asks for the stage and account to be typed (or `--yes`). It removes, in order: the resources the control
-plane created at run time (state machines, Agent Contexts, policies), found only by the stage's name prefix and
-both the `project` and `env` tags; the stacks in reverse order, after emptying their buckets; and leftovers
+It asks for the stage and account to be typed (or `--yes`). It removes, in order: the resources created at run
+time (state machines, Agent Contexts and policies made by the control plane; webhook signing secrets; the demo's
+user and webhook secrets), found only by the stage's name prefix and both the `project` and `env` tags, and
+skipping any secret a stack owns; the stacks in reverse order, after emptying their buckets; and leftovers
 (SSM parameters, log groups, buckets named after the stage). It never touches the CDK bootstrap stack.
 
 The data and audit bucket uses S3 Object Lock in compliance mode with one day of retention in `dev` and `demo`.
@@ -105,9 +106,12 @@ after the first deploy). Budget alerts are also sent straight to that address.
 | `pool-executor-errors-<env>` | A workflow step handler failed | Logs `/bosun/<stage>/executor` by `runId`; the execution's history in Step Functions |
 | `pool-ledger-throttles-<env>` | Ledger requests are throttled: writes through the gateway are denied (fail closed) | DynamoDB is on demand; a sudden burst is the likely cause. Find the run that loops |
 | `pool-interceptor-error-rate-<tenant>-<env>` | More than 1 % of interceptor invocations fail: that tenant's tool calls are denied | Logs `/bosun/<stage>/interceptor` by `runId`; a signature or key error points at a key rotation or a bad deploy |
+| `pool-call-recording-failures` | More than ten tool calls in 15 minutes were let through without being recorded (D-035): replays of custom rules use fewer of the tenants' own calls | Logs `/bosun/<stage>/interceptor`, field `metric` = `CallRecordingFailed`, by `reason` (`error`, `timeout`, `no_time`); the data bucket's S3 metrics. Calls are not affected |
 
-A run that ends in `Bosun.OutcomeUnknown` is not an alarm: it waits for a person in the approval inbox, who checks
-the target system and resolves it (Learn → the run → "Resolve"). Never retry such a write by hand.
+A write whose outcome the ledger cannot establish is not an alarm: the run parks and opens an operator request
+(Run → "Parked for an operator", or "Review and decide" on the run's log). An owner or operator checks the target
+system, then chooses retry (resend under the same idempotency key), continue (the write happened) or abandon (the run
+fails and compensates), with a reason that goes into the audit trail. Never retry such a write by hand.
 
 ## Cost
 
@@ -125,16 +129,19 @@ Fixed cost while a stage is deployed and idle:
 | Public IPv4 address of the task | 1 | $0.005 an hour | $3.65 |
 | Secrets Manager secrets | 23 | $0.40 a secret | $9.20 |
 | KMS customer managed keys | 5 | $1 a key | $5.00 |
-| CloudWatch alarms (46 alarm metrics: a metric-math alarm counts each metric) | 20 alarms | $0.10 an alarm metric | $4.60 |
+| CloudWatch alarms (47 alarm metrics: a metric-math alarm counts each metric) | 21 alarms | $0.10 an alarm metric | $4.70 |
+| CloudWatch custom metric from a log metric filter | 1 | $0.30 a metric | $0.30 |
 | CloudWatch dashboard | 1 | inside the free tier of three | $0 |
 | Aurora storage, two clusters | 2 | $0.10 a GB-month | under $1 |
 | AgentCore runtimes, gateways, policy engines while idle | 6 each | billed per use only | $0 |
-| **`dev`, databases paused** | | | **about $48** |
+| **`dev`, databases paused** | | | **about $49** |
 | Aurora capacity in `demo` (0.5 ACU minimum each, never pauses) | 2 × 0.5 ACU | $0.12 an ACU-hour | $88 more if left up a month |
 
 `demo` costs about $0.19 an hour while deployed. Deploy it for a rehearsal or the demo, destroy it afterwards.
 `dev` left up for a month costs about half the $100 budget before any run. The 23 secrets are the largest item
-after the load balancer: 18 of them are the lane clients of three tenants (three lanes, two environments).
+after the load balancer: 18 of them are the lane clients of three tenants (three lanes, two environments). Each
+webhook endpoint adds one secret (D-028), and the demo tooling adds one per demo user and one for its copy of the
+webhook secret; with the demo's 5 users and one endpoint, that is 7 more, about $2.80 a month while they exist.
 
 Per use, from the same pages: AgentCore Gateway $0.005 per 1,000 tool calls, AgentCore Policy $0.000025 per
 authorization request, AgentCore Runtime $0.1276 a vCPU-hour and $0.0169 a GB-hour of active consumption,
@@ -150,5 +157,6 @@ Not counted above and not published by AWS: AWS Context graph building (agent un
 
 - **After each deploy:** `make doctor`, then the dashboard `bosun-<stage>-cell`.
 - **Weekly while a stage is up:** the budget; the dead-letter queues; runs parked for an operator.
-- **Audit:** Learn → a run → "Verify record" re-computes the hash chain over the audit objects.
+- **Audit:** Learn → a run → "Audit trail" re-computes the hash chain over the run's audit objects and compares the
+  last hash with the one the registry stored when the run ended.
 - **Not automated yet:** secret rotation (BL-03), private networking (BL-02), WAF (BL-04).

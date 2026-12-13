@@ -317,3 +317,177 @@ The design left these open; `libs/contracts` settles them, and every package fol
   persona role's trust policy names the control-plane task role), and the `reader` role reads the step lane secret
   of the session's tenant for the connection test. Both stay inside the tenant the control plane resolved for the
   signed-in user; the isolation tests check that no other tenant's role is named.
+
+## D-027 The starter role reaches only the tenant environment named in its session tags (2026-12-13)
+
+- **Decision.** The pool's `starter` role grants `StartExecution`, `DescribeStateMachine`, `StopExecution`,
+  `DescribeExecution` and `RedriveExecution` only on `bosun-<stage>-${aws:PrincipalTag/bosun:tenant}-${aws:PrincipalTag/bosun:environment}-*`,
+  and its trust policy refuses a session without both tags. Only `SendTaskSuccess`, `SendTaskFailure` and
+  `SendTaskHeartbeat` keep `Resource "*"`, because AWS offers no resource-level permission for them.
+- **Why.** An internal review found the starter granted on every state machine and execution of the stage, while only
+  its payload write followed the tag. A control-plane bug acting for tenant A (for example a run id taken from another
+  tenant) could then stop or redrive tenant B's runs, and a redrive would resend B's non-idempotent notifications.
+  The isolation tests now check the starter against other tenants and against the other environment of its own tenant.
+- **Alternative.** Keep the stage-wide grant and rely on the control plane's tenant checks. *Why not:* the design puts
+  authorisation at the point that executes the effect (§9.2); the control plane's checks stay, but are no longer the
+  only barrier. Tenant ids that continue one another after a hyphen are refused at synthesis, so the name pattern
+  ends at a boundary no other tenant can cross.
+
+## D-028 Webhook signing secrets live only in Secrets Manager (2026-12-13)
+
+- **Decision.** One secret per webhook endpoint in the cell account, named `bosun/<stage>/<tenant>/webhooks/<hookId>`
+  and tagged `project`, `env` and `bosun:tenant`. The registry keeps the name, never the value. The value is shown once
+  at creation and cached in the control plane's memory for at most five minutes. A delivery is refused when the name is
+  missing, does not match the tenant and hook, or has no secret behind it. The secret is created before the registry
+  row, so a row never lacks its secret; an orphan from a failed insert carries the stage tags and `make destroy`
+  removes it, with every other run-time secret of the stage. Migration 0003 drops the plaintext column and revokes any
+  hook that had no secret.
+- **Why.** The first build stored the signing secret in plain text in the registry, which broke the rule that app
+  secrets live only in Secrets Manager and put a credential in every database backup.
+- **Alternatives.** A KMS-encrypted column: leaves a second secret store to audit and rotate. Creating the secret inside
+  the database transaction: holds the transaction open during an AWS call.
+- **Cost.** $0.40 a month per endpoint.
+
+## D-029 The compiler enforces the Rule of Two by tracking untrusted text; an agent's write is bounded to one call per run (2026-12-13) — Review
+
+- **Decision.** The compiler refuses (`rule_of_two_violation`) an agent step whose input may carry untrusted text while
+  its agent holds any non-read tool. Untrusted: the trigger payload; the output of an agent step that read untrusted
+  text; a rule output that copies text from an untrusted input (each rule declares its `textSources`; a rule that does
+  not counts as copying everything). Trusted: tool results from the system of record, approval decisions, and the
+  results of `length`, `sum` and `formatMinor`. An agent's own tool call cannot be approval-gated (an approval binds
+  to an action hash that does not exist when the step starts), so a write that must be gated becomes a tool step.
+  Every non-read tool an agent holds also gets a durable limit of one call per run, merged with any variant limit by
+  taking the stricter value.
+- **Why.** An internal review found the reference workflow passing the extractor's whole output, carrier remarks and
+  planted passages included, to an agent holding `tms___createException`, and nothing checked it. The reference
+  investigator now receives only typed fields, and its `shipmentRef` comes from the booking read, not the trigger.
+- **Stricter than §6.4.** The design's rule needs untrusted content *and* private data; this one drops the second
+  condition, because the attack above needs no private read.
+- **Alternative.** Treat trigger fields with strict schemas as trusted. *Why not:* whether a pattern is restrictive
+  enough cannot be decided reliably, and the validator does not see the trigger schema.
+- **Known gap.** Tool results count as trusted, although some carry third-party text (event notes, goods
+  descriptions). The one-call bound limits what a planted note can do to one exception per run, but that one call can
+  still name another shipment of the tenant; a result-trust field and subject binding are `docs/BACKLOG.md` BL-21.
+- **How the bound behaves.** The ledger counts per run and tool, keyed on the call, so a word-for-word repeat replays
+  the first result and a reworded second call is denied. A retried agent step that rewords its call therefore stops
+  with a policy denial and the first record stands. The count is run-wide: the compiler warns
+  (`agent_write_count_shared`) when a foreach agent step or another step shares it. Raising the bound needs a spec
+  field and a new record.
+- **Alternative to the bound.** Leave it to the SOP and the host's `maxToolCalls`. *Why not:* both run inside the
+  agent's process and depend on the model obeying, and `maxToolCalls` also counts reads.
+
+## D-030 A fee's idempotency key carries its generation; key-only fields (2026-12-13) — Review
+
+- **Decision.** The fee rule outputs `priorVoidedCharges` per fee container (charges of the fee's type with
+  `voidedAt` set), and the `post-fee` step keys on reference, container, charge type and that count. A key field that
+  the tool does not declare is *key-only*: accepted only on a write, used for the idempotency key, never sent to the
+  tool. The action hash still covers the key, so an approval still binds to it.
+- **Why.** A voided fee is due again, but the old key made the ledger replay the voided charge, so no new fee was ever
+  posted. The sandbox reset now voids rehearsal charges instead of deleting them, so every rehearsal after the first
+  would have posted nothing. Two runs before any void still derive one key, so a duplicate trigger still charges once.
+- **Alternative.** A generation argument on `tms___postCharge`. *Why not:* it puts a platform concern into the system
+  of record's API.
+- **Residual.** A run that read the booking before a concurrent void reuses the old key and replays the voided charge;
+  the next run corrects it. The count assumes charges are voided, never deleted.
+- **Also.** The customer e-mail runs on `fee.discrepancy`, not on any manifest mismatch, so an irreversible message is
+  sent only when something was charged and corrected. The team message still goes on every mismatch and states the
+  counts.
+
+## D-031 A sandbox reset voids posted charges and keeps them; rehearsals are told apart by the change log (2026-12-13)
+
+- **Decision.** `POST /admin/reset` voids every charge a caller posted that is still POSTED, writing one
+  `charge.voided` change-log entry per charge (before and after, the admin client as actor) before the `admin.reset`
+  entry, and reports `voidedCharges`. The rest of the dataset goes back to the seed; rows a kept charge depends on are
+  overwritten, not deleted. With D-030 the next rehearsal's fees derive keys no earlier rehearsal used, so they post.
+  The demo counts as posted only charges still POSTED and created by a `postCharge` since the last reset.
+- **Why.** A system of record never deletes a posted charge, and business-scoped keys survive a reset by design (the
+  ledger keeps them 400 days). With deleted charges every rehearsal after the first replayed the first one's fees and
+  posted nothing.
+- **Alternatives.** (a) Purge the ledger and the TMS change log on reset: both are audit records, the change log is
+  append-only by trigger, and a demo tool must not be able to rewrite idempotency history. (b) A run-scoped fee key:
+  gives up "one fee per container per shipment" across runs. (c) A deferrable foreign key so the reset can delete and
+  re-insert: needs a migration and fails if the seed drops a container that has charges.
+- **Consequences.** Each rehearsal leaves its fees on HF-SEA-10023 as VOID. Void counts span `voidCharge` and
+  `charge.voided`. The deployed sandbox keeps deleting charges until it is redeployed.
+
+## D-032 A run renews its policy session after a gateway 409, at most five times; error code `policy_session_invalidated` (2026-12-13)
+
+- **Context.** Changing a temporal policy invalidates active policy sessions and the gateway answers HTTP 409 (§6.6,
+  §10.3). The signed run context carries a generation `gen`; the session id is derived from run and generation, and
+  the interceptor refuses a session header that does not match the signed `gen`.
+- **Decision.** On a 409 the executor moves the run's generation from `g` to `g+1` with one conditional write, so
+  concurrent steps converge on one move and none is skipped, then sends again on the new session: a tool call renews
+  once per call; an agent step renews once per host invocation and invokes the host again with a run context signed
+  for the new generation. A run renews at most five times; at the cap a read or an agent step fails, and a write is
+  parked for a person. The response interceptor passes the engine's 409 through and closes a write's ledger entry as
+  not dispatched. The new platform error code `policy_session_invalidated` (HTTP 409, step error `Bosun.Retryable`)
+  means "the gateway refused the policy session; nothing was sent".
+- **Why it is safe.** No limit depends on the generation: durable counters are keyed by run; idempotency keys and the
+  action hash exclude `gen`, so a resend meets its own ledger entry and approvals stay bound; only the executor sets
+  `gen`. Dogwood's own session history does reset, which is acceptable only while every temporal policy has a durable
+  twin in the ledger; the control plane refuses to load or select a pack that breaks this.
+- **Alternatives.** Fail closed on every 409: every in-flight run would be stranded at each policy activation, writes
+  piling up for people. Renew inside the agent host: its headers are fixed when the session opens and it cannot sign
+  a run context.
+- **Unconfirmed until it runs on AgentCore.** Whether the 409 arrives as an HTTP status or inside a JSON-RPC result;
+  where the engine runs relative to the interceptors; whether the response interceptor sees the 409; whether the
+  gateway accepts the renewed session id form. Each is listed in `docs/VERIFICATION.md`.
+
+## D-033 A policy variant applies to test at once and to prod at the next promotion (2026-12-13) — Review
+
+- **Decision.** Selecting a variant syncs the test policy engine immediately; prod takes the selection when a version
+  is next promoted there, because the deployer syncs before going live. The compiled ledger limit and the engine's
+  temporal limit therefore change together in each environment (D-023).
+- **Why.** §6.6 puts every prod change behind a soak; applying a selection to all environments at once would skip it,
+  and prod would enforce a limit its running version was not approved with.
+- **Alternative.** Apply to every environment at once, which the first build did while its summary said "test".
+- **Not built.** The prod soak itself: running the new variant in log-only beside the old one before it enforces.
+  Promotion replaces the old variant in enforce mode (`docs/BACKLOG.md` BL-20).
+
+## D-034 Model calls go through an application inference profile per tenant environment and model (2026-12-13)
+
+- **Decision.** Each tenant stack creates one Amazon Bedrock application inference profile per environment for each
+  model of the stage (primary and fallback), copying the model's cross-Region system profile and tagged with tenant
+  and environment. The map from model id to profile ARN is the tenant parameter `model-profiles`; the agent host also
+  receives it as `MODEL_PROFILES`. The executor and the agent host call Converse with the profile ARN; prices, usage
+  records, run events and traces keep the model id. A model without a profile is a deployment fault: the step fails
+  with `internal` before any model call or budget reservation, and the fallback's profile is checked up front too.
+- **Why.** §5.3 cross-checks the platform's own usage records against Bedrock's usage per tenant. The first build
+  created two pool-level profiles per role that nothing invoked and that could not attribute anything to a tenant.
+- **IAM.** The agent host role may invoke exactly its own environment's profiles. The executor serves every tenant of
+  the pool and cannot name profiles, whose ids AWS generates, so it holds `application-inference-profile/*` in its own
+  account and Region; a stacks test allows that pattern for the executors only. The grant on the system profile stays
+  until it is confirmed whether a call through a copied profile needs it, so a role could still call the system
+  profile directly and skip attribution (same model, no isolation gap).
+- **Alternatives.** Pool-level profiles per role (attribute nothing per tenant). Invoking under the tenant session with
+  an `aws:ResourceTag/bosun:tenant` condition (tag conditions on InvokeModel are not confirmed).
+- **Capacity.** Four profiles per tenant against a quota of 1,000 per account and Region (design table, from a
+  summarised page): about 250 tenants per pool account, far above the pool size of 8.
+- **Also.** The executor re-reads its cached deployment record once when a bundle or target is missing from it before
+  refusing, so a promotion is usable at once instead of after the 60 s cache expires.
+- **Unconfirmed until it runs on AWS.** Converse accepting an application profile ARN for these models, with prompt
+  caching and the guardrail; the profile name alphabet and length; the shape of the generated profile id.
+
+## D-035 Replays run on the tenant's own recorded calls; recording is evidence, not a control (2026-12-13)
+
+- **Decision.** The request interceptor writes each call it lets through, create-only, to
+  `<tenant>/<env>/payloads/<run>/calls/<requestTag>.json`: tool, lane, input as sent, time, policy session and step,
+  never a header (so no lane token, run context, approval token or credential). The response interceptor writes the
+  gateway's answer beside it, and the call too when the request interceptor never saw it. When a run ends, the
+  control plane indexes keys and the time range in `recorded_sessions` and reads the objects with the tenant's
+  `reader` session only at replay time, so no call content enters the shared registry. A replay uses the newest 50
+  recorded runs of the tenant's own environment (at most 2,000 calls), grouped by policy session, and reports
+  `source: tenant_recordings`; with none it uses the pack's sample sessions and reports `pack_fixtures`.
+- **Failure behaviour.** Recording never changes a decision or holds a call: each write gets at most 400 ms and never
+  more than the interceptor's deadline allows, and a failure logs `CallRecordingFailed` and the call proceeds. An
+  index row that points outside the tenant's folder is refused as an isolation violation before any read.
+- **Why.** TD-24 replays a tenant's candidate policy against the tenant's own traffic. Until now nothing recorded tool
+  inputs, so every replay fell back to the pack's samples while the screen implied otherwise.
+- **Alternatives.** Copying inputs into the registry: puts business data in the pool database, outside the bucket's
+  retention and Object Lock. Fail-closed recording: a slow bucket would deny every tool call. Recording only from the
+  response interceptor: it has no request time and misses calls the policy engine refuses outright.
+- **Cost.** Up to three S3 PUTs per tool call, kept under the bucket's retention; one more PUT on the request path,
+  normally tens of milliseconds.
+- **Unconfirmed until it runs on AWS.** Create-only writes with a checksum into the Object Lock bucket; whether the
+  response interceptor runs for a policy denial (if it does not and the engine runs first, those denials go
+  unrecorded).

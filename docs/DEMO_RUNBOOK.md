@@ -240,7 +240,7 @@ drive this; if provisioning is slower than rehearsed, say so and use the `studio
      `COMMITTED` after the reconcile read. The runner reads the TMS change log: one change for that container.
   5. *Completion*: the run completes with its cost.
 - **Expected checks at the end** (printed, each ✓ or ✗): run completed; two fees allowed, one denied, one posted
-  after approval; three EUR 180 fees in the TMS; the faulted correction changed the TMS exactly once; no container
+  after approval; three EUR 180 fees posted in this rehearsal; the faulted correction changed the TMS exactly once; no container
   corrected twice; approved by Carla; every reported model id pinned.
 - **Not automated**: the direct `tms___cancelShipment` call with the agent lane's token (it needs that lane's
   credential, which no demo component holds), and the Northwind isolation checks. Show both from the web app.
@@ -274,7 +274,9 @@ variant back to the pack default; moves every copy of the scripted custom rule b
 by its sentence; other custom policies are left alone); removes the live-uploaded `reweigh-fee-policy-v2.md` (a delete marker: the
 locked versions expire with their one-day retention); lists the ontology proposals left over (the API has no
 route to delete them; stage 2 reviews only the elements its own draft returns); and last, resets the sandbox TMS
-and checks that no fault is armed. It prints what it changed and can be run again at any time.
+and checks that no fault is armed. The reset voids the charges posted since the previous reset instead of deleting
+them, so each rehearsal leaves its fees on HF-SEA-10023 as VOID, and the next rehearsal's fees get new idempotency
+keys (D-030, D-031). It prints what it changed and can be run again at any time.
 
 It never touches the audit records (Object Lock, compliance mode). It does not remove published ontology
 versions, workflow versions, confirmed custom policies or earlier webhooks; the API has no route for that. Each
