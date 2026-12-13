@@ -330,12 +330,12 @@ export function contextAnswer(now: number, request: ContextQueryRequest, ownPers
 export const BOOKING = {
   reference: 'HF-SEA-10023',
   consignee: 'Baltic Timber',
-  carrier: 'Nordic Lines',
-  status: 'IN_TRANSIT',
+  carrier: 'Baltic Express Feeder',
+  status: 'GATED_IN',
   containers: [
-    { containerNo: 'MSKU1234565', declaredKg: 6100 },
-    { containerNo: 'MSKU4481208', declaredKg: 6050 },
-    { containerNo: 'TCLU7719340', declaredKg: 6050 },
+    { containerNo: 'BXFU8775537', declaredKg: 6400 },
+    { containerNo: 'BXFU9651438', declaredKg: 5600 },
+    { containerNo: 'BXFU9066937', declaredKg: 6200 },
   ],
   declaredTotalKg: 18200,
   charges: [],

@@ -121,6 +121,10 @@ export const ConnectionSchema = z.object({
   tools: z.array(McpToolNameSchema),
   /** Last successful sync of a source into the context graph. */
   lastSyncAt: IsoDateTimeSchema.optional(),
+  /** Objects (tables, for a structured source) the last sync catalogued. */
+  objectCount: z.int().nonnegative().optional(),
+  /** Documents the last sync of a document source indexed. */
+  documentCount: z.int().nonnegative().optional(),
   createdAt: IsoDateTimeSchema,
 });
 export type Connection = z.infer<typeof ConnectionSchema>;

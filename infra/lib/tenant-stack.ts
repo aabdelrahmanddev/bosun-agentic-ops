@@ -77,6 +77,7 @@ export interface PoolBaseline {
   readonly tenantSessionRole: iam.IRole;
   readonly interceptorLogGroup: logs.ILogGroup;
   readonly agentHostLogGroup: logs.ILogGroup;
+  readonly guardrail: { readonly id: string; readonly arn: string; readonly version: string };
 }
 
 export interface TenantStackProps extends StackProps, StageProps {
@@ -580,6 +581,9 @@ export class TenantStack extends Stack {
         [AGENT_HOST_ENV.DATA_BUCKET]: pool.dataBucket.bucketName,
         [AGENT_HOST_ENV.TOKEN_ISSUER]: cellIssuer(stage),
         [AGENT_HOST_ENV.RUN_CONTEXT_PUBLIC_KEY]: props.runContextPublicKey,
+        // Every model call of the host is screened by the pool's guardrail, by its published version.
+        [AGENT_HOST_ENV.GUARDRAIL_ID]: pool.guardrail.id,
+        [AGENT_HOST_ENV.GUARDRAIL_VERSION]: pool.guardrail.version,
         // AGENT_CONTEXT_ARN is absent until the first graph build; the host then reads the
         // `agent-context-arn` parameter that the deployer writes.
       };
@@ -924,6 +928,14 @@ export class TenantStack extends Stack {
       }),
     );
     for (const statement of bedrockModelStatements(this, config.models)) role.addToPolicy(statement);
+    role.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'ApplyPoolGuardrail',
+        // A model call that names a guardrail needs this permission on that guardrail, and on no other.
+        actions: ['bedrock:ApplyGuardrail'],
+        resources: [pool.guardrail.arn],
+      }),
+    );
     role.addToPolicy(
       new iam.PolicyStatement({
         sid: 'ReadOwnAgentLaneClient',

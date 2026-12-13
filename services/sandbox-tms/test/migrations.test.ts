@@ -64,6 +64,7 @@ describe('applyMigrations', () => {
   });
   afterAll(() => pg.close());
 
+  // PGlite applies the whole schema twice here; on a loaded machine that takes longer than the default 5 s.
   it('applies in name order, records each migration, and does nothing on a second run', async () => {
     const migrations = await readMigrations();
     const extra = {
@@ -76,7 +77,7 @@ describe('applyMigrations', () => {
 
     const recorded = await pg.query<{ name: string }>('SELECT name FROM schema_migrations ORDER BY name');
     expect(recorded.rows.map((row) => row.name)).toEqual(['0001_init.sql', '0002_extra.sql']);
-  });
+  }, 60_000);
 
   it('applies a migration completely or not at all', async () => {
     const broken = {

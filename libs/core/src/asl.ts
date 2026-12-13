@@ -120,6 +120,9 @@ function taskEnvelope(): JsonObject {
     'runId.$': '$$.Execution.Name',
     bundleHash: ASL_PLACEHOLDERS.bundleHash,
     'attempt.$': '$$.State.RetryCount',
+    // From the context object, not the execution input: the executor takes the tenant from this state
+    // machine's tags, so whoever starts an execution cannot choose it.
+    'stateMachineArn.$': '$$.StateMachine.Id',
     run: {
       'initiator.$': '$$.Execution.Input.initiator',
       'triggerRef.$': '$$.Execution.Input.triggerRef',

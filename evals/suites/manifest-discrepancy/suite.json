@@ -1,0 +1,17 @@
+{
+  "name": "manifest-discrepancy",
+  "tenantId": "hanse",
+  "workflow": "../../../workflows/manifest-discrepancy/workflow.v1.json",
+  "contextPack": "context-pack.hf-ontology-12.json",
+  "contextPassages": "context.passages.json",
+  "agents": {
+    "extractor": {
+      "agent": "manifest-extractor@1",
+      "cases": "extractor.cases.jsonl"
+    },
+    "investigator": {
+      "agent": "discrepancy-investigator@1",
+      "cases": "investigator.cases.jsonl"
+    }
+  }
+}

@@ -182,6 +182,7 @@ export function buildStacks(
         tenantSessionRole: pool.tenantSessionRole,
         interceptorLogGroup: pool.interceptorLogGroup,
         agentHostLogGroup: pool.agentHostLogGroup,
+        guardrail: pool.guardrail,
       },
       agentHostImageDigest: inputs.agentHostImageDigest ?? PLACEHOLDER_IMAGE_DIGEST,
       runContextPublicKey: inputs.runContextPublicKey ?? PLACEHOLDER_PUBLIC_KEY,

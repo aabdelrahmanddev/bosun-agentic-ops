@@ -187,6 +187,21 @@ export function roleArn(accountId: string, roleName: string): string {
   return `arn:aws:iam::${accountId}:role/${roleName}`;
 }
 
+/**
+ * The step executor of one environment and the alias every state machine invokes, so that a deploy of the
+ * executor does not change the ARN inside running definitions. The deployer substitutes the alias ARN for the
+ * compiler's `ExecutorFunctionArn` placeholder.
+ */
+export function executorFunctionName(stage: StageName, environment: Environment): string {
+  return hyphenated(resourcePrefix(stage), 'executor', environment);
+}
+export const EXECUTOR_ALIAS = 'live';
+
+/** The role the deployer passes to every state machine of one environment. */
+export function stateMachineRoleName(stage: StageName, environment: Environment): string {
+  return hyphenated(resourcePrefix(stage), 'workflow', environment);
+}
+
 /** The idempotency ledger of one environment: entries, durable counters and burned approval nonces. */
 export function ledgerTableName(stage: StageName, environment: Environment): string {
   return hyphenated(resourcePrefix(stage), 'ledger', environment);
@@ -305,6 +320,30 @@ export function payloadObjectPrefix(tenantId: TenantId, environment: Environment
   return `${tenantObjectPrefix(tenantId, environment)}payloads/${runId}/`;
 }
 
+/**
+ * Where the approval service leaves the token of an approving decision on a denied call. The executor reads it
+ * by approval id after `SendTaskSuccess` (`ApprovalTaskOutputSchema` carries no token), and sends it in the
+ * `approved` lane; the interceptor burns its nonce on first use.
+ */
+export function approvalTokenObjectKey(
+  tenantId: TenantId,
+  environment: Environment,
+  runId: RunId,
+  approvalId: string,
+): string {
+  return `${payloadObjectPrefix(tenantId, environment, runId)}approvals/${approvalId}.token`;
+}
+
+/** The trigger payload of a run, written by admission before the execution starts. */
+export function triggerObjectKey(tenantId: TenantId, environment: Environment, runId: RunId): string {
+  return `${payloadObjectPrefix(tenantId, environment, runId)}trigger.json`;
+}
+
+/** Documents of a tenant environment's document source, as the context graph's knowledge base reads them. */
+export function contextDocumentPrefix(tenantId: TenantId, environment: Environment): string {
+  return `${tenantObjectPrefix(tenantId, environment)}context/documents/`;
+}
+
 /** The audit records of a run. */
 export function auditObjectPrefix(tenantId: TenantId, environment: Environment, runId: RunId): string {
   return `${tenantObjectPrefix(tenantId, environment)}audit/${runId}/`;
@@ -347,7 +386,10 @@ export const ControlPlaneEnvSchema = z.object({
   /** Secrets Manager secret with the registry's host, port, user and password. */
   DB_SECRET_ARN: ArnSchema,
   DB_NAME: z.string().min(1),
-  /** Issuer and audience of the ID tokens of signed-in users. */
+  /**
+   * The user pool's issuer, and the web app's client id: the API accepts Cognito access tokens whose `client_id`
+   * is this value (access tokens carry no `aud`).
+   */
   OIDC_ISSUER: z.url(),
   OIDC_AUDIENCE: z.string().min(1),
   /** The pool account whose `deployer`, `starter` and `reader` roles the control plane assumes. */
@@ -432,6 +474,24 @@ export const AgentHostEnvSchema = z.object({
   RUN_CONTEXT_PUBLIC_KEY: PublicKeySchema,
   /** The tenant environment's context graph. Absent until the first graph build. */
   AGENT_CONTEXT_ARN: ArnSchema.optional(),
+  /**
+   * The pool's Bedrock Guardrail, applied to every model call of the host. Set together; the host refuses to start
+   * with only one of them.
+   */
+  GUARDRAIL_ID: z.string().min(1).optional(),
+  GUARDRAIL_VERSION: z
+    .string()
+    .regex(/^(?:DRAFT|[1-9][0-9]*)$/, 'expected DRAFT or a version number')
+    .optional(),
+  /**
+   * The AWS Context MCP endpoint, with `{region}` and `{agentContextId}` placeholders. UNVERIFIED: the endpoint
+   * format of an agent context is not documented where this was built, so it is configuration and not derived;
+   * without it the host answers from the compiled context pack (§6.7, degraded mode).
+   */
+  AGENT_CONTEXT_MCP_URL: z
+    .string()
+    .regex(/^https:\/\/\S+$/, 'expected an https URL template')
+    .optional(),
 });
 export type AgentHostEnv = z.infer<typeof AgentHostEnvSchema>;
 

@@ -48,6 +48,35 @@ const MODELS = {
   },
 } as const;
 
+/**
+ * What each pinned model costs, in micro-USD per million tokens (the `PriceTable` of `libs/core/src/cost.ts`),
+ * kept next to the ids so that a model change cannot leave its price behind. The executor refuses a model call it
+ * cannot price, and the evaluation gate cannot pass without a price.
+ *
+ * Evidence, read 2026-12-13: Anthropic's own API list prices (the Claude API reference, prices cached on
+ * 2026-11-03): Sonnet 5.5 USD 2 input, 10 output, 0.10 cache read; Haiku 5.5 USD 0.10 / 0.50 up to 100K prompt
+ * tokens and USD 0.50 / 2.50 beyond. UNVERIFIED for Amazon Bedrock: Bedrock is partner-operated and prices Claude
+ * separately, and its pricing page could not be read here. The table therefore takes the higher figure wherever
+ * there is a choice (Haiku's long-prompt tier, cache writes at 1.25 times input), so a budget check overstates
+ * rather than understates; reconcile it against the account's Cost Explorer after the first real runs.
+ */
+export const MODEL_PRICES = {
+  models: {
+    'us.anthropic.claude-sonnet-5-5': {
+      inputPerMillionTokens: 2_000_000,
+      outputPerMillionTokens: 10_000_000,
+      cacheReadPerMillionTokens: 100_000,
+      cacheWritePerMillionTokens: 2_500_000,
+    },
+    'us.anthropic.claude-haiku-5-5': {
+      inputPerMillionTokens: 500_000,
+      outputPerMillionTokens: 2_500_000,
+    },
+  },
+  // Gateway USD 0.005 per 1,000 calls plus Policy USD 0.000025 per authorization (pricing pages read 2026-12-13).
+  toolCallMicroUsd: 30,
+} as const;
+
 /** Monthly budget in US dollars and its alert thresholds (`SYSTEM_DESIGN.md` §13.2, `docs/DECISIONS.md` D-002). */
 const BUDGET = { monthlyUsd: 100, actualAlertPct: [60, 85], forecastAlertPct: [100] };
 

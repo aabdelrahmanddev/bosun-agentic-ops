@@ -37,7 +37,7 @@ describe('the approval screen', () => {
     renderWithServices(<ApprovalDecision detail={detail} limitMinor={100_000} tool={tool} />, transport);
 
     expect(screen.getByRole('heading', { name: 'What will happen' })).toBeTruthy();
-    expect(screen.getByText('TCLU7719340')).toBeTruthy();
+    expect(screen.getByText('BXFU9066937')).toBeTruthy();
     expect(screen.getByText('REWEIGH_FEE')).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Why you are asked' })).toBeTruthy();
     expect(screen.getByText(/this third fee would bring the total to €540\.00/)).toBeTruthy();

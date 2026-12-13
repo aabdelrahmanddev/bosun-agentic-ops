@@ -132,6 +132,13 @@ const taskBase = {
     /** `$$.Execution.StartTime`. The run's deadline counts from here. */
     startedAt: IsoDateTimeSchema,
   }),
+  /**
+   * `$$.StateMachine.Id`: the ARN of the state machine that invoked the task, written by Step Functions from
+   * the context object, so the execution input cannot set it. The executor takes the tenant from this
+   * state machine's tags, never from anything else in the input. Optional only so inputs of state machines
+   * compiled before it existed still parse; the executor refuses a task without it.
+   */
+  stateMachineArn: z.string().min(1).max(256).optional(),
 };
 
 const stepTaskBase = {

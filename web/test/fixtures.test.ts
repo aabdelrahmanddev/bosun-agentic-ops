@@ -267,7 +267,7 @@ describe('the scripted run (demo stage 7)', () => {
     const workspace = fixtureWorkspace();
     const { runId, approval } = await startParkedRun(workspace);
     expect(approval).toMatchObject({
-      summary: 'Post re-weigh fee €180.00 for TCLU7719340 on HF-SEA-10023',
+      summary: 'Post re-weigh fee €180.00 for BXFU9066937 on HF-SEA-10023',
       amount: { amountMinor: 18_000, currency: 'EUR' },
       requiredRole: 'ops-approver',
     });

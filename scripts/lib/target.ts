@@ -5,8 +5,8 @@ import {
 } from '@aws-sdk/client-cloudformation';
 import { GetCallerIdentityCommand, STSClient } from '@aws-sdk/client-sts';
 import { fromNodeProviderChain } from '@aws-sdk/credential-providers';
-import type { AwsCredentialIdentityProvider } from '@aws-sdk/types';
 import type { StageName } from '@bosun/contracts';
+import type { AwsCredentialIdentityProvider } from '@smithy/types';
 import {
   type LoadedStage,
   loadStage,

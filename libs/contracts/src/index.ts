@@ -9,6 +9,7 @@
  * - Money is integer minor units with a currency. Times are ISO-8601 UTC strings, or epoch seconds in tokens.
  */
 export * from './action.ts';
+export * from './agent-invocation.ts';
 export * from './api.ts';
 export * from './approval.ts';
 export * from './audit.ts';
@@ -18,9 +19,11 @@ export * from './deployment.ts';
 export * from './errors.ts';
 export * from './events.ts';
 export * from './execution.ts';
+export * from './gateway-wire.ts';
 export * from './ids.ts';
 export * from './ledger.ts';
 export * from './money.ts';
+export * from './operator.ts';
 export * from './policy.ts';
 export * from './primitives.ts';
 export * from './registry.ts';

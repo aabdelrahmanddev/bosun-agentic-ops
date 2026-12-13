@@ -108,6 +108,11 @@ export const PolicyRecordSchema = z.object({
   textHash: Sha256HexSchema,
   /** The tools the policy is about. */
   tools: z.array(McpToolNameSchema),
+  /**
+   * What the policy says in plain language, for the people who confirm and audit it. For a custom policy,
+   * the drafter's reading the owner confirmed; for a pack policy, the pack's title.
+   */
+  reading: z.string().min(1).max(2000).optional(),
   provenance: PolicyProvenanceSchema,
   status: PolicyStatusSchema,
   activations: z.array(PolicyActivationSchema),
@@ -131,7 +136,8 @@ export const PolicyVariantSchema = z.object({
   proofStatement: z.string().min(1).max(4000),
   language: PolicyLanguageSchema,
   text: z.string().min(1).max(10_240),
-  assurance: z.literal('verified'),
+  /** The label the variant carries today. `verified` only once a verification report exists for the pack. */
+  assurance: AssuranceLabelSchema,
   /** Values the variant fixes (`{ "perRunMinor": 50000, "currency": "EUR" }`). Compiled into durable limits. */
   parameters: JsonObjectSchema,
   verificationReportRef: z.string().min(1),
@@ -176,6 +182,8 @@ export const PolicyDecisionRecordSchema = z.object({
   /** The policy session the call was evaluated in. */
   sessionId: z.string().min(1),
   decidedAt: IsoDateTimeSchema,
+  /** Sequence number of the run event (`tool.called`) the record was taken from, to link it to the timeline. */
+  seq: z.int().nonnegative().optional(),
 });
 export type PolicyDecisionRecord = z.infer<typeof PolicyDecisionRecordSchema>;
 
@@ -218,6 +226,56 @@ export const ReplayDifferenceSchema = z.object({
   newlyAllowed: z.array(z.object({ runId: RunIdSchema, stepId: StepIdSchema, tool: McpToolNameSchema })),
 });
 export type ReplayDifference = z.infer<typeof ReplayDifferenceSchema>;
+
+/**
+ * What the candidate would have changed in recorded sessions, call by call. Unlike `ReplayDifference` it can
+ * describe the pack's synthetic fixture sessions, which have no run id; `synthetic` says which kind was used.
+ */
+export const ReplayReportSchema = z.object({
+  /** True when no recorded session of the tenant existed and the pack's synthetic sessions were replayed. */
+  synthetic: z.boolean(),
+  sessionsReplayed: z.int().nonnegative(),
+  changes: z.array(
+    z.object({
+      sessionId: z.string().min(1),
+      /** Position of the call in its session, from 0. */
+      callIndex: z.int().nonnegative(),
+      tool: z.string().min(1),
+      change: z.enum(['newly_denied', 'newly_allowed']),
+    }),
+  ),
+});
+export type ReplayReport = z.infer<typeof ReplayReportSchema>;
+
+/**
+ * The bounded check of a custom policy (D-010, D-019): every request of a finite probe grid, evaluated with
+ * the official evaluators against the pack's ceiling and against the drafted property. It is evidence, not a
+ * proof, so `proven` is always false and a policy that passes is labelled `analysed`.
+ */
+export const BoundedCheckSchema = z.object({
+  proven: z.literal(false),
+  /** No probe was allowed by the tenant's policies with the candidate and denied by the pack's ceiling. */
+  withinCeiling: z.boolean(),
+  /** No probe was allowed by the tenant's policies with the candidate and denied by the drafted property. */
+  hasProperty: z.boolean(),
+  probesEvaluated: z.int().nonnegative(),
+  counterexampleCount: z.int().nonnegative(),
+  /** The smallest call that breaks the ceiling or the property, as the owner is shown it. */
+  counterexample: z
+    .object({
+      check: z.enum(['within_ceiling', 'has_property']),
+      tool: z.string().min(1),
+      /** The lane of the probing caller, or `none` for a caller outside every lane. */
+      lane: z.string().min(1),
+      input: JsonObjectSchema,
+      explanation: z.string().min(1),
+    })
+    .optional(),
+  /** Why the check could not run, when it could not. A check that did not run blocks like a failure. */
+  unsupported: z.array(z.string()),
+  completedAt: IsoDateTimeSchema,
+});
+export type BoundedCheck = z.infer<typeof BoundedCheckSchema>;
 
 export const PolicyConfirmationSchema = z.object({
   userId: UserIdSchema,
@@ -266,7 +324,12 @@ export const CustomPolicyPipelineSchema = z.object({
   validationFindings: z.array(ValidationFindingSchema),
   /** Absent for sequence rules and while the proof job is not available. */
   proof: ProofResultSchema.optional(),
+  /** The bounded ceiling and property check that stands in for the proof while the proof job is not built. */
+  boundedCheck: BoundedCheckSchema.optional(),
+  /** Present when the replay ran on the tenant's own recorded runs. */
   replay: ReplayDifferenceSchema.optional(),
+  /** The replay call by call, on recorded or (labelled) synthetic sessions. */
+  replayReport: ReplayReportSchema.optional(),
   confirmations: z.array(PolicyConfirmationSchema),
   state: CustomPolicyStateSchema,
   /** The label the policy carries if confirmed: `proven_per_call` only with a passed proof. */

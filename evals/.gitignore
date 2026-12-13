@@ -1,0 +1,5 @@
+# Evaluation reports are local artefacts of a run on real models; only the folder is kept.
+results/*
+!results/.gitkeep
+# Price tables are configuration the owner supplies; see README.
+prices.local.json

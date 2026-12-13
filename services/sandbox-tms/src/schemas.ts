@@ -134,6 +134,8 @@ export const ShipmentSchema = z.strictObject({
     name: z.string(),
     city: z.string(),
     country: z.string(),
+    // A plain string: AgentCore Gateway's OpenAPI support has no `format` keyword. The seed checks the address.
+    contactEmail: z.string(),
   }),
   carrier: z.strictObject({ scac: z.string(), name: z.string() }),
   containers: z.array(
@@ -142,6 +144,9 @@ export const ShipmentSchema = z.strictObject({
       isoType: z.string(),
       declaredKg: KgSchema,
       correctedKg: KgSchema.nullable(),
+      // Verified gross mass: the latest weighbridge reading on record, null until the container is weighed.
+      // A workflow takes the weight it writes from here, never from a model's reading of a document.
+      vgmKg: KgSchema.nullable(),
       sealNo: z.string(),
     }),
   ),

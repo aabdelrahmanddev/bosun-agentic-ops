@@ -222,3 +222,49 @@ The design left these open; `libs/contracts` settles them, and every package fol
 - **Checked on 2026-12-13 (Amazon Cognito pricing page):** machine-to-machine app clients carry no charge per
   client; the charge is $0.00225 per successful token response, with no free tier. The lane clients are
   therefore not a fixed cost, and tokens are cached until shortly before they expire.
+
+## D-021 Weight decisions read the system of record's weighbridge reading; corrections are not undone (2026-12-13) — Review
+
+- **Decision.** `tms___getShipment` returns each container's verified gross mass (`vgmKg`, the latest
+  weighbridge reading, null until weighed) and the consignee's `contactEmail`. The workflow's `measured` and `fee`
+  rules compare the booking's declared weight with that `vgmKg`, so the weight a correction writes and the fee a run
+  charges come from the system of record. The investigator still proposes weights, each citing an event; they are
+  evaluated offline and shown to people, and no write takes a value from them.
+- **Alternatives.** (a) Feed the investigator's `proposedWeightKg` into the rules, as the first version did: a
+  model's number would reach the booking with only an offline check behind it. (b) Add a core rule that compares each
+  proposal with the event it cites: the same assurance with more moving parts, since the reading is already in the
+  system of record.
+- **Corrections carry `compensate: none` and run after the fees.** A weight corrected to the weighbridge reading is
+  a fact (procedure OPS-PR-014 §6.1, SOLAS VGM); restoring the declared weight when a later step fails would make the
+  booking wrong again, and the TMS cannot reset a correction to "none" anyway. Fees are commercial and are voided by
+  the saga. Running fees first keeps the validator's rule (no irreversible write before a reversible one) and gives
+  the live run the order the demo brief asks for: allowed calls, a denial, an approval, a recovered failure,
+  completion. *Alternative:* a TMS operation that removes a correction, so the saga restores the exact prior state;
+  rejected for the domain reason above.
+- **The demo coordinator's address is the SES success simulator** (`success@simulator.amazonses.com`). *Why:* the
+  SES developer guide (read 2026-12-13) says the mailbox simulator may be used while the account is in the SES
+  sandbox; such sends do not count against the quota or the bounce rate, but are billed. The `notify-customer` step
+  therefore really sends. The sender must still be a verified identity. *Alternative:* verify a real inbox per
+  presenter, which needs a person to click a link before every new deploy.
+
+## D-022 The control plane accepts Cognito access tokens, not ID tokens (2026-12-13)
+
+- **Decision.** The API verifies the Cognito access token of the web client: RS256, issuer, `token_use: access`,
+  `client_id` equal to the web client, `exp` and `iat`. The tenant still comes from the user's membership in the
+  registry, so no custom claim is needed.
+- **Alternative.** The ID token, which the first control-plane build checked. *Why not:* the ID token is an
+  assertion for the client, not a credential for a resource server; Cognito's revocation (`GlobalSignOut`,
+  `RevokeToken`) applies to access tokens; ID tokens carry the e-mail address into every request. The web app
+  already sent the access token, so the two halves disagreed until this decision.
+
+## D-023 Selecting a policy variant takes effect with the next workflow version (2026-12-13) — Review
+
+- **Decision.** The durable limits a run enforces (for example EUR 500 of fees per run) are compiled into the
+  release bundle from the tenant's selected variants and signed into each step's run context. Selecting another
+  variant therefore applies to versions compiled afterwards. Demo stages 6 and 7 save the same spec as the next
+  version, compile and promote it, and say so on screen.
+- **Alternative.** Read the selection at run time, so a running version picks up a new limit. *Why not:* a run's
+  limits would then depend on when it started rather than on the version it runs, approvals bound to an action would
+  be judged against limits nobody reviewed with that version, and replay of a recorded run could not reproduce its
+  decisions. The policy engine's own policies (Cedar and Dogwood) are tenant law and do apply at once; only the
+  interceptor's durable limits are pinned.

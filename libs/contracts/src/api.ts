@@ -22,23 +22,36 @@ import {
   ConnectionIdSchema,
   EnvironmentSchema,
   McpToolNameSchema,
+  PersonaSchema,
+  PolicyIdSchema,
   RunIdSchema,
   StepIdSchema,
+  ToolTargetSchema,
+  UserIdSchema,
   VersionNumberSchema,
   WorkflowNameSchema,
 } from './ids.ts';
 import { MicroUsdSchema } from './money.ts';
 import {
   CustomPolicyPipelineSchema,
+  EnforcementModeSchema,
   PolicyDecisionRecordSchema,
   PolicyKindSchema,
   PolicyRecordSchema,
   PolicyVariantSchema,
   VariantSelectionSchema,
 } from './policy.ts';
-import { IsoDateTimeSchema, JsonObjectSchema, JsonValueSchema, Sha256HexSchema } from './primitives.ts';
 import {
+  IsoDateTimeSchema,
+  JsonObjectSchema,
+  JsonSchemaSchema,
+  JsonValueSchema,
+  Sha256HexSchema,
+} from './primitives.ts';
+import {
+  ConnectionAuthSchema,
   ConnectionSchema,
+  ConnectionTypeSchema,
   EvaluationResultSchema,
   MembershipSchema,
   RunStatusSchema,
@@ -49,7 +62,7 @@ import {
   WorkflowVersionSchema,
 } from './registry.ts';
 import { ToolDescriptorSchema } from './tools.ts';
-import { WorkflowSpecSchema } from './workflow-spec.ts';
+import { TriggerSchema, WorkflowSpecSchema } from './workflow-spec.ts';
 
 /**
  * The Phase A REST API between the web app and the control plane, as one table (`routes`) that the server
@@ -91,7 +104,25 @@ export const MeResponseSchema = z.object({
 });
 export type MeResponse = z.infer<typeof MeResponseSchema>;
 
+/** A member of the caller's tenant as other screens show them: "selected by", "decided by", "started by". */
+export const UserDisplaySchema = z.object({ userId: UserIdSchema, displayName: z.string().min(1).max(120) });
+export type UserDisplay = z.infer<typeof UserDisplaySchema>;
+
 // --- Connect ----------------------------------------------------------------------------------------
+
+/** One entry of the connector catalogue: a system the platform knows how to connect. */
+export const ConnectorSchema = z.object({
+  connector: z.string().min(1).max(60),
+  displayName: z.string().min(1).max(120),
+  description: z.string().min(1).max(1000),
+  type: ConnectionTypeSchema,
+  auth: ConnectionAuthSchema,
+  /** The gateway target a `tool_target` connector becomes. */
+  target: ToolTargetSchema.optional(),
+  /** The tools the target exposes once connected. */
+  tools: z.array(McpToolNameSchema),
+});
+export type Connector = z.infer<typeof ConnectorSchema>;
 
 export const CreateConnectionRequestSchema = z.object({
   environment: EnvironmentSchema,
@@ -135,6 +166,26 @@ export const ReviewElementRequestSchema = z.object({
     .optional(),
 });
 
+/** A persona of the tenant: an IAM role context queries are signed with, and what the data layer lets it read. */
+export const PersonaInfoSchema = z.object({
+  persona: PersonaSchema,
+  kind: z.enum(['user', 'workflow-service']),
+  description: z.string().min(1).max(1000),
+  tables: z.array(z.string().min(1)),
+  documentSensitivities: z.array(z.string().min(1)),
+  columnSensitivities: z.array(z.string().min(1)),
+});
+export type PersonaInfo = z.infer<typeof PersonaInfoSchema>;
+
+export const DraftOntologyIncrementRequestSchema = z.object({
+  environment: EnvironmentSchema,
+  /**
+   * The document to draft from: its document id as the tenant's source configuration names it
+   * (`FIN-PO-007 v2.0`), or its object key under the environment's context document prefix.
+   */
+  document: z.string().min(1).max(400),
+});
+
 // --- Describe ---------------------------------------------------------------------------------------
 
 /** A Workflow Spec with the text of the SOPs its agents refer to. This is what an author edits. */
@@ -142,6 +193,8 @@ export const WorkflowDraftSchema = z.object({
   spec: WorkflowSpecSchema,
   /** SOP path, as written in an agent definition's `sop`, to its Markdown text. */
   sops: z.record(z.string().min(1), z.string()),
+  /** JSON Schema documents the spec refers to by path, such as the trigger's `schema`. */
+  schemas: z.record(z.string().min(1), JsonSchemaSchema).optional(),
 });
 export type WorkflowDraft = z.infer<typeof WorkflowDraftSchema>;
 
@@ -150,10 +203,18 @@ export const DraftWorkflowRequestSchema = z.object({
   description: z.string().min(1).max(4000),
 });
 
+/**
+ * The model that answered a drafting call: the configured id of the call's role, or its fallback when the
+ * primary failed. Returned so that a reviewer, and the demo's evidence, can name it. The control plane always
+ * sends it; it is optional only until the web app's preview fixtures carry it (`web/preview/fixtureTransport.ts`).
+ */
+export const AnsweredByModelSchema = z.string().min(1).max(200).optional();
+
 export const DraftWorkflowResponseSchema = z.object({
   draft: WorkflowDraftSchema,
   /** What the validator found in the draft. Nothing drafted runs without a person's review. */
   issues: z.array(CompileIssueSchema),
+  modelId: AnsweredByModelSchema,
 });
 
 export const SaveWorkflowResponseSchema = z.object({
@@ -171,6 +232,30 @@ export const CompileResponseSchema = z.object({
 
 export const PromoteWorkflowRequestSchema = z.object({ to: z.enum(['test', 'prod']) });
 
+/** An authenticated trigger endpoint of one workflow in one environment (`WEBHOOK`). */
+export const WebhookSchema = z.object({
+  hookId: z.string().regex(/^hk_[0-9A-HJKMNP-TV-Z]{26}$/),
+  workflow: WorkflowNameSchema,
+  environment: EnvironmentSchema,
+  /** `/hooks/<hookId>`, relative to the platform's address. */
+  path: z.string().min(1),
+  createdBy: UserIdSchema,
+  createdAt: IsoDateTimeSchema,
+});
+export type Webhook = z.infer<typeof WebhookSchema>;
+
+export const WorkflowTriggerResponseSchema = z.object({
+  workflow: WorkflowNameSchema,
+  /** The version the trigger was read from: the one live in the environment asked for, else the latest. */
+  version: VersionNumberSchema,
+  trigger: TriggerSchema,
+  /** The trigger's JSON Schema, when the version carries it. */
+  schema: JsonSchemaSchema.optional(),
+  /** A payload that satisfies the schema, built from the schema itself (enumerations, minimums), for a test call. */
+  samplePayload: JsonObjectSchema.optional(),
+  hooks: z.array(WebhookSchema),
+});
+
 // --- Govern -----------------------------------------------------------------------------------------
 
 export const SelectVariantRequestSchema = z.object({
@@ -178,6 +263,67 @@ export const SelectVariantRequestSchema = z.object({
   variantId: z.string().min(1).max(80),
   /** The verification report the person had open when confirming. Recorded with the choice. */
   reportShownRef: z.string().min(1),
+});
+
+/** What was established for a pack variant, and how it would have decided recorded sessions. */
+export const VariantReportSchema = z.object({
+  variant: PolicyVariantSchema,
+  verification: z.object({
+    status: z.enum(['not_run', 'verified', 'failed']),
+    /** The tool that verifies pack variants (AWS Greenlight). */
+    tool: z.string().min(1),
+    note: z.string().min(1),
+    /** Present once a report exists. */
+    reportRef: z.string().min(1).optional(),
+  }),
+  replay: z.object({
+    /** True when the tenant had no recorded session and the pack's synthetic sessions were replayed. */
+    synthetic: z.boolean(),
+    sessions: z.array(
+      z.object({
+        sessionId: z.string().min(1),
+        title: z.string().min(1),
+        synthetic: z.boolean(),
+        calls: z.int().nonnegative(),
+        /** Index of the first denied call, or null when every call was allowed. */
+        firstDenial: z.int().nonnegative().nullable(),
+        outcomes: z.array(
+          z.object({
+            index: z.int().nonnegative(),
+            tool: z.string().min(1),
+            decision: z.enum(['allow', 'deny']),
+            determiningPolicies: z.array(z.string()),
+          }),
+        ),
+      }),
+    ),
+  }),
+  generatedAt: IsoDateTimeSchema,
+});
+export type VariantReport = z.infer<typeof VariantReportSchema>;
+
+/** The policy engine's mode on one environment's gateway. In `LOG_ONLY` every call succeeds. */
+export const EnforcementStateSchema = z.object({
+  environment: EnvironmentSchema,
+  mode: EnforcementModeSchema,
+  updatedAt: IsoDateTimeSchema.optional(),
+  updatedBy: UserIdSchema.optional(),
+});
+export type EnforcementState = z.infer<typeof EnforcementStateSchema>;
+
+/**
+ * Confirmation of a custom policy. Both readings must be confirmed explicitly: the policy's and the separately
+ * drafted property's. Nothing reaches a policy engine before both are true.
+ */
+export const ConfirmCustomPolicyRequestSchema = z.object({
+  policyReadingConfirmed: z.boolean().default(false),
+  propertyReadingConfirmed: z.boolean().default(false),
+});
+
+export const SetPolicyActivationRequestSchema = z.object({
+  environment: EnvironmentSchema,
+  /** `LOG_ONLY` starts a soak; `ENFORCE` ends it. */
+  mode: EnforcementModeSchema,
 });
 
 export const DraftCustomPolicyRequestSchema = z.object({
@@ -198,6 +344,12 @@ export const StartRunRequestSchema = z.object({
   input: JsonObjectSchema,
 });
 
+/**
+ * A batch of a run's events. `listRunEvents` answers with one batch as JSON, or, when the request carries
+ * `Accept: text/event-stream`, with a server-sent event stream: every `data:` line is one JSON batch of this
+ * shape, comment lines (`: ping`) are heartbeats, and the server ends the stream once a batch with
+ * `complete: true` was sent (or after a few minutes, when the client continues from `lastSeq`).
+ */
 export const RunEventsResponseSchema = z.object({
   events: z.array(RunEventSchema),
   /** Pass as `after` in the next request. */
@@ -217,10 +369,26 @@ export const ApprovalDetailResponseSchema = z.object({
   cannotDecideReason: z.string().optional(),
 });
 
-export const DecideApprovalRequestSchema = z.object({
-  verdict: ApprovalVerdictSchema,
-  reason: z.string().min(1).max(1000),
+export const DecideApprovalRequestSchema = z
+  .object({
+    verdict: ApprovalVerdictSchema,
+    /** Required to reject; optional to approve. An empty reason means none. */
+    reason: z.string().max(1000).default(''),
+  })
+  .refine((body) => body.verdict === 'approve' || body.reason.trim() !== '', {
+    path: ['reason'],
+    message: 'A rejection needs a reason.',
+  });
+
+/** One piece of evidence of an approval request, read from the tenant's bucket for the person deciding. */
+export const ApprovalEvidenceSchema = z.object({
+  ref: z.string().min(1),
+  contentType: z.string().min(1),
+  /** UTF-8 text of the object, cut at 64 KiB. */
+  content: z.string(),
+  truncated: z.boolean(),
 });
+export type ApprovalEvidence = z.infer<typeof ApprovalEvidenceSchema>;
 
 // --- Learn ------------------------------------------------------------------------------------------
 
@@ -280,6 +448,16 @@ export const ImprovementProposalSchema = z.object({
   /** The runs the proposal is drawn from. */
   evidenceRuns: z.array(RunIdSchema),
   status: z.enum(['proposed', 'accepted', 'rejected']),
+  /** What accepting creates as a draft: a custom-policy pipeline from a sentence, or a proposed ontology element. */
+  draft: z
+    .object({
+      sentence: z.string().min(1).max(1000).optional(),
+      tools: z.array(McpToolNameSchema).optional(),
+      element: OntologyElementSchema.optional(),
+    })
+    .optional(),
+  /** The pipeline id or element IRI created when the proposal was accepted. Never a live change. */
+  draftRef: z.string().min(1).optional(),
   createdAt: IsoDateTimeSchema,
 });
 export type ImprovementProposal = z.infer<typeof ImprovementProposalSchema>;
@@ -527,7 +705,8 @@ export const routes = {
     journey: 'govern',
     summary: 'Start the custom-policy pipeline from a sentence: draft, validate, prove, replay.',
     body: DraftCustomPolicyRequestSchema,
-    response: z.object({ pipeline: CustomPolicyPipelineSchema }),
+    /** `modelId`: the model that drafted the policy (the property is drafted by a separate call of the same role). */
+    response: z.object({ pipeline: CustomPolicyPipelineSchema, modelId: AnsweredByModelSchema }),
   },
   getCustomPolicy: {
     method: 'GET',
@@ -541,9 +720,9 @@ export const routes = {
     method: 'POST',
     path: '/api/policies/custom/:pipelineId/confirm',
     journey: 'govern',
-    summary: 'Confirm a custom policy whose checks passed. It enforces on test at once.',
+    summary: 'Confirm both readings of a custom policy whose checks passed. It starts log-only on test.',
     params: z.object({ pipelineId: z.string().min(1) }),
-    body: Empty,
+    body: ConfirmCustomPolicyRequestSchema,
     response: z.object({ pipeline: CustomPolicyPipelineSchema, policy: PolicyRecordSchema.optional() }),
   },
   listDecisions: {
@@ -595,7 +774,9 @@ export const routes = {
     method: 'GET',
     path: '/api/runs/:runId/events',
     journey: 'run',
-    summary: 'Events of a run after a sequence number, for the live timeline.',
+    summary:
+      'Events of a run after a sequence number, for the live timeline. With `Accept: text/event-stream` the ' +
+      'answer is a stream of `RunEventsResponse` batches.',
     params: RunParams,
     query: z.object({
       /** Return events with a sequence number above this. Omit to start from the beginning. */
@@ -684,6 +865,149 @@ export const routes = {
   },
 } as const satisfies Record<string, RouteDefinition>;
 
+/**
+ * Routes added while building the control plane (WP-09), kept apart from `routes` so that a client written
+ * against `routes` keeps compiling until it adopts them. The server implements `allRoutes`.
+ */
+export const additionalRoutes = {
+  resolveUsers: {
+    method: 'GET',
+    path: '/api/users',
+    journey: 'session',
+    summary: 'Display names of members of the tenant, for ids shown elsewhere. Unknown ids are left out.',
+    query: z.object({
+      /** Comma-separated user ids, at most 100. */
+      ids: z.string().min(1).max(8000),
+    }),
+    response: z.object({ users: z.array(UserDisplaySchema) }),
+  },
+
+  listConnectors: {
+    method: 'GET',
+    path: '/api/connectors',
+    journey: 'connect',
+    summary: 'The connector catalogue: the systems a connection can be made to.',
+    response: z.object({ connectors: z.array(ConnectorSchema) }),
+  },
+
+  draftOntologyIncrement: {
+    method: 'POST',
+    path: '/api/ontology/drafts',
+    journey: 'understand',
+    summary:
+      'Draft extension elements from a connected document. Each is stored as proposed, with provenance.',
+    body: DraftOntologyIncrementRequestSchema,
+    response: z.object({ elements: z.array(OntologyElementSchema), modelId: AnsweredByModelSchema }),
+  },
+
+  listPersonas: {
+    method: 'GET',
+    path: '/api/context/personas',
+    journey: 'understand',
+    summary: 'The personas context queries can run as, with what each may read.',
+    response: z.object({ personas: z.array(PersonaInfoSchema) }),
+  },
+
+  getWorkflowVersionIssues: {
+    method: 'GET',
+    path: '/api/workflows/:name/versions/:version/issues',
+    journey: 'describe',
+    summary: 'What the validator finds in a saved version now, without compiling it.',
+    params: WorkflowVersionParams,
+    response: z.object({ issues: z.array(CompileIssueSchema) }),
+  },
+
+  getWorkflowTrigger: {
+    method: 'GET',
+    path: '/api/workflows/:name/trigger',
+    journey: 'describe',
+    summary: 'The trigger of a workflow: its JSON Schema, a sample payload and its webhook endpoints.',
+    params: WorkflowParams,
+    query: z.object({ environment: EnvironmentSchema.optional() }),
+    response: WorkflowTriggerResponseSchema,
+  },
+
+  createWorkflowHook: {
+    method: 'POST',
+    path: '/api/workflows/:name/hooks',
+    journey: 'describe',
+    summary: 'Create a webhook endpoint for a workflow in one environment. The signing secret is shown once.',
+    params: WorkflowParams,
+    body: z.object({ environment: EnvironmentSchema }),
+    response: z.object({ hook: WebhookSchema, secret: z.string().min(32) }),
+  },
+
+  rollbackWorkflow: {
+    method: 'POST',
+    path: '/api/workflows/:name/rollback',
+    journey: 'describe',
+    summary: 'Make the version that was live before the current one live again in an environment.',
+    params: WorkflowParams,
+    body: z.object({ environment: EnvironmentSchema }),
+    response: z.object({ workflow: WorkflowSchema }),
+  },
+
+  getVariantReport: {
+    method: 'GET',
+    path: '/api/policies/variants/:variantId/report',
+    journey: 'govern',
+    summary:
+      'What was verified for a variant, and its replay over recorded (or labelled synthetic) sessions.',
+    params: z.object({ variantId: z.string().min(1).max(80) }),
+    response: VariantReportSchema,
+  },
+
+  getEnforcementMode: {
+    method: 'GET',
+    path: '/api/policies/enforcement',
+    journey: 'govern',
+    summary: 'The policy engine mode of each environment of the tenant.',
+    response: z.object({ environments: z.array(EnforcementStateSchema) }),
+  },
+
+  setEnforcementMode: {
+    method: 'PUT',
+    path: '/api/policies/enforcement',
+    journey: 'govern',
+    summary: 'Switch an environment between LOG_ONLY and ENFORCE.',
+    body: z.object({ environment: EnvironmentSchema, mode: EnforcementModeSchema }),
+    response: EnforcementStateSchema,
+  },
+
+  setPolicyActivation: {
+    method: 'POST',
+    path: '/api/policies/:policyId/activations',
+    journey: 'govern',
+    summary: 'Activate a confirmed custom policy on an environment, log-only for a soak or enforcing.',
+    params: z.object({ policyId: PolicyIdSchema }),
+    body: SetPolicyActivationRequestSchema,
+    response: z.object({ policy: PolicyRecordSchema }),
+  },
+
+  getApprovalEvidence: {
+    method: 'GET',
+    path: '/api/approvals/:approvalId/evidence',
+    journey: 'approvals',
+    summary: 'The content of the evidence an approval request refers to, for the person deciding.',
+    params: ApprovalParams,
+    response: z.object({ evidence: z.array(ApprovalEvidenceSchema) }),
+  },
+
+  proposeImprovements: {
+    method: 'POST',
+    path: '/api/runs/:runId/improvements',
+    journey: 'learn',
+    summary: 'Draw improvement proposals from a finished run’s trace. Each is stored as proposed.',
+    params: RunParams,
+    body: Empty,
+    response: z.object({ proposals: z.array(ImprovementProposalSchema), modelId: AnsweredByModelSchema }),
+  },
+} as const satisfies Record<string, RouteDefinition>;
+
+/** Every route the control plane serves. */
+export const allRoutes = { ...routes, ...additionalRoutes } as const;
+export type AnyRouteName = keyof typeof allRoutes;
+
 export type RouteName = keyof typeof routes;
 
 type PartOf<Name extends RouteName, Part extends 'params' | 'query' | 'body'> =
@@ -722,7 +1046,11 @@ export function buildPath(path: string, params: Readonly<Record<string, string |
  */
 export const WEBHOOK = {
   path: '/hooks/:hookId',
-  headers: { signature: 'x-bosun-signature', timestamp: 'x-bosun-timestamp' },
+  /**
+   * `delivery` is the sender's id of one delivery. A repeated delivery id, or a repeated signature, answers
+   * with the run the first delivery started and starts nothing.
+   */
+  headers: { signature: 'x-bosun-signature', timestamp: 'x-bosun-timestamp', delivery: 'x-bosun-delivery' },
   signaturePrefix: 'v1=',
   toleranceSeconds: 300,
 } as const;

@@ -154,7 +154,7 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
   const workflows = new Map<string, { workflow: Workflow; versions: StoredVersion[] }>();
   const evaluations = new Map<string, { startedAt: number }[]>();
 
-  let selectedVariant = 'post-charge-run-500';
+  let selectedVariant = 'variant_run_fee_limit_50000';
   let selectedAt = born - DAY;
   let selectedBy: string = USERS.sam;
   const pipelines = new Map<string, StoredPipeline>();

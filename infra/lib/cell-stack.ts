@@ -13,6 +13,7 @@ import {
   roleArn,
   runEventBusName,
   runEventQueueName,
+  type StageName,
 } from '@bosun/contracts';
 import { CfnOutput, Duration, Stack, type StackProps } from 'aws-cdk-lib';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
@@ -70,6 +71,9 @@ export interface CellStackProps extends StackProps, StageProps {
  * requests from the pool account, and the alarms for the service levels that these resources can measure.
  */
 const VPC_CIDR = '10.40.0.0/20';
+
+/** Stages whose users the demo runner signs in through the API (see the web client below). */
+const DEMO_RUNNER_STAGES: ReadonlySet<StageName> = new Set<StageName>(['dev', 'demo']);
 
 export class CellStack extends Stack {
   readonly loadBalancer: elbv2.ApplicationLoadBalancer;
@@ -288,7 +292,13 @@ export class CellStack extends Stack {
     const webClient = this.userPool.addClient('WebClient', {
       userPoolClientName: `${prefix}-web`,
       generateSecret: false,
-      authFlows: {},
+      // The demo runner (`demo/`) signs the demo users in without a browser: AdminInitiateAuth with
+      // ADMIN_USER_PASSWORD_AUTH, then the TOTP challenge, so MFA still applies. That flow can only be called
+      // with AWS credentials allowed `cognito-idp:AdminInitiateAuth` on this pool; it is IAM-gated and not
+      // reachable from a browser. Only the stages the runner drives get it. Setting any flow makes the client
+      // list its flows explicitly (this one and token refresh), instead of Cognito's implicit SRP and custom
+      // flows, which nothing here uses: the web app signs in through the hosted pages.
+      authFlows: DEMO_RUNNER_STAGES.has(stage) ? { adminUserPassword: true } : {},
       oAuth: {
         flows: { authorizationCodeGrant: true },
         scopes: [cognito.OAuthScope.OPENID, cognito.OAuthScope.EMAIL, cognito.OAuthScope.PROFILE],

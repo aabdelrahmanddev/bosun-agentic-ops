@@ -20,6 +20,7 @@ const ShipmentRowSchema = z.object({
   consignee_name: z.string(),
   consignee_city: z.string(),
   consignee_country: z.string(),
+  consignee_contact_email: z.string(),
   carrier_scac: z.string(),
   carrier_name: z.string(),
 });
@@ -29,10 +30,14 @@ const ContainerRowSchema = z.object({
   iso_type: z.string(),
   declared_kg: z.number(),
   corrected_kg: z.number().nullable(),
+  vgm_kg: z.number().nullable(),
   seal_no: z.string(),
 });
 
-/** The booking as the system of record holds it: parties, containers with their weights, and charges. */
+/**
+ * The booking as the system of record holds it: parties with the consignee's contact address, containers with
+ * their declared, corrected and verified (weighbridge) weights, and charges.
+ */
 export async function getShipment(
   db: Db,
   ctx: CallContext,
@@ -48,7 +53,7 @@ export async function getShipment(
       `SELECT s.reference, s.status, s.origin_port, s.destination_port, s.vessel, s.voyage,
               CAST(s.eta AS text) AS eta, s.goods_description,
               c.code AS consignee_code, c.name AS consignee_name, c.city AS consignee_city,
-              c.country AS consignee_country, k.scac AS carrier_scac, k.name AS carrier_name
+              c.country AS consignee_country, c.contact_email AS consignee_contact_email, k.scac AS carrier_scac, k.name AS carrier_name
          FROM shipments s
          JOIN consignees c ON c.dataset = s.dataset AND c.code = s.consignee_code
          JOIN carriers k ON k.dataset = s.dataset AND k.scac = s.carrier_scac
@@ -58,10 +63,18 @@ export async function getShipment(
     queryRows(
       db,
       ContainerRowSchema,
-      `SELECT container_no, iso_type, declared_kg, corrected_kg, seal_no
-         FROM containers
-        WHERE dataset = :dataset AND reference = :reference
-        ORDER BY container_no`,
+      // The verified gross mass is the latest weighbridge reading; ties on the time fall to the event id so
+      // that the answer is the same on every read.
+      `SELECT c.container_no, c.iso_type, c.declared_kg, c.corrected_kg, c.seal_no,
+              (SELECT e.measured_kg
+                 FROM container_events e
+                WHERE e.dataset = c.dataset AND e.reference = c.reference
+                  AND e.container_no = c.container_no AND e.event_type = 'WEIGHBRIDGE'
+                ORDER BY e.occurred_at DESC, e.event_id DESC
+                LIMIT 1) AS vgm_kg
+         FROM containers c
+        WHERE c.dataset = :dataset AND c.reference = :reference
+        ORDER BY c.container_no`,
       scope,
     ),
     queryRows(
@@ -96,6 +109,7 @@ export async function getShipment(
         name: shipment.consignee_name,
         city: shipment.consignee_city,
         country: shipment.consignee_country,
+        contactEmail: shipment.consignee_contact_email,
       },
       carrier: { scac: shipment.carrier_scac, name: shipment.carrier_name },
       containers: containers.map((container) => ({
@@ -103,6 +117,7 @@ export async function getShipment(
         isoType: container.iso_type,
         declaredKg: container.declared_kg,
         correctedKg: container.corrected_kg,
+        vgmKg: container.vgm_kg,
         sealNo: container.seal_no,
       })),
       charges: charges.map(toCharge),

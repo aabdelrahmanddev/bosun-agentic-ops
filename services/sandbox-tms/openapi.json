@@ -21,7 +21,7 @@
       "get": {
         "operationId": "getShipment",
         "summary": "Read a shipment booking",
-        "description": "Returns the booking for one shipment as the transport-management system holds it: status, consignee, carrier, route, every container with its declared weight and (if one was recorded) its corrected weight, and all charges. Use it first whenever a task names a shipment reference, and again before correcting a weight, because correctWeight needs the declared weight exactly as it is stored. Read-only.",
+        "description": "Returns the booking for one shipment as the transport-management system holds it: status, consignee, carrier, route, every container with its declared weight, its corrected weight if one was recorded and its verified gross mass (the latest weighbridge reading), the consignee's contact address, and all charges. Use it first whenever a task names a shipment reference, and again before correcting a weight, because correctWeight needs the declared weight exactly as it is stored. Read-only.",
         "parameters": [
           {
             "name": "reference",
@@ -95,9 +95,13 @@
                         "country": {
                           "description": "ISO 3166-1 alpha-2 country code.",
                           "type": "string"
+                        },
+                        "contactEmail": {
+                          "description": "E-mail address of the consignee's coordinator, for notices about this shipment.",
+                          "type": "string"
                         }
                       },
-                      "required": ["code", "name", "city", "country"],
+                      "required": ["code", "name", "city", "country", "contactEmail"],
                       "additionalProperties": false
                     },
                     "carrier": {
@@ -144,12 +148,26 @@
                             "minimum": 1,
                             "maximum": 100000
                           },
+                          "vgmKg": {
+                            "description": "Verified gross mass: the latest weighbridge reading recorded for the container, in whole kilograms, or null if it has not been weighed. This is the weight a correction is made to.",
+                            "nullable": true,
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 100000
+                          },
                           "sealNo": {
                             "description": "Seal number.",
                             "type": "string"
                           }
                         },
-                        "required": ["containerNo", "isoType", "declaredKg", "correctedKg", "sealNo"],
+                        "required": [
+                          "containerNo",
+                          "isoType",
+                          "declaredKg",
+                          "correctedKg",
+                          "vgmKg",
+                          "sealNo"
+                        ],
                         "additionalProperties": false
                       }
                     },

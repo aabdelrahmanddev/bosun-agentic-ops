@@ -141,6 +141,8 @@ describe('compileWorkflow: the manifest-discrepancy workflow', () => {
       const samples: Record<string, Json> = {
         '$$.Execution.Name': RUN_ID,
         '$$.State.RetryCount': 0,
+        '$$.StateMachine.Id':
+          'arn:aws:states:eu-central-1:111122223333:stateMachine:bosun-dev-hanse-test-manifest-discrepancy',
         '$$.Execution.Input.initiator': 'hook_manifest',
         '$$.Execution.Input.triggerRef': 'hanse/test/payloads/trigger.json',
         '$$.Execution.Input.traceId': 'trace-1',
@@ -186,6 +188,15 @@ describe('compileWorkflow: the manifest-discrepancy workflow', () => {
     expect(JSON.stringify(bundle.stateMachine)).not.toContain('{{');
     // A Map discards the elements' outputs: they are in the step store.
     expect(state('post-fees').ResultPath).toBeNull();
+  });
+
+  it('gives every task the invoking state machine from the context object, never from the execution input', () => {
+    const tasks = [...states].filter(([, candidate]) => candidate.Type === 'Task');
+    for (const [name, task] of tasks) {
+      const payload = asRecord(asRecord(task.Parameters).Payload);
+      expect(payload['stateMachineArn.$'], name).toBe('$$.StateMachine.Id');
+      expect(JSON.stringify(payload), name).not.toContain('Execution.Input.stateMachine');
+    }
   });
 
   it('turns "when" into a Choice on the port that skips the step when the port is absent or different', () => {

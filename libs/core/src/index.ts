@@ -19,6 +19,7 @@ export * from './json-schema.ts';
 export * from './ledger.ts';
 export * from './money.ts';
 export * from './ports.ts';
+export * from './prompt.ts';
 export * from './retry.ts';
 export * from './rules.ts';
 export * from './run-context.ts';

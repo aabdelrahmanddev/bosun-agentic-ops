@@ -304,6 +304,9 @@ describe.each(['hanse', 'northwind', 'studio'])('Tenant stack of %s', (tenant) =
         `bosun/dev/${tenant}/${environment}/lane/agent`,
       );
       expect(render(variables[AGENT_HOST_ENV.GATEWAY_URL])).toContain(`<GetAtt:${environment}Gateway`);
+      // Every model call of the host is screened: both guardrail variables come from the pool stack.
+      expect(render(variables[AGENT_HOST_ENV.GUARDRAIL_ID])).toMatch(/Guardrail/);
+      expect(render(variables[AGENT_HOST_ENV.GUARDRAIL_VERSION])).toMatch(/GuardrailVersion/);
       expect(Object.keys(variables).filter((name) => !known.has(name))).toEqual([]);
       expect(required.filter((name) => !(name in variables))).toEqual([]);
     }
@@ -321,6 +324,19 @@ describe.each(['hanse', 'northwind', 'studio'])('Tenant stack of %s', (tenant) =
       expect(secrets[0]?.resources).toHaveLength(1);
       const id = (secrets[0]?.resources[0] ?? '').replace(/^<Ref:|>$/g, '');
       expect(json.Resources[id]?.Properties?.Name).toBe(`bosun/dev/${tenant}/${environment}/lane/agent`);
+    }
+  });
+
+  it('lets an agent host apply the pool guardrail, and no other', () => {
+    for (const environment of ENVIRONMENTS) {
+      const guardrail = statementsOfRole(json, `bosun-dev-${tenant}-${environment}-agent-host`).filter(
+        (statement) => statement.actions.includes('bedrock:ApplyGuardrail'),
+      );
+      expect(guardrail).toHaveLength(1);
+      expect(guardrail[0]?.actions).toEqual(['bedrock:ApplyGuardrail']);
+      expect(guardrail[0]?.resources).toHaveLength(1);
+      expect(render(guardrail[0]?.resources[0])).toMatch(/Guardrail/);
+      expect(render(guardrail[0]?.resources[0])).not.toContain('*');
     }
   });
 

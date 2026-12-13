@@ -3,6 +3,7 @@ import { DurableLimitSchema } from './bundle.ts';
 import {
   ConnectionIdSchema,
   EnvironmentSchema,
+  LaneSchema,
   McpToolNameSchema,
   PersonaSchema,
   type RunId,
@@ -37,6 +38,13 @@ export const RunContextClaimsSchema = z.strictObject({
   run: RunIdSchema,
   /** The step this context is for. Must equal the `stepId` header. */
   step: StepIdSchema,
+  /**
+   * The lane the signer made the context for. The interceptor takes the lane from here, because whether
+   * the gateway verified the inbound token before the interceptor runs is not documented, and an unverified
+   * claim never decides anything. Optional in the schema so contexts signed before it existed still parse;
+   * the interceptor refuses a context without it.
+   */
+  lane: LaneSchema.optional(),
   /** Workflow name and version: `manifest-discrepancy@7`. */
   wfv: VersionedRefSchema,
   /** Hash of the release bundle the run was started on. */

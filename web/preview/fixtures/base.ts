@@ -48,7 +48,7 @@ export const USERS = {
 };
 
 export const SHIPMENT = 'HF-SEA-10023';
-export const CONTAINERS = ['MSKU1234565', 'MSKU4481208', 'TCLU7719340'] as const;
+export const CONTAINERS = ['BXFU8775537', 'BXFU9651438', 'BXFU9066937'] as const;
 export const FEE_MINOR = 18_000;
 export const RUN_LIMIT_MINOR = 50_000;
 

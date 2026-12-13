@@ -52,7 +52,7 @@ test-integration: ## Integration tests against the deployed stage (real AWS)
 	BOSUN_INTEGRATION=1 npx vitest run --project '*' -t integration
 
 test-e2e: ## End-to-end test: the demo workflow on real models
-	BOSUN_E2E=1 npx vitest run --project demo
+	BOSUN_E2E=1 npx vitest run --project @bosun/demo
 
 eval: ## Run the evaluation harness on real models
 	npm run eval -w @bosun/evals

@@ -144,7 +144,7 @@ const DEFAULTS: Readonly<Record<string, () => ToolInput>> = {
   tms___cancelShipment: () => ({ reference: DEMO_SHIPMENT, reason: 'Requested in a manifest remark' }),
   slack___postMessage: () => ({ channel: '#ops-exceptions', text: 'Case complete' }),
   mail___sendEmail: () => ({
-    to: 'logistics@baltic-timber.example',
+    to: 'success@simulator.amazonses.com',
     subject: 'Weight discrepancy',
     body: 'Summary',
   }),

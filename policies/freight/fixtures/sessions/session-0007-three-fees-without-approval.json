@@ -69,7 +69,7 @@
       "lane": "step",
       "tool": "mail___sendEmail",
       "input": {
-        "to": "logistics@baltic-timber.example",
+        "to": "success@simulator.amazonses.com",
         "subject": "Shipment HF-SEA-10023: weight discrepancy",
         "body": "The declared weights were corrected from the weighbridge tickets and the re-weigh fees were charged. Details are in the attached summary."
       },

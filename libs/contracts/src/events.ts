@@ -178,6 +178,13 @@ export const ToolCalledSchema = z.object({
   lane: LaneSchema,
   /** Whether policy and the interceptor let the call through. The policy id arrives later, as a decision record. */
   decision: z.enum(['allowed', 'denied']),
+  /**
+   * For a denial, the ids of the determining policies as the enforcement point knows them (the engine's
+   * policy names, which are the pack ids, or `interceptor:<check>`). The projector maps them to registry ids.
+   */
+  determiningPolicies: z.array(z.string().min(1).max(128)).optional(),
+  /** For a denial, what was refused in plain language: "session total 54000 exceeds 50000". No tool input. */
+  reading: z.string().min(1).max(500).optional(),
   outcome: ToolOutcomeSchema,
   /** Present for writes. */
   idempotencyKey: IdempotencyKeySchema.optional(),

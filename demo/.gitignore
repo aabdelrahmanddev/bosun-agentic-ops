@@ -1,0 +1,3 @@
+# Evidence of demo runs: written by `npm run demo`, read to fill docs/VERIFICATION.md. Not committed.
+evidence/*
+!evidence/.gitkeep

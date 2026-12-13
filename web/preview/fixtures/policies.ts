@@ -49,18 +49,19 @@ export const POLICY = {
 export function variants() {
   return [25_000, 50_000, 100_000].map((limit) =>
     PolicyVariantSchema.parse({
-      variantId: `post-charge-run-${limit / 100}`,
+      variantId: `variant_run_fee_limit_${limit}`,
       pack: PACK,
       tool: 'tms___postCharge',
       title: `Fees up to ${euros(limit)} per run`,
       summary: `Fees in one run may total up to ${euros(limit)} without approval. Beyond that, a person with the approver role decides.`,
-      proofStatement: `Proven for every sequence of calls in one run: no sequence of postCharge calls on the step lane ends with a total above ${euros(limit)}. Assumes the policy session is the run and that amounts are whole minor units. Calls on the approved lane are outside this property and are capped by the baseline at €10,000.`,
+      // As built: AWS Greenlight has not run on the pack (docs/BLOCKED.md B-03), so no variant is "verified".
+      proofStatement: `Not proven: AWS Greenlight has not verified this pack yet. Tested on the official Dogwood evaluator with allow and deny cases and replayed against the pack's sessions: on the step lane, the postCharge calls of one run may not total more than ${euros(limit)}. Calls on the approved lane are outside this limit and capped by the baseline at €10,000.`,
       language: 'dogwood',
       text: runLimitText(limit),
-      assurance: 'verified',
+      assurance: 'tested',
       parameters: { perRunMinor: limit, currency: 'EUR' },
-      verificationReportRef: `packs/freight-forwarding/1/reports/verification/post-charge-run-${limit / 100}.json`,
-      replayReportRef: `packs/freight-forwarding/1/reports/replay/post-charge-run-${limit / 100}.json`,
+      verificationReportRef: `packs/freight-forwarding/1/reports/verification/variant_run_fee_limit_${limit}.json`,
+      replayReportRef: `packs/freight-forwarding/1/reports/replay/variant_run_fee_limit_${limit}.json`,
     }),
   );
 }
@@ -90,7 +91,7 @@ function record(
     tenantId: 'hanse',
     title,
     kind: 'baseline',
-    assurance: 'verified',
+    assurance: 'tested',
     language: 'cedar',
     text,
     textHash: hash(title),

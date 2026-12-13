@@ -118,8 +118,8 @@ export const ApprovalDecisionSchema = z.object({
   approvalId: ApprovalIdSchema,
   verdict: ApprovalVerdictSchema,
   decidedBy: UserIdSchema,
-  /** The approver's reason. Required, and kept in the audit trail. */
-  reason: z.string().min(1).max(1000),
+  /** The approver's reason, kept in the audit trail. Required for a rejection, optional for an approval. */
+  reason: z.string().min(1).max(1000).optional(),
   decidedAt: IsoDateTimeSchema,
   /** The nonce of the token minted for an approved `policy_denial`, to link the ledger entry. */
   tokenNonce: z.string().min(1).optional(),

@@ -125,10 +125,14 @@ describe('seed data', () => {
     ).toEqual([]);
   });
 
-  it('uses only reserved example addresses for contacts', () => {
+  it('uses only addresses that reach no person: reserved example domains, or the SES success simulator', () => {
+    // The demo consignee's coordinator is the Amazon SES mailbox simulator, which a sandboxed SES account may send
+    // to without verifying it (SES developer guide, read 2026-12-13), so the demo's e-mail step really sends.
+    const simulator = 'success@simulator.amazonses.com';
     for (const consignee of [...hanse.consignees, ...northwind.consignees]) {
-      expect(consignee.contactEmail).toMatch(/\.example$/);
+      if (consignee.contactEmail !== simulator) expect(consignee.contactEmail).toMatch(/\.example$/);
     }
+    expect(hanse.consignees.find((consignee) => consignee.code === 'BALTIM')?.contactEmail).toBe(simulator);
   });
 
   it('bundles exactly these two datasets for reset', () => {

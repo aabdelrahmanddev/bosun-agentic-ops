@@ -84,6 +84,8 @@ export class PoolStack extends Stack {
   readonly interceptorLogGroup: logs.LogGroup;
   readonly agentHostLogGroup: logs.LogGroup;
   readonly executorRoles: Readonly<Record<Environment, iam.Role>>;
+  /** The guardrail every model call of the pool applies: the executor's screening and the agent hosts' calls. */
+  readonly guardrail: { readonly id: string; readonly arn: string; readonly version: string };
 
   constructor(scope: Construct, id: string, props: StackProps & StageProps) {
     super(scope, id, props);
@@ -220,6 +222,11 @@ export class PoolStack extends Stack {
       guardrailIdentifier: guardrail.attrGuardrailId,
       description: 'Published by the pool baseline.',
     });
+    this.guardrail = {
+      id: guardrail.attrGuardrailId,
+      arn: guardrail.attrGuardrailArn,
+      version: guardrailVersion.attrVersion,
+    };
 
     // --- The tenant-scoped session role -------------------------------------------------------------
 
