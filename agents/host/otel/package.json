@@ -1,0 +1,9 @@
+{
+  "name": "bosun-agent-host-otel",
+  "private": true,
+  "description": "AWS Distro for OpenTelemetry, preloaded by the agent host image so that its spans reach AgentCore Observability. Kept apart from the workspace because it is loaded with --require, never bundled.",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@aws/aws-distro-opentelemetry-node-autoinstrumentation": "0.15.0"
+  }
+}

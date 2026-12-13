@@ -57,6 +57,7 @@ import {
   privateBucket,
   removalPolicy,
   type StageProps,
+  TransactionSearch,
   XRAY_WILDCARD_REASON,
 } from './shared.ts';
 
@@ -183,6 +184,11 @@ export class PoolStack extends Stack {
       settings,
     );
     this.agentHostLogGroup = logGroup(this, 'AgentHostLogs', logGroupName(stage, 'agent-host'), settings);
+
+    // The agent host, gateway and step functions of this account report their spans to Transaction Search.
+    new TransactionSearch(this, 'TransactionSearch', {
+      logGroup: logGroup(this, 'TransactionSearchLogs', `/bosun/${stage}/infra/transaction-search`, settings),
+    });
 
     // --- Models: guardrail and application inference profiles ---------------------------------------
 

@@ -67,7 +67,11 @@ describe('Pool stack', () => {
   });
 
   it('has one step executor per environment: Node.js 24, ARM64, with the environment it parses', () => {
-    const functions = resourcesOfType(json, 'AWS::Lambda::Function');
+    // Every function of the stack is named, except the CDK's provider for the Transaction Search calls, which
+    // runs only at deployment.
+    const all = resourcesOfType(json, 'AWS::Lambda::Function');
+    const functions = all.filter(([, fn]) => fn.Properties?.FunctionName !== undefined);
+    expect(all.length - functions.length).toBe(1);
     expect(functions.map(([, fn]) => fn.Properties?.FunctionName).sort()).toEqual([
       'bosun-dev-executor-prod',
       'bosun-dev-executor-test',
@@ -204,6 +208,23 @@ describe('Pool stack', () => {
     const names = resourcesOfType(json, 'AWS::Logs::LogGroup').map(
       ([, group]) => group.Properties?.LogGroupName,
     );
-    expect(names.sort()).toEqual(['/bosun/dev/agent-host', '/bosun/dev/executor', '/bosun/dev/interceptor']);
+    expect(names.sort()).toEqual([
+      '/bosun/dev/agent-host',
+      '/bosun/dev/executor',
+      '/bosun/dev/infra/transaction-search',
+      '/bosun/dev/interceptor',
+    ]);
+  });
+
+  it('turns on Transaction Search for the account and leaves it on when the stack is deleted', () => {
+    const calls = resourcesOfType(json, 'Custom::AWS').map(([, resource]) => resource.Properties ?? {});
+    const rendered = calls.map((properties) => JSON.stringify(properties));
+    const policy = rendered.find((text) => text.includes('putResourcePolicy'));
+    const destination = rendered.find((text) => text.includes('updateTraceSegmentDestination'));
+    expect(policy).toContain('xray.amazonaws.com');
+    expect(policy).toContain('aws:SourceAccount');
+    expect(destination).toContain('CloudWatchLogs');
+    // Another stage in the same account relies on it: deleting this stack must not turn it off.
+    for (const properties of calls) expect(properties.Delete).toBeUndefined();
   });
 });

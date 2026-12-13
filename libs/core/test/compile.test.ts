@@ -11,6 +11,7 @@ import {
   ASL_STATES,
   checkBundleIntegrity,
   compileWorkflow,
+  DEFAULT_IN_FLIGHT_SECONDS,
   DEFAULT_RETRY,
   durableLimitsFromVariants,
   FOREACH_CONCURRENCY,
@@ -297,7 +298,16 @@ describe('compileWorkflow: the manifest-discrepancy workflow', () => {
       }
       expect(retried, name).toContain(STEP_ERRORS.retryable);
       expect(retried, name).toContain(STEP_ERRORS.throttled);
-      for (const rule of asList(candidate.Retry)) expect(asRecord(rule).JitterStrategy, name).toBe('FULL');
+      for (const rule of asList(candidate.Retry).map(asRecord)) {
+        if (asList(rule.ErrorEquals).includes(STEP_ERRORS.reconcilePending)) {
+          // An open write waits out the whole in-flight window: a floor, so never jittered below it.
+          expect(rule.JitterStrategy, name).toBeUndefined();
+          expect(Number(rule.IntervalSeconds), name).toBeGreaterThan(DEFAULT_IN_FLIGHT_SECONDS);
+          expect(rule.BackoffRate, name).toBe(1);
+        } else {
+          expect(rule.JitterStrategy, name).toBe('FULL');
+        }
+      }
       // A task that waits for a person must not be started again when the wait runs out.
       if (String(candidate.Resource).endsWith('.waitForTaskToken')) {
         expect(retried, name).not.toContain('States.Timeout');
@@ -306,6 +316,9 @@ describe('compileWorkflow: the manifest-discrepancy workflow', () => {
     // The step's own retry settings: 4 attempts are 3 retries.
     const [, own] = asList(state('booking').Retry);
     expect(own).toMatchObject({ IntervalSeconds: 2, MaxAttempts: 3, BackoffRate: 2, MaxDelaySeconds: 60 });
+    // As many reconcile retries as the plan allows, so its last attempt parks the write before they run out.
+    const [, , reconcile] = asList(state('booking').Retry);
+    expect(reconcile).toMatchObject({ ErrorEquals: [STEP_ERRORS.reconcilePending], MaxAttempts: 3 });
     expect(DEFAULT_RETRY.maxAttempts).toBe(4);
   });
 

@@ -419,6 +419,26 @@ async function decideBegin(
       }
 
       case 'UNKNOWN':
+        if (tool.idempotency.mode === 'native') {
+          // Parked when an earlier run attempt gave up. The target still answers a repeated key with the
+          // first result, so once nothing can be in flight the call is resent under the same key, as for a
+          // reserved entry. A person is needed only where nothing can establish the outcome.
+          if (clock.now().getTime() - Date.parse(entry.updatedAt) < inFlightMs) {
+            return reject('in_flight', 'An earlier attempt of this write may still be in flight.');
+          }
+          if (!(await reserveLimit()).ok) return overLimit();
+          const next: LedgerEntry = {
+            ...entry,
+            state: 'RESERVED',
+            attempts: entry.attempts + 1,
+            lane,
+            updatedAt: now,
+          };
+          if (await store.replaceEntryIf(next, { states: ['UNKNOWN'], attempts: entry.attempts })) {
+            return { kind: 'reconcile', method: 'resend', entry: next };
+          }
+          continue;
+        }
         if (tool.idempotency.mode === 'lookup' && tool.reconcile !== undefined) {
           // An entry can be parked while its call is still on the way. A read that ran now could miss a
           // write that lands a moment later, so the read waits for the same window as a reserved entry.

@@ -34,13 +34,19 @@ import {
 
 /**
  * The `name` of the error the executor throws from a task. Step Functions matches it in `Retry` and `Catch`.
- * Only `retryable` and `throttled` are ever retried by the state machine.
+ * Only `retryable`, `throttled` and `reconcilePending` are ever retried by the state machine.
  */
 export const STEP_ERRORS = {
   /** A transient failure with no effect: a read or model time-out, a definite rejection of a write. */
   retryable: 'Bosun.Retryable',
   /** A model or a target is throttling. Retried more often and for longer than `retryable`. */
   throttled: 'Bosun.Throttled',
+  /**
+   * The outcome of a write is open and an earlier attempt may still be in flight. Retried only after the
+   * ledger's in-flight window has passed, when the next attempt reconciles through the ledger: it resends to a
+   * target that deduplicates, looks the change up, or parks it for a person. It never resends blind.
+   */
+  reconcilePending: 'Bosun.ReconcilePending',
   /** Policy or the interceptor refused the call and the step has no branch for a denial. */
   policyDenied: 'Bosun.PolicyDenied',
   /** An approver rejected the request. */
@@ -60,6 +66,7 @@ export type StepErrorName = (typeof STEP_ERRORS)[keyof typeof STEP_ERRORS];
 export const StepErrorNameSchema = z.enum([
   STEP_ERRORS.retryable,
   STEP_ERRORS.throttled,
+  STEP_ERRORS.reconcilePending,
   STEP_ERRORS.policyDenied,
   STEP_ERRORS.approvalRejected,
   STEP_ERRORS.approvalExpired,

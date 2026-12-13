@@ -31,8 +31,9 @@ const STEP_ERROR_BY_CODE: Readonly<Record<ErrorCode, StepErrorName>> = {
   budget_exceeded: STEP_ERRORS.budgetExceeded,
   deadline_exceeded: STEP_ERRORS.deadlineExceeded,
   idempotency_conflict: STEP_ERRORS.fatal,
-  // The next attempt finds the reserved entry and reconciles it through the ledger; it does not resend blind.
-  reconcile_required: STEP_ERRORS.retryable,
+  // The next attempt, once the in-flight window has passed, reconciles the entry through the ledger; it
+  // does not resend blind. An earlier retry would only find the entry still in flight.
+  reconcile_required: STEP_ERRORS.reconcilePending,
   tool_failed: STEP_ERRORS.retryable,
   tool_outcome_unknown: STEP_ERRORS.outcomeUnknown,
   upstream_timeout: STEP_ERRORS.retryable,
@@ -58,7 +59,9 @@ export function toStepError(thrown: unknown): StepError {
 
 /** True for the two names the compiled state machine retries. */
 export function isRetryableStepError(name: string): boolean {
-  return name === STEP_ERRORS.retryable || name === STEP_ERRORS.throttled;
+  return (
+    name === STEP_ERRORS.retryable || name === STEP_ERRORS.throttled || name === STEP_ERRORS.reconcilePending
+  );
 }
 
 /** The text of anything thrown, without assuming it is an `Error`. */

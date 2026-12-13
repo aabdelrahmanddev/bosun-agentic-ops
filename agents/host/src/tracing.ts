@@ -14,8 +14,9 @@ import {
  * each model call and each tool call on the same global tracer, parented to the active context; the host opens
  * the invocation span above them and continues the caller's trace from `traceparent`.
  *
- * No OpenTelemetry SDK or exporter is a dependency of this workspace, so until one is registered at start-up
- * (AWS Distro for OpenTelemetry on AgentCore Runtime) every span here and in Strands is a no-op.
+ * No OpenTelemetry SDK or exporter is bundled. The image preloads AWS Distro for OpenTelemetry with `--require`
+ * (agents/host/Dockerfile, pinned in agents/host/otel), which registers the global tracer provider and exports to
+ * AgentCore Observability. Outside the image, as in tests, every span here and in Strands is a no-op.
  */
 
 const TRACER_NAME = 'bosun-agent-host';

@@ -16,6 +16,7 @@ import {
 } from '@bosun/contracts';
 import { FOREACH_CONCURRENCY, MAX_STEP_TIMEOUT_SECONDS, THROTTLE_RETRY } from './defaults.ts';
 import { parseIsoDurationSeconds } from './duration.ts';
+import { DEFAULT_IN_FLIGHT_SECONDS } from './ledger.ts';
 
 /**
  * The Amazon States Language definition of a workflow version, for Step Functions Standard (§6.3).
@@ -110,9 +111,23 @@ function retriers(retry: RetryPlan, options: { taskTimeout: boolean }): JsonValu
       MaxDelaySeconds: retry.maxDelaySeconds,
       JitterStrategy: 'FULL',
     });
+    // An open write waits out the ledger's in-flight window before the next attempt, which is then allowed to
+    // reconcile it; an attempt inside the window would only be refused again. The interval is a floor, so no
+    // jitter: full jitter would draw a delay shorter than the window. It allows as many retries as the plan,
+    // so the plan's last attempt is reached first and parks the write for a person (`lastAttempt`) instead of
+    // the run failing with the entry still looking reserved.
+    list.push({
+      ErrorEquals: [STEP_ERRORS.reconcilePending],
+      IntervalSeconds: DEFAULT_IN_FLIGHT_SECONDS + RECONCILE_MARGIN_SECONDS,
+      MaxAttempts: retry.maxAttempts - 1,
+      BackoffRate: 1,
+    });
   }
   return list;
 }
+
+/** Added to the in-flight window: Step Functions starts a retry at the interval, not strictly after it. */
+const RECONCILE_MARGIN_SECONDS = 15;
 
 /** The fields every task input has, read from the execution's context object. */
 function taskEnvelope(): JsonObject {

@@ -110,7 +110,7 @@ describe('step errors', () => {
   it('retries only what is known to have had no effect', () => {
     expect(stepErrorNameForCode('tool_failed')).toBe('Bosun.Retryable');
     expect(stepErrorNameForCode('upstream_timeout')).toBe('Bosun.Retryable');
-    expect(stepErrorNameForCode('reconcile_required')).toBe('Bosun.Retryable');
+    expect(stepErrorNameForCode('reconcile_required')).toBe('Bosun.ReconcilePending');
     expect(stepErrorNameForCode('rate_limited')).toBe('Bosun.Throttled');
     expect(stepErrorNameForCode('tool_outcome_unknown')).toBe('Bosun.OutcomeUnknown');
     expect(stepErrorNameForCode('policy_denied')).toBe('Bosun.PolicyDenied');

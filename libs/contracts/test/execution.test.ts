@@ -41,6 +41,7 @@ describe('step error names', () => {
   it('are the names the state machine matches, each under the Bosun prefix and none twice', () => {
     expect(STEP_ERRORS).toEqual({
       retryable: 'Bosun.Retryable',
+      reconcilePending: 'Bosun.ReconcilePending',
       throttled: 'Bosun.Throttled',
       policyDenied: 'Bosun.PolicyDenied',
       approvalRejected: 'Bosun.ApprovalRejected',

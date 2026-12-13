@@ -229,6 +229,27 @@ describe('beginCall and completeCall', () => {
       });
     });
 
+    it('native: a write parked as UNKNOWN by a run that gave up is resent under its key after the window', async () => {
+      const { store, clock, begin, complete, counter } = setup();
+      const action = chargeAction();
+      await begin(action, postCharge);
+      // The last attempt of the step parks the open write; the operator chooses to retry later.
+      await markUnknown(store, clock, { key: keyOf(action), actionHash: actionHash(action) });
+      const early = await begin(action, postCharge);
+      expect(early).toMatchObject({ kind: 'reject', reason: 'in_flight' });
+      expect(mayDispatch(early)).toBe(false);
+      clock.advanceSeconds(DEFAULT_IN_FLIGHT_SECONDS + 1);
+      const decision = await begin(action, postCharge);
+      expect(decision).toMatchObject({ kind: 'reconcile', method: 'resend' });
+      expect(entryOf(decision)).toMatchObject({ state: 'RESERVED', attempts: 2 });
+      expect(mayDispatch(decision)).toBe(true);
+      // The resend does not count the charge a second time.
+      expect(await counter(postCharge)).toEqual({ count: 1, sumMinor: 18000 });
+      expect(await complete(action, postCharge, 2, 'success', 'results/charge-1.json')).toMatchObject({
+        outcome: 'committed',
+      });
+    });
+
     it('lookup: does not send; asks for the reconcile read and acts on what it finds', async () => {
       const { begin, pastWindow, store, clock } = setup();
       const action = weightAction();

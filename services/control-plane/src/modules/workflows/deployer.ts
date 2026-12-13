@@ -1,0 +1,215 @@
+import {
+  type Environment,
+  PlatformError,
+  versionedRef,
+  type Workflow,
+  WorkflowSpecSchema,
+  type WorkflowVersion,
+} from '@bosun/contracts';
+import { checkBundleIntegrity, substituteAslPlaceholders } from '@bosun/core';
+import { z } from 'zod';
+import { intColumn, intColumnOrNull, type Sql } from '../../db/db.ts';
+import type { Deps } from '../../deps.ts';
+import type { AuthContext } from '../../http/auth.ts';
+import { recordAudit } from '../../lib/audit.ts';
+import { newId } from '../../lib/ids.ts';
+import { conflict, notFound } from '../common.ts';
+import { connectedTools } from '../connections/service.ts';
+import type { PoliciesService } from '../policies/service.ts';
+import { findVersion, findWorkflow, stateMachineArnOf, toVersion, type VersionRow } from './repository.ts';
+import { bundleOf } from './service.ts';
+
+/** A promotion gate that is not met: what is missing, in words a person can act on. */
+function gate(message: string): PlatformError {
+  return new PlatformError('conflict', message, { details: { gate: true } });
+}
+
+/**
+ * Takes a workflow version live in an environment (SYSTEM_DESIGN.md section 6.2): checks the gates, deploys the
+ * state machine version in the pool account, brings the environment's policy engine in line with the tenant's
+ * selections, and moves the registry's pointer of the environment. Rollback moves the pointer back to the
+ * version that was live before; the state machine versions stay as they are, so a rollback is immediate.
+ */
+export class Deployer {
+  readonly #deps: Deps;
+  readonly #policies: PoliciesService;
+
+  constructor(deps: Deps, policies: PoliciesService) {
+    this.#deps = deps;
+    this.#policies = policies;
+  }
+
+  async promote(
+    auth: AuthContext,
+    name: string,
+    version: number,
+    to: Environment,
+    signal: AbortSignal,
+  ): Promise<WorkflowVersion> {
+    const tenantId = auth.tenant.tenantId;
+    const checked = await this.#deps.db.tenant(tenantId, async (sql) => {
+      const row = await findVersion(sql, name, version);
+      if (row === undefined) throw notFound('The workflow version');
+      return { row, bundle: await this.#checkGates(sql, auth, row, to) };
+    });
+    const { row, bundle } = checked;
+    const stateMachines = this.#deps.ports.stateMachines;
+    const definition = substituteAslPlaceholders(bundle.stateMachine, {
+      executorFunctionArn: stateMachines.executorAliasArn(to),
+      bundleHash: bundle.bundleHash,
+    });
+    const deployed = await stateMachines.deploy({
+      tenantId,
+      environment: to,
+      workflow: WorkflowSpecSchema.parse(row.spec).metadata.name,
+      definition,
+      bundleHash: bundle.bundleHash,
+      description: `${versionedRef(name, version)} ${bundle.bundleHash.slice(0, 12)}`,
+      signal,
+    });
+    await this.#policies.syncEnvironment(tenantId, to, auth.userId, signal);
+    const now = this.#deps.clock.now();
+    return this.#deps.db.tenant(tenantId, async (sql) => {
+      const workflow = await findWorkflow(sql, name, true);
+      const previous = workflow?.live[to] ?? null;
+      await sql.exec(
+        `UPDATE workflow_versions SET stage = $3, state_machine_version_arn_${to} = $4, promoted_by = $5, promoted_at = $6
+          WHERE name = $1 AND version = $2`,
+        [name, version, to, deployed.versionArn, auth.userId, now.toISOString()],
+      );
+      await sql.exec(`UPDATE workflows SET live_${to} = $2, updated_at = now() WHERE name = $1`, [
+        name,
+        version,
+      ]);
+      await sql.exec(
+        `INSERT INTO workflow_promotions (tenant_id, promotion_id, name, version, environment, action, previous_version, actor, at)
+         VALUES ($1, $2, $3, $4, $5, 'promote', $6, $7, $8)`,
+        [tenantId, newId('prm', now), name, version, to, previous, auth.userId, now.toISOString()],
+      );
+      await recordAudit(sql, {
+        tenantId,
+        actor: auth.userId,
+        action: 'workflow.promoted',
+        subject: versionedRef(name, version),
+        details: {
+          environment: to,
+          bundleHash: bundle.bundleHash,
+          stateMachineVersionArn: deployed.versionArn,
+        },
+        at: now,
+      });
+      const saved = await findVersion(sql, name, version);
+      if (saved === undefined) throw notFound('The workflow version');
+      return toVersion(saved);
+    });
+  }
+
+  /** The gates of a promotion. Each failure names what is missing. */
+  async #checkGates(sql: Sql, auth: AuthContext, row: VersionRow, to: Environment) {
+    const expected = to === 'test' ? 'draft' : 'test';
+    if (row.stage !== expected) {
+      throw conflict(
+        `Version ${row.version} is in ${row.stage}; a promotion to ${to} starts from ${expected}.`,
+      );
+    }
+    if (row.bundle_hash === null) throw gate('The version has not compiled cleanly: compile it first.');
+    const bundle = await bundleOf(sql, row.bundle_hash);
+    const integrity = checkBundleIntegrity(bundle);
+    if (!integrity.intact) throw gate(`The stored bundle does not match its manifest (${integrity.part}).`);
+    if (bundle.signature === undefined) throw gate('The bundle manifest is not signed.');
+    const ontology = await sql.maybe(
+      z.object({ uploaded_test_at: z.unknown(), uploaded_prod_at: z.unknown() }),
+      'SELECT uploaded_test_at, uploaded_prod_at FROM ontology_versions WHERE ref = $1',
+      [row.ontology_ref],
+    );
+    const uploaded = to === 'test' ? ontology?.uploaded_test_at : ontology?.uploaded_prod_at;
+    if (uploaded === null || uploaded === undefined) {
+      throw gate(
+        `The ontology version ${row.ontology_ref} is not in the ${to} graph yet; promote it there first.`,
+      );
+    }
+    const available = new Set((await connectedTools(sql, to)).map((tool) => tool.mcpName));
+    const missing = [...new Set(bundle.toolBindings.flatMap((binding) => binding.tools))].filter(
+      (tool) => !available.has(tool),
+    );
+    if (missing.length > 0)
+      throw gate(`The ${to} gateway lacks tools the version uses: ${missing.join(', ')}.`);
+    if (to === 'prod') {
+      // Separation of duties: the person who wrote a version does not also release it to production.
+      if (row.created_by === auth.userId) {
+        throw new PlatformError('forbidden', 'The author of a version cannot promote it to prod.');
+      }
+      const evaluation = await sql.maybe(
+        z.object({ status: z.string() }),
+        'SELECT status FROM evaluations WHERE workflow = $1 AND version = $2 ORDER BY started_at DESC, eval_run_id DESC LIMIT 1',
+        [row.name, row.version],
+      );
+      if (evaluation?.status !== 'passed') {
+        throw gate('The version has no passed evaluation in test; run the evaluation suite first.');
+      }
+    }
+    return bundle;
+  }
+
+  /** Points an environment back at the version that was live before the current one. */
+  async rollback(auth: AuthContext, name: string, environment: Environment): Promise<Workflow> {
+    const tenantId = auth.tenant.tenantId;
+    const now = this.#deps.clock.now();
+    return this.#deps.db.tenant(tenantId, async (sql) => {
+      const workflow = await findWorkflow(sql, name, true);
+      if (workflow === undefined) throw notFound('The workflow');
+      const current = workflow.live[environment];
+      if (current === undefined) throw conflict(`Nothing is live in ${environment}.`);
+      const history = await sql.many(
+        z.object({ version: intColumn, previous_version: intColumnOrNull, action: z.string() }),
+        `SELECT version, previous_version, action FROM workflow_promotions WHERE name = $1 AND environment = $2
+          ORDER BY at DESC, promotion_id DESC`,
+        [name, environment],
+      );
+      // The latest event that made `current` live says what was live before it.
+      const event = history.find((entry) => entry.version === current && entry.action === 'promote');
+      const target = event?.previous_version;
+      if (target === undefined || target === null)
+        throw conflict(`No earlier version was live in ${environment}.`);
+      const row = await findVersion(sql, name, target);
+      if (row === undefined || stateMachineArnOf(row, environment) === null) {
+        throw conflict(`Version ${target} has no state machine in ${environment}.`);
+      }
+      const before = history.find((entry) => entry.version === target && entry.action === 'promote');
+      await sql.exec(`UPDATE workflows SET live_${environment} = $2, updated_at = now() WHERE name = $1`, [
+        name,
+        target,
+      ]);
+      await sql.exec(
+        `INSERT INTO workflow_promotions (tenant_id, promotion_id, name, version, environment, action, previous_version, actor, at)
+         VALUES ($1, $2, $3, $4, $5, 'promote', $6, $7, $8)`,
+        [
+          tenantId,
+          newId('prm', now),
+          name,
+          target,
+          environment,
+          before?.previous_version ?? null,
+          auth.userId,
+          now.toISOString(),
+        ],
+      );
+      await sql.exec(
+        `INSERT INTO workflow_promotions (tenant_id, promotion_id, name, version, environment, action, previous_version, actor, at)
+         VALUES ($1, $2, $3, $4, $5, 'rollback', $6, $7, $8)`,
+        [tenantId, newId('prm', now), name, current, environment, target, auth.userId, now.toISOString()],
+      );
+      await recordAudit(sql, {
+        tenantId,
+        actor: auth.userId,
+        action: 'workflow.rolled_back',
+        subject: versionedRef(name, current),
+        details: { environment, to: target },
+        at: now,
+      });
+      const updated = await findWorkflow(sql, name);
+      if (updated === undefined) throw notFound('The workflow');
+      return updated;
+    });
+  }
+}

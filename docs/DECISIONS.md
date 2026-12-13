@@ -268,3 +268,36 @@ The design left these open; `libs/contracts` settles them, and every package fol
   be judged against limits nobody reviewed with that version, and replay of a recorded run could not reproduce its
   decisions. The policy engine's own policies (Cedar and Dogwood) are tenant law and do apply at once; only the
   interceptor's durable limits are pinned.
+
+## D-024 Agent traces: ADOT preloaded in the agent host image; Transaction Search as two API calls (2026-12-13)
+
+- **Decision.** The agent host image installs AWS Distro for OpenTelemetry (Node, 0.15.0, pinned with its own
+  lockfile in `agents/host/otel`) and starts with `node --require …/register server.mjs`. The pool stack turns on
+  CloudWatch Transaction Search with two idempotent API calls (`logs:PutResourcePolicy` for X-Ray, then
+  `xray:UpdateTraceSegmentDestination`), run on create and update and left in place when the stack is deleted.
+- **Why.** The AgentCore developer guide (read 2026-12-13) shows runtime, gateway and agent spans in AgentCore
+  Observability only once Transaction Search is on and the agent exports through ADOT. ADOT is preloaded rather than
+  bundled because it patches `require()`; its library auto-instrumentation therefore does not see the ESM bundle, but
+  it registers the global tracer provider that the host's own spans and the Strands SDK's spans use.
+- **Alternative.** `AWS::XRay::TransactionSearchConfig`. *Why not:* it is a setting of the account and Region, and
+  `dev` and `demo` may share one account (D-020); the second stack would fail to create it, and deleting either
+  would turn it off for the other. The two calls are safe to repeat and leave the setting on.
+- **Not verified.** Nothing has run on AWS: that the ADOT preload exports from AgentCore Runtime, and that the
+  custom resource's calls succeed with the permissions given. Transaction Search stays on after `make destroy`; it
+  costs nothing until spans are written, beyond the default 1 % indexing.
+
+## D-025 An open write waits out the ledger's in-flight window before the state machine retries it (2026-12-13)
+
+- **Decision.** `reconcile_required` maps to a new step error, `Bosun.ReconcilePending`, which the compiled state
+  machine retries after `DEFAULT_IN_FLIGHT_SECONDS + 15` s (135 s), with no jitter and as many retries as the step's
+  plan, so the plan's last attempt still parks the write for a person. A native write parked as `UNKNOWN` is resent
+  under its key once the window has passed, like a reserved one.
+- **Why.** The ledger decides nothing about a reserved entry for 120 s after the attempt that reserved it. The step
+  retries were 2, 4 and 8 s with full jitter, so every retry of a lost response fell inside the window, the last
+  attempt parked the write, and a lost response always needed an operator even where a lookup or a resend could
+  settle it. With the wait, a lookup or resend settles it on the first retry; the executor tests now read the
+  interval from the compiled definition.
+- **Alternative.** Shorten the in-flight window. *Why not:* the window must outlast the invocation that reserved
+  the entry plus the target's own time-out, or a read could miss a write that lands a moment later. A `Wait` state
+  in the definition was also possible; a retrier keeps the step's single-state shape and its retry counter.
+- **Cost.** A run with a lost response takes at least 135 s longer. A parked native write no longer needs a person.

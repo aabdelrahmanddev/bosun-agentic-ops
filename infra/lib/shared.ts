@@ -1,13 +1,14 @@
 import { fileURLToPath } from 'node:url';
 import { PROJECT_TAG_VALUE, type StageConfig, TAG_KEYS } from '@bosun/contracts';
-import { type Duration, Fn, RemovalPolicy, Tags, Validations } from 'aws-cdk-lib';
+import { type Duration, Fn, RemovalPolicy, Stack, Tags, Validations } from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import { NodejsFunction, OutputFormat } from 'aws-cdk-lib/aws-lambda-nodejs';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
-import type { Construct, IConstruct } from 'constructs';
+import * as cr from 'aws-cdk-lib/custom-resources';
+import { Construct, type IConstruct } from 'constructs';
 import type { InfraSettings } from './config.ts';
 
 /** Absolute path of the repository root. Lambda entry files and the lock file are resolved from it. */
@@ -194,3 +195,98 @@ export type ComponentEnvironment<Input> = {
 } & {
   [Key in keyof Input as undefined extends Input[Key] ? Key : never]?: string;
 };
+
+/**
+ * CloudWatch Transaction Search in the stack's account and Region. AgentCore Observability shows runtime,
+ * gateway and agent spans only once it is on (AgentCore developer guide, "Enabling AgentCore observability",
+ * read 2026-12-13), and the X-Ray segments of the step functions join the same traces.
+ *
+ * It is a setting of the account and Region, not of a stage, and `dev` and `demo` may share an account. The
+ * native `AWS::XRay::TransactionSearchConfig` cannot be owned twice: it fails to create when Transaction Search
+ * is already on, and deleting either stage's stack would turn it off for the other. So it is two idempotent API
+ * calls, run on create and on change and left in place when the stack is deleted: the resource policy that lets
+ * X-Ray write spans to CloudWatch Logs, then the segment destination. Indexing stays at X-Ray's default share.
+ * Turned on, it costs nothing until spans are written; `make destroy` lists it as left in place.
+ */
+export class TransactionSearch extends Construct {
+  constructor(scope: Construct, id: string, props: { readonly logGroup: logs.ILogGroup }) {
+    super(scope, id);
+    const stack = Stack.of(this);
+    const { partition, region, account } = stack;
+    const policyDocument = stack.toJsonString({
+      Version: '2012-10-17',
+      Statement: [
+        {
+          Sid: 'TransactionSearchXRayAccess',
+          Effect: 'Allow',
+          Principal: { Service: 'xray.amazonaws.com' },
+          Action: 'logs:PutLogEvents',
+          Resource: [
+            `arn:${partition}:logs:${region}:${account}:log-group:aws/spans:*`,
+            `arn:${partition}:logs:${region}:${account}:log-group:/aws/application-signals/data:*`,
+          ],
+          Condition: {
+            ArnLike: { 'aws:SourceArn': `arn:${partition}:xray:${region}:${account}:*` },
+            StringEquals: { 'aws:SourceAccount': account },
+          },
+        },
+      ],
+    });
+    // Both actions are account-level settings without a resource type, so AWS requires Resource "*".
+    const call = (
+      callId: string,
+      service: string,
+      action: string,
+      parameters: Record<string, unknown>,
+      iamAction: string,
+    ) =>
+      new cr.AwsCustomResource(this, callId, {
+        onUpdate: {
+          service,
+          action,
+          parameters,
+          physicalResourceId: cr.PhysicalResourceId.of(`bosun-transaction-search-${callId}`),
+        },
+        policy: cr.AwsCustomResourcePolicy.fromStatements([
+          new iam.PolicyStatement({ actions: [iamAction], resources: ['*'] }),
+        ]),
+        installLatestAwsSdk: false,
+        logGroup: props.logGroup,
+      });
+    const resourcePolicy = call(
+      'SpansResourcePolicy',
+      'CloudWatchLogs',
+      'putResourcePolicy',
+      { policyName: 'BosunTransactionSearch', policyDocument },
+      'logs:PutResourcePolicy',
+    );
+    const destination = call(
+      'SpansDestination',
+      'XRay',
+      'updateTraceSegmentDestination',
+      { Destination: 'CloudWatchLogs' },
+      'xray:UpdateTraceSegmentDestination',
+    );
+    destination.node.addDependency(resourcePolicy);
+    for (const custom of [resourcePolicy, destination]) {
+      const policy = custom.node.tryFindChild('CustomResourcePolicy');
+      if (policy !== undefined) acknowledge(policy, 'AwsSolutions-IAM5', TRANSACTION_SEARCH_WILDCARD_REASON);
+    }
+    // The function that runs both calls is the CDK's own singleton for AwsCustomResource, one per stack. Its
+    // runtime and its basic-execution policy are chosen by aws-cdk-lib, not here; it runs only at deployment.
+    const provider = stack.node.tryFindChild(AWS_CUSTOM_RESOURCE_SINGLETON_ID);
+    if (provider !== undefined) {
+      acknowledge(provider, 'AwsSolutions-L1', CDK_PROVIDER_REASON);
+      acknowledge(provider, 'AwsSolutions-IAM4', CDK_PROVIDER_REASON);
+    }
+  }
+}
+
+/** Construct id aws-cdk-lib gives the singleton function behind every `AwsCustomResource` of a stack. */
+const AWS_CUSTOM_RESOURCE_SINGLETON_ID = 'AWS679f53fac002430cb0da5b7982bd2287';
+
+const CDK_PROVIDER_REASON =
+  'The singleton function of aws-cdk-lib that runs AwsCustomResource calls at deployment time only. aws-cdk-lib sets its runtime and attaches AWSLambdaBasicExecutionRole; it handles no request and no tenant data.';
+
+export const TRANSACTION_SEARCH_WILDCARD_REASON =
+  'logs:PutResourcePolicy and xray:UpdateTraceSegmentDestination act on account-level settings that have no resource type; AWS requires Resource "*".';
