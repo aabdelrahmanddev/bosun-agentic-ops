@@ -6,8 +6,8 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { build, iconId, iconPath, lint, OUTPUT, usedIcons } from './build.mjs';
-import { STACKS, views } from './src/model.mjs';
-import { layoutView, MIN_FONT_SIZE, stepNumbers } from './src/render.mjs';
+import { CONDITIONS, STACKS, views } from './src/model.mjs';
+import { esc, FRAMES, layoutView, MIN_FONT_SIZE, stepNumbers } from './src/render.mjs';
 
 const { test } = process.env.VITEST ? await import('vitest') : await import('node:test');
 
@@ -122,18 +122,72 @@ test('every connector references existing nodes or groups', () => {
   }
 });
 
+// Whether those constructs exist in the synthesized CDK app is checked by infra/test/architecture.test.ts.
 test('every node names the resource it stands for', () => {
-  const stacks = new Set(Object.values(STACKS));
   for (const view of views) {
     for (const node of view.nodes) {
+      const where = `${view.id}/${node.id}`;
       const resource = node.resource;
-      assert.ok(resource, `${view.id}/${node.id} has a resource`);
-      if (resource.stack === null) {
-        assert.ok(resource.external, `${view.id}/${node.id} says what it is outside the stacks`);
+      assert.ok(resource, `${where} has a resource`);
+      assert.ok(!(node.optional && node.runtime), `${where} is not both optional and run-time`);
+      if (resource.stack !== null) {
+        assert.ok(Object.hasOwn(STACKS, resource.stack), `${where} names a stack key of STACKS`);
+        assert.ok(
+          Array.isArray(resource.constructs) && resource.constructs.length > 0,
+          `${where} names constructs`,
+        );
+        for (const entry of resource.constructs) {
+          const path = typeof entry === 'string' ? entry : entry.path;
+          assert.match(
+            path,
+            /^[\w<>*-]+(?:\/[\w<>*-]+)*$/,
+            `${where}: "${path}" is a path relative to its stack`,
+          );
+          assert.doesNotMatch(
+            path,
+            /<stage>|<tenant>/,
+            `${where}: a path inside a stack has no stage or tenant`,
+          );
+          if (typeof entry !== 'string') {
+            assert.ok(
+              Object.hasOwn(CONDITIONS, entry.when),
+              `${where}: "${entry.when}" is a known condition`,
+            );
+            assert.equal(resource.stack, 'Tenant', `${where}: conditions exist only in Tenant stacks`);
+          }
+        }
+        const optional = resource.constructs.every(
+          (entry) => typeof entry !== 'string' && CONDITIONS[entry.when].optional,
+        );
+        assert.equal(
+          Boolean(node.optional),
+          optional,
+          `${where} is drawn optional exactly when all it names is`,
+        );
+        assert.ok(!node.runtime, `${where}: a deployed node is not a run-time one`);
+      } else if (node.runtime) {
+        assert.equal(resource.createdBy, 'control plane deployer', `${where} says who creates it`);
+        assert.equal(resource.account, 'pool', `${where} says in which account`);
+        assert.match(resource.name, /^bosun-<stage>-<tenant>-<env>/, `${where} carries its contracts name`);
       } else {
-        assert.ok(stacks.has(resource.stack), `${view.id}/${node.id} names a known stack`);
-        assert.ok(resource.construct, `${view.id}/${node.id} names a construct`);
+        assert.equal(typeof resource.external, 'string', `${where} says what it is outside the stacks`);
       }
+    }
+  }
+});
+
+test('a view with optional or run-time nodes explains the frames in its key', () => {
+  for (const view of views) {
+    const framed = view.nodes.some((node) => node.optional || node.runtime);
+    assert.equal(Boolean(view.key), framed, `${view.id}: a key exactly when a node has a frame`);
+    const section = sectionOf(view.id);
+    for (const [kind, frame] of Object.entries(FRAMES)) {
+      const used = view.nodes.some((node) => (kind === 'optional' ? node.optional : node.runtime));
+      assert.equal(
+        section.includes(esc(frame.text)),
+        used,
+        `${view.id}: the key explains "${kind}" when it is used`,
+      );
     }
   }
 });

@@ -40,11 +40,24 @@ export function systemInferenceProfileArn(scope: Construct, inferenceProfileId: 
   return `arn:aws:bedrock:${stack.region}:${stack.account}:inference-profile/${inferenceProfileId}`;
 }
 
+/**
+ * Every application inference profile of the stack's account and Region. AWS names a profile's ARN by an id it
+ * generates (`application-inference-profile/<id>`), not by the profile's name, so a role that serves the
+ * profiles of every tenant (the pool's executor) cannot list them and needs this pattern.
+ */
+export function applicationInferenceProfilesOf(scope: Construct): string {
+  const stack = Stack.of(scope);
+  return `arn:aws:bedrock:${stack.region}:${stack.account}:application-inference-profile/*`;
+}
+
+export const APPLICATION_PROFILE_WILDCARD_REASON =
+  'The executor serves every tenant and calls each one through its tenant environment application inference profile; AWS gives each profile an ARN with a generated id rather than its name, so the profiles are matched as application-inference-profile/* in this account and Region only, and the foundation-model grant is conditioned on those profiles.';
+
 const INVOKE_ACTIONS = ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'];
 
 /**
- * @param applicationProfileArns application inference profiles that wrap the pinned models (pool account);
- *   a call through one of them is allowed exactly like a call through the system profile.
+ * @param applicationProfileArns application inference profiles that copy the pinned models (§5.3); a call
+ *   through one of them is allowed exactly like a call through the system profile.
  */
 export function bedrockModelStatements(
   scope: Construct,

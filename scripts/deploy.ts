@@ -60,8 +60,8 @@ import {
  *
  * Options: `--stage dev|demo` (default BOSUN_STAGE, then dev), `--yes` (no question), `--from <step>`.
  * Environment: BOSUN_OWNER_EMAIL (required), BOSUN_ACCOUNT_CELL / _POOL / _SANDBOX and BOSUN_PROFILE_CELL /
- * _POOL / _SANDBOX (optional), BOSUN_MAIL_FROM (a verified SES identity; without it no `mail` target),
- * BOSUN_REGISTRY_MIGRATE_COMMAND (a JSON array; see `migrateRegistry`).
+ * _POOL / _SANDBOX (optional), BOSUN_MAIL_FROM (a verified SES identity; without it no `mail` target).
+ * The registry needs no step here: the control plane applies its migrations when it starts.
  */
 
 const STEPS = [
@@ -529,94 +529,6 @@ async function migrateSandbox(target: Target): Promise<void> {
   }
 }
 
-/**
- * The registry has no public address and no Data API, so its migrations run where the control plane runs:
- * as one Fargate task of the control plane's task definition with another command.
- *
- * The command is not known to `infra/`: the control plane decides how it migrates. Set
- * BOSUN_REGISTRY_MIGRATE_COMMAND to a JSON array, for example ["node","dist/migrate.js"]. Without it this
- * step does nothing and says so, which is right only if the control plane migrates when it starts.
- */
-async function migrateRegistry(target: Target): Promise<void> {
-  step('Registry: migrations');
-  const raw = process.env.BOSUN_REGISTRY_MIGRATE_COMMAND?.trim();
-  if (raw === undefined || raw === '') {
-    const note =
-      'Registry migrations were NOT run by this script: BOSUN_REGISTRY_MIGRATE_COMMAND is not set. That is correct only if the control plane applies its migrations when it starts.';
-    console.log(`  ${note}`);
-    notes.push(note);
-    return;
-  }
-  let command: string[];
-  try {
-    command = z.array(z.string().min(1)).min(1).parse(JSON.parse(raw));
-  } catch {
-    throw new UsageError('BOSUN_REGISTRY_MIGRATE_COMMAND must be a JSON array of strings.', 2);
-  }
-  const cell = await requireOutputs(target, 'cell', stackId(target.stage, 'Cell'));
-  const cluster = output(cell, 'ClusterName', 'Cell');
-  const started = await awsCli(target, 'cell', [
-    'ecs',
-    'run-task',
-    '--cluster',
-    cluster,
-    '--task-definition',
-    output(cell, 'TaskDefinitionArn', 'Cell'),
-    '--launch-type',
-    'FARGATE',
-    '--count',
-    '1',
-    '--started-by',
-    'bosun-deploy',
-    '--network-configuration',
-    `awsvpcConfiguration={subnets=[${output(cell, 'ServiceSubnetIds', 'Cell')}],securityGroups=[${output(cell, 'ServiceSecurityGroupId', 'Cell')}],assignPublicIp=ENABLED}`,
-    '--overrides',
-    JSON.stringify({ containerOverrides: [{ name: 'control-plane', command }] }),
-  ]);
-  const TaskSchema = z.object({
-    taskArn: z.string(),
-    lastStatus: z.string().optional(),
-    stoppedReason: z.string().optional(),
-    containers: z.array(z.object({ exitCode: z.number().optional() })).optional(),
-  });
-  const launched = z
-    .object({
-      tasks: z.array(TaskSchema),
-      failures: z.array(z.object({ reason: z.string().optional() })).optional(),
-    })
-    .parse(started);
-  const task = launched.tasks[0];
-  if (task === undefined) {
-    throw new UsageError(
-      `The migration task did not start: ${launched.failures?.[0]?.reason ?? 'no reason given'}`,
-      1,
-    );
-  }
-  const deadline = Date.now() + 15 * 60_000;
-  while (Date.now() < deadline) {
-    await sleep(10_000);
-    const described = await awsCli(target, 'cell', [
-      'ecs',
-      'describe-tasks',
-      '--cluster',
-      cluster,
-      '--tasks',
-      task.taskArn,
-    ]);
-    const current = z.object({ tasks: z.array(TaskSchema) }).parse(described).tasks[0];
-    if (current?.lastStatus !== 'STOPPED') continue;
-    if (current.containers?.[0]?.exitCode === 0) {
-      console.log('  registry migrations applied');
-      return;
-    }
-    throw new UsageError(
-      `The migration task failed: ${current.stoppedReason ?? 'see its log'} (log group /bosun/${target.stage}/control-plane).`,
-      1,
-    );
-  }
-  throw new UsageError('The migration task did not stop within 15 minutes.', 1);
-}
-
 // --- Main ------------------------------------------------------------------------------------------------
 
 async function printOutputs(target: Target, stacks: readonly string[]): Promise<void> {
@@ -720,7 +632,6 @@ main(async () => {
 
   if (runs('migrations')) {
     await migrateSandbox(target);
-    await migrateRegistry(target);
   }
 
   await printOutputs(

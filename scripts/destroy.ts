@@ -25,6 +25,11 @@ import {
   S3Client,
 } from '@aws-sdk/client-s3';
 import {
+  DeleteSecretCommand,
+  paginateListSecrets,
+  SecretsManagerClient,
+} from '@aws-sdk/client-secrets-manager';
+import {
   DeleteStateMachineCommand,
   ListTagsForResourceCommand as ListStateMachineTagsCommand,
   paginateListStateMachines,
@@ -62,7 +67,8 @@ import {
  * `make destroy`: removes everything this project created in one stage, with one command.
  *
  * 1. What the control plane created at run time and CloudFormation does not know: state machines, Agent
- *    Contexts, and policies added to the tenants' policy engines. They are found by the stage's name prefix
+ *    Contexts, policies added to the tenants' policy engines, and secrets created at run time (webhook signing
+ *    secrets, the demo's users and its copy of the webhook secret). They are found by the stage's name prefix
  *    AND the `project` and `env` tags, never by anything else; a resource with the prefix and without the
  *    tags is reported and left alone.
  * 2. The stacks, in reverse order of deployment. Before a stack goes, its buckets are emptied, every object
@@ -101,6 +107,42 @@ function taggedForStage(target: Target, tags: Readonly<Record<string, string | u
 const NOT_TAGGED = `has the name prefix and not the tags ${TAG_KEYS.project}=${PROJECT_TAG_VALUE}, ${TAG_KEYS.stage}=<stage>`;
 
 // --- Run-time resources ----------------------------------------------------------------------------------
+
+/**
+ * Secrets created at run time in the cell account, which no stack owns: webhook signing secrets of the control plane
+ * (`bosun/<stage>/<tenant>/webhooks/<hook>`, D-028) and those the demo tooling writes (`bosun/<stage>/demo/...`). A
+ * secret a stack owns carries CloudFormation's stack tag and goes with its stack, so it is skipped here. Deleted
+ * without a recovery window: everything they were for is deleted too.
+ */
+async function deleteRunTimeSecrets(target: Target): Promise<void> {
+  const secrets = new SecretsManagerClient(configOf(target, 'cell'));
+  const prefix = `bosun/${target.stage}/`;
+  try {
+    for await (const page of paginateListSecrets(
+      { client: secrets },
+      { Filters: [{ Key: 'name', Values: [prefix] }] },
+    )) {
+      for (const secret of page.SecretList ?? []) {
+        const { Name: name, ARN: arn } = secret;
+        if (name === undefined || arn === undefined || !name.startsWith(prefix)) continue;
+        const tags = Object.fromEntries((secret.Tags ?? []).map((tag) => [tag.Key ?? '', tag.Value]));
+        if (tags['aws:cloudformation:stack-name'] !== undefined) continue;
+        if (!taggedForStage(target, tags)) {
+          record('secret', name, 'left', NOT_TAGGED);
+          continue;
+        }
+        try {
+          await secrets.send(new DeleteSecretCommand({ SecretId: arn, ForceDeleteWithoutRecovery: true }));
+          record('secret', name, 'deleted');
+        } catch (error) {
+          record('secret', name, 'FAILED', describeError(error));
+        }
+      }
+    }
+  } finally {
+    secrets.destroy();
+  }
+}
 
 async function deleteStateMachines(target: Target): Promise<void> {
   const sfn = new SFNClient(configOf(target, 'pool'));
@@ -518,6 +560,7 @@ main(async () => {
     ['state machines', () => deleteStateMachines(target)],
     ['Agent Contexts', () => deleteAgentContexts(target)],
     ['policies', () => deleteRuntimePolicies(target, tenantStacks)],
+    ['secrets', () => deleteRunTimeSecrets(target)],
   ];
   for (const [kind, remove] of runtimeSteps) {
     try {

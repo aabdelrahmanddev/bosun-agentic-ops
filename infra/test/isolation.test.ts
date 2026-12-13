@@ -404,6 +404,60 @@ describe('the reader and starter roles of the control plane', () => {
     expect(tables[0]?.actions.sort()).toEqual(['dynamodb:GetItem', 'dynamodb:Query']);
   });
 
+  it('starts, stops and redrives executions of the session tenant and environment only', () => {
+    const environmentVariable = `\${aws:PrincipalTag/${TAG_KEYS.environment}}`;
+    const asSession = (tenant: string, environment: string) =>
+      statementsOfRole(template, `bosun-${stage}-starter`).map((statement) => ({
+        ...statement,
+        resources: statement.resources.map((resource) =>
+          resource
+            .replaceAll(tenantVariable, tenant)
+            .replaceAll(environmentVariable, environment)
+            .replace(/<GetAtt:DataBucket[A-Za-z0-9]+\.Arn>/g, BUCKET_ARN),
+        ),
+      }));
+    const starter = asSession('hanse', 'test');
+    for (const other of ['northwind', 'studio', 'hansex']) {
+      expect(reaches(starter, other, () => false)).toEqual([]);
+    }
+    // Within the tenant, a session for test reaches no prod execution or state machine.
+    const prod = ownedBy('hanse').filter((resource) =>
+      /:(stateMachine|execution):[^:]*-prod-/.test(resource),
+    );
+    expect(prod.length).toBeGreaterThan(0);
+    for (const statement of starter.filter((candidate) =>
+      candidate.actions.some((a) => a.startsWith('states:')),
+    )) {
+      if (statement.resources.includes('*')) continue;
+      for (const resource of statement.resources) {
+        expect(
+          prod.filter((target) => iamPatternMatches(resource, target)),
+          resource,
+        ).toEqual([]);
+      }
+    }
+  });
+
+  it('refuses a starter or reader session that does not carry its tenant tags', () => {
+    const trust = (name: string) => {
+      const [, role] =
+        resourcesOfType(template, 'AWS::IAM::Role').find(
+          ([, candidate]) => candidate.Properties?.RoleName === `bosun-${stage}-${name}`,
+        ) ?? [];
+      return property<{ Statement: { Condition?: Record<string, Record<string, string>> }[] }>(
+        role,
+        'AssumeRolePolicyDocument',
+      ).Statement.flatMap((statement) => Object.entries(statement.Condition?.Null ?? {}));
+    };
+    expect(trust('starter')).toEqual(
+      expect.arrayContaining([
+        [`aws:RequestTag/${TAG_KEYS.tenant}`, 'false'],
+        [`aws:RequestTag/${TAG_KEYS.environment}`, 'false'],
+      ]),
+    );
+    expect(trust('reader')).toEqual(expect.arrayContaining([[`aws:RequestTag/${TAG_KEYS.tenant}`, 'false']]));
+  });
+
   it('writes trigger payloads under the session tenant and environment only', () => {
     const writes = statementsOfRole(template, `bosun-${stage}-starter`).filter((statement) =>
       statement.actions.includes('s3:PutObject'),

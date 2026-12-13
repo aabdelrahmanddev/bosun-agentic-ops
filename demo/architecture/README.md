@@ -35,24 +35,44 @@ server on port 4174), or open `index.html` directly.
 
 ## The model must match the infrastructure code
 
-The page claims to show what was built. Every node therefore has a `resource` field with the stack and the
-construct it stands for (`aws(...)`), or says what it is if nothing deploys it (`ext(...)`: a person, a tool on a
-workstation, a third-party service). The rule:
+The page claims to show what was built, not the design. Every node says what it stands for in `resource`, and
+`infra/test/architecture.test.ts` checks that against the CDK app, synthesized in-process for `dev` and `demo`
+with three accounts and every optional part switched on:
 
-- A change in `infra/` that adds, removes or renames a resource, a stack or an account boundary changes
-  `src/model.mjs` in the same commit, and `index.html` is rebuilt.
-- Nothing is drawn that the infrastructure code does not create. A service that is planned but not built stays
-  out, or is drawn outside AWS Cloud with a label that says so (AWS Greenlight: a plugin on a workstation).
+| Node | `resource` | Checked by the infra test |
+|---|---|---|
+| `aws(...)`: deployed by a stack | `{ stack: 'Pool', constructs: ['DataBucket', 'Ledger-<env>'] }`: a key of `STACKS` and construct paths relative to that stack, as `cdk synth` prints them | every path exists in every instance of the stack (each tenant for `Tenant`). `<env>` expands to `test` and `prod`; a last segment ending in `*` matches by prefix (`<env>/Policy-*`) |
+| | `{ path: '<env>/TmsTarget', when: 'tms' }`: a Tenant-stack construct that exists only under a condition of `CONDITIONS` (`tms`, `slack`, `mail`) | exists exactly where the condition holds, and nowhere else |
+| `runtime(...)`: created at run time by the control plane's deployer in the pool account (D-011) | `{ stack: null, createdBy, account: 'pool', name }`, `name` in the contracts naming | the name matches `stateMachineName` or `agentContextName` |
+| `ext(...)`: not deployed by this repository (a person, a workstation tool, a third-party service) | `{ stack: null, external: '...' }` | — |
+
+The infra test also checks the reverse: every Lambda function, AgentCore gateway, gateway target, runtime,
+policy engine and credential provider, DynamoDB table, S3 bucket, SQS queue, EventBridge bus, Cognito user pool,
+KMS key, secret, Aurora cluster, ECS service, load balancer, CloudFront distribution, HTTP API, inference profile
+and guardrail of the synthesized app is named by a node of at least one view, unless `NOT_DRAWN` in that test
+lists it with a reason (access-log buckets, the build's source bucket, deploy-time helpers). An entry there that
+no longer matches anything fails as well.
+
+How it looks:
+
+- A node that stands only for optional constructs (an optional condition such as `mail`; `slack` for an external
+  service) is drawn with a dashed frame and `optional: true`; a `runtime(...)` node with a dotted frame. Each
+  view with such a node has a `key: { x, y }`, where the page draws what the frames mean (inside the SVG, so an
+  export keeps it). `build.test.mjs` checks that `optional` follows from the conditions.
+- A change in `infra/` that adds, removes or renames a resource, a stack or an account boundary fails the infra
+  test until `src/model.mjs` follows it; rebuild `index.html` in the same commit.
+- Nothing is drawn that the infrastructure code does not create. If the build differs from `SYSTEM_DESIGN.md`,
+  the drawing follows the build.
 - The footer line `Model <fingerprint> of the infrastructure code, stage dev/demo` carries the first 12 hex
   digits of the SHA-256 of `src/model.mjs`, so it changes only when the drawing changes.
 
-The model was written from the build brief, before `infra/` existed. The construct names in `resource` are the
-names used in the code and the brief; reconcile them with the CDK construct ids once the stacks are written.
+`src/model.d.mts` types the model for the TypeScript test; keep it in step with the helpers in `src/model.mjs`.
 
 ## Add a node
 
 1. In the view's function in `src/model.mjs`, add a line to `nodes`:
-   `aws('id', 'iconKey', 'Service name', 'our name', x, y, 'StackKey', 'construct')`. `x` is the centre of the icon
+   `aws('id', 'iconKey', 'Service name', 'our name', x, y, 'StackKey', ['Construct', '<env>/Other'])`, with the
+   construct paths of the synthesized stack (`runtime(...)` or `ext(...)` if no stack creates it). `x` is the centre of the icon
    and `y` its top edge, both multiples of 8. Reuse the view's column and row constants so that it lines up.
    The label has two lines at most: the service name, and our component name in the smaller second line.
 2. If the icon is new, add it to `ICON` at the top of the file. Icons come only from `icons/service`,

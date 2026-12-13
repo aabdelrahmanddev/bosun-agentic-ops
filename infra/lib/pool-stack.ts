@@ -1,4 +1,5 @@
 import {
+  CALL_RECORDING_FAILED_METRIC,
   cellIssuer,
   crossAccountRoleName,
   dataBucketName,
@@ -24,14 +25,19 @@ import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as kms from 'aws-cdk-lib/aws-kms';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
-import type * as logs from 'aws-cdk-lib/aws-logs';
+import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import * as subscriptions from 'aws-cdk-lib/aws-sns-subscriptions';
 import type { Construct } from 'constructs';
 import type { z } from 'zod';
 import { MODEL_PRICES } from './config.ts';
-import { bedrockModelStatements, MODEL_WILDCARD_REASON, systemInferenceProfileArn } from './models.ts';
+import {
+  APPLICATION_PROFILE_WILDCARD_REASON,
+  applicationInferenceProfilesOf,
+  bedrockModelStatements,
+  MODEL_WILDCARD_REASON,
+} from './models.ts';
 import {
   approvalRequestQueueArn,
   approvalRequestQueueUrl,
@@ -191,19 +197,8 @@ export class PoolStack extends Stack {
       logGroup: logGroup(this, 'TransactionSearchLogs', `/bosun/${stage}/infra/transaction-search`, settings),
     });
 
-    // --- Models: guardrail and application inference profiles ---------------------------------------
-
-    const profiles = (['extract', 'agent'] as const).map((role) => {
-      const profile = new bedrock.CfnApplicationInferenceProfile(this, `ModelProfile-${role}`, {
-        inferenceProfileName: `${prefix}-${role}`,
-        // The description may hold letters, digits, ":" and ".", each followed by at most one space, "_" or "-".
-        description: `The ${role} model of Bosun ${stage}. For cost allocation by tag.`,
-        modelSource: { copyFrom: systemInferenceProfileArn(this, config.models[role].modelId) },
-      });
-      new CfnOutput(this, `ModelProfileArn-${role}`, { value: profile.attrInferenceProfileArn });
-      return profile;
-    });
-    const applicationProfileArns = profiles.map((profile) => profile.attrInferenceProfileArn);
+    // --- Models: the guardrail. The application inference profiles are per tenant environment, in the
+    // tenant stacks (§5.3), so that Bedrock's own usage can be attributed to a tenant.
 
     // A detective layer for inbound documents and user text (§9.3 layer 9). The prompt-attack filter does
     // not evaluate tool results, so nothing structural depends on it.
@@ -451,13 +446,16 @@ export class PoolStack extends Stack {
           resources: [guardrail.attrGuardrailArn],
         }),
       );
-      for (const statement of bedrockModelStatements(this, config.models, applicationProfileArns)) {
+      // The executor calls the extraction model of every tenant through that tenant environment's profile.
+      for (const statement of bedrockModelStatements(this, config.models, [
+        applicationInferenceProfilesOf(this),
+      ])) {
         role.addToPolicy(statement);
       }
       acknowledge(
         role,
         'AwsSolutions-IAM5',
-        `${LOG_STREAM_WILDCARD_REASON} ${XRAY_WILDCARD_REASON} ${MODEL_WILDCARD_REASON} The other wildcards stand for generated or per-tenant name parts under the stage prefix: state machines (bosun-${stage}-<tenant>-…), agent runtimes of this environment and their endpoints, and the cell account's keys narrowed to one alias by a condition.`,
+        `${LOG_STREAM_WILDCARD_REASON} ${XRAY_WILDCARD_REASON} ${MODEL_WILDCARD_REASON} ${APPLICATION_PROFILE_WILDCARD_REASON} The other wildcards stand for generated or per-tenant name parts under the stage prefix: state machines (bosun-${stage}-<tenant>-…), agent runtimes of this environment and their endpoints, and the cell account's keys narrowed to one alias by a condition.`,
       );
 
       const environmentVariables: Omit<
@@ -530,11 +528,19 @@ export class PoolStack extends Stack {
       ArnEquals: { 'aws:PrincipalArn': roleArn(cellAccount, controlPlaneTaskRoleName(stage)) },
     };
     const cellRole = (name: 'deployer' | 'starter' | 'reader', description: string, sessionTags: boolean) => {
+      // A reader or starter session without its tags could match nothing; refusing it says so at the door.
+      const requiredTags: Record<'deployer' | 'starter' | 'reader', readonly string[]> = {
+        deployer: [],
+        reader: [TAG_KEYS.tenant],
+        starter: [TAG_KEYS.tenant, TAG_KEYS.environment],
+      };
       const principal = new iam.AccountPrincipal(cellAccount).withConditions(
-        name === 'reader'
-          ? // A reader session without a tenant could match nothing; refusing it says so at the door.
-            { ...fromControlPlane, Null: { [`aws:RequestTag/${TAG_KEYS.tenant}`]: 'false' } }
-          : fromControlPlane,
+        requiredTags[name].length === 0
+          ? fromControlPlane
+          : {
+              ...fromControlPlane,
+              Null: Object.fromEntries(requiredTags[name].map((key) => [`aws:RequestTag/${key}`, 'false'])),
+            },
       );
       return new iam.Role(this, `CellRole-${name}`, {
         roleName: crossAccountRoleName(stage, name),
@@ -544,8 +550,8 @@ export class PoolStack extends Stack {
       });
     };
 
+    // The deployer creates and updates state machines for every tenant of the pool account.
     const stateMachines = arn('states', `stateMachine:${prefix}-*`);
-    const executions = arn('states', `execution:${prefix}-*:*`);
 
     const deployer = cellRole(
       'deployer',
@@ -719,12 +725,23 @@ export class PoolStack extends Stack {
       'Starts and cancels executions and answers approval task tokens.',
       true,
     );
+    // A starter session names one tenant environment in its tags, and reaches only that environment's state
+    // machines and executions (`stateMachineName`: <prefix>-<tenant>-<environment>-<workflow>). Tenant ids
+    // that continue one another after a hyphen are refused at synthesis (`assertUnambiguousTenantIds`).
+    const sessionMachines = arn(
+      'states',
+      `stateMachine:${prefix}-${SESSION_TENANT}-${SESSION_ENVIRONMENT}-*`,
+    );
+    const sessionExecutions = arn(
+      'states',
+      `execution:${prefix}-${SESSION_TENANT}-${SESSION_ENVIRONMENT}-*:*`,
+    );
     starter.addToPolicy(
       new iam.PolicyStatement({
         sid: 'StartExecutions',
         actions: ['states:StartExecution', 'states:DescribeStateMachine'],
         // The second pattern is a published version: executions start on an explicit version (§4).
-        resources: [stateMachines, `${stateMachines}:*`],
+        resources: [sessionMachines, `${sessionMachines}:*`],
       }),
     );
     starter.addToPolicy(
@@ -740,7 +757,7 @@ export class PoolStack extends Stack {
       new iam.PolicyStatement({
         sid: 'StopAndRedrive',
         actions: ['states:StopExecution', 'states:DescribeExecution', 'states:RedriveExecution'],
-        resources: [executions],
+        resources: [sessionExecutions],
       }),
     );
     starter.addToPolicy(
@@ -762,7 +779,7 @@ export class PoolStack extends Stack {
     acknowledge(
       starter,
       'AwsSolutions-IAM5',
-      `State machines and executions are created at run time under the stage prefix (bosun-${stage}-<tenant>-<environment>-<workflow>); the payload wildcard follows the tenant and environment of the session tags; states:SendTaskSuccess, SendTaskFailure and SendTaskHeartbeat do not support resource-level permissions, so AWS requires Resource "*" for them.`,
+      `State machines and executions are created at run time (bosun-${stage}-<tenant>-<environment>-<workflow>); every state machine, execution and payload wildcard follows the tenant and environment of the session tags; states:SendTaskSuccess, SendTaskFailure and SendTaskHeartbeat do not support resource-level permissions, so AWS requires Resource "*" for them.`,
     );
 
     const reader = cellRole(
@@ -915,6 +932,23 @@ export class PoolStack extends Stack {
         );
       }
     }
+
+    // A call the interceptor could not record is still let through (D-035), so nothing else would show that
+    // replays of tenants' custom rules are running on fewer of their own calls. One metric for the whole pool:
+    // the log line names tenant, environment and run for the follow-up.
+    const recordingFailures = new logs.MetricFilter(this, 'CallRecordingFailures', {
+      logGroup: this.interceptorLogGroup,
+      filterPattern: logs.FilterPattern.stringValue('$.metric', '=', CALL_RECORDING_FAILED_METRIC),
+      metricNamespace: `Bosun/${stage}`,
+      metricName: CALL_RECORDING_FAILED_METRIC,
+      metricValue: '1',
+    });
+    alarm(
+      'call-recording-failures',
+      "More than ten tool calls in 15 minutes were not recorded: replays of custom rules use fewer of the tenants' own calls.",
+      recordingFailures.metric({ statistic: 'Sum', period: Duration.minutes(15) }),
+      10,
+    );
 
     // --- Tags and outputs ---------------------------------------------------------------------------
 

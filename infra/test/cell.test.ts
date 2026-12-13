@@ -205,6 +205,26 @@ describe('Cell stack', () => {
     );
   });
 
+  it('lets the control plane manage webhook signing secrets of its stage only', () => {
+    const secrets = statements(json).filter(
+      (statement) =>
+        statement.kind === 'identity' &&
+        statement.actions.some((action) => action.startsWith('secretsmanager:')) &&
+        statement.actions.includes('secretsmanager:CreateSecret'),
+    );
+    expect(secrets).toHaveLength(1);
+    expect(secrets[0]?.actions.sort()).toEqual([
+      'secretsmanager:CreateSecret',
+      'secretsmanager:DeleteSecret',
+      'secretsmanager:GetSecretValue',
+      'secretsmanager:TagResource',
+    ]);
+    // Under this stage's webhook path: not the registry secret, not another stage, not a lane secret.
+    expect(secrets[0]?.resources).toEqual([
+      'arn:aws:secretsmanager:us-east-1:000000000000:secret:bosun/dev/*/webhooks/*',
+    ]);
+  });
+
   it('sets a retention on every log group', () => {
     for (const [, group] of resourcesOfType(json, 'AWS::Logs::LogGroup')) {
       expect(group.Properties?.RetentionInDays).toBe(7);

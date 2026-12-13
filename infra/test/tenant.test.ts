@@ -7,10 +7,14 @@ import {
   LANES,
   laneClientName,
   laneClientSecretName,
+  modelProfileName,
+  PROJECT_TAG_VALUE,
+  TAG_KEYS,
   TenantIdSchema,
   tenantParameterName,
 } from '@bosun/contracts';
 import { describe, expect, it } from 'vitest';
+import { pinnedModelIds } from '../lib/models.ts';
 import { loadPolicyPack, policyApplies } from '../lib/policy-pack.ts';
 import { tmsOpenApiDocument } from '../lib/tenant-stack.ts';
 import {
@@ -143,7 +147,7 @@ describe.each(['hanse', 'northwind', 'studio'])('Tenant stack of %s', (tenant) =
         expect(client?.Properties).toMatchObject({
           GenerateSecret: true,
           AllowedOAuthFlows: ['client_credentials'],
-          AccessTokenValidity: 15,
+          AccessTokenValidity: 20,
         });
         const scopes = property<unknown[]>(client, 'AllowedOAuthScopes').map(render);
         expect(scopes).toHaveLength(1);
@@ -177,10 +181,116 @@ describe.each(['hanse', 'northwind', 'studio'])('Tenant stack of %s', (tenant) =
           'policy-engine-arn',
           'lane-token-endpoint',
           'agent-runtime-arn',
+          'model-profiles',
         ] as const
       ).map((parameter) => tenantParameterName(stage, tenantId, environment, parameter)),
     );
     expect(names.sort()).toEqual(expected.sort());
+  });
+
+  describe('application inference profiles', () => {
+    const models = pinnedModelIds(synth.loaded.config.models);
+    const profiles = resourcesOfType(json, 'AWS::Bedrock::ApplicationInferenceProfile');
+    /** The logical id of each profile of an environment, by the model it copies. */
+    const profilesOf = (environment: string): Record<string, string> =>
+      Object.fromEntries(
+        profiles
+          .filter(([, profile]) =>
+            String(profile.Properties?.InferenceProfileName).includes(`-${environment}-`),
+          )
+          .map(([id, profile]) => [
+            property<{ CopyFrom: string }>(profile, 'ModelSource').CopyFrom.split('/').at(-1) ?? '',
+            id,
+          ]),
+      );
+    /** `<GetAtt:id.InferenceProfileArn>` of a profile: how a reference to its ARN renders. */
+    const arnOf = (id: string | undefined) => `<GetAtt:${id}.InferenceProfileArn>`;
+
+    it('has one per environment and model, copying the system profile and tagged with tenant and environment', () => {
+      expect(models.length).toBe(2);
+      expect(profiles).toHaveLength(ENVIRONMENTS.length * models.length);
+      for (const environment of ENVIRONMENTS) {
+        const own = profiles.filter(([, profile]) =>
+          String(profile.Properties?.InferenceProfileName).includes(`-${environment}-`),
+        );
+        expect(own.map(([, profile]) => profile.Properties?.InferenceProfileName).sort()).toEqual(
+          models.map((model) => modelProfileName(stage, tenantId, environment, model)).sort(),
+        );
+        for (const [, profile] of own) {
+          const name = String(profile.Properties?.InferenceProfileName);
+          expect(name.length).toBeLessThanOrEqual(64);
+          expect(name).toMatch(/^([0-9a-zA-Z][ _-]?)+$/);
+          expect(String(profile.Properties?.Description)).toMatch(/^([0-9a-zA-Z:.][ _-]?)+$/);
+          expect(String(profile.Properties?.Description).length).toBeLessThanOrEqual(200);
+          const tags = Object.fromEntries(
+            property<{ Key: string; Value: string }[]>(profile, 'Tags').map((tag) => [tag.Key, tag.Value]),
+          );
+          expect(tags).toMatchObject({
+            [TAG_KEYS.tenant]: tenant,
+            [TAG_KEYS.environment]: environment,
+            [TAG_KEYS.project]: PROJECT_TAG_VALUE,
+            [TAG_KEYS.stage]: stage,
+          });
+        }
+        expect(Object.keys(profilesOf(environment)).sort()).toEqual([...models].sort());
+        for (const model of models) {
+          expect(
+            property<{ CopyFrom: string }>(
+              json.Resources[profilesOf(environment)[model] ?? ''],
+              'ModelSource',
+            ).CopyFrom,
+          ).toBe(`arn:aws:bedrock:us-east-1:000000000000:inference-profile/${model}`);
+        }
+      }
+    });
+
+    it("publishes each environment's model-to-profile map as a parameter and to its agent host", () => {
+      const runtimes = resourcesOfType(json, 'AWS::BedrockAgentCore::Runtime');
+      for (const environment of ENVIRONMENTS) {
+        const expected = Object.fromEntries(
+          Object.entries(profilesOf(environment)).map(([model, id]) => [model, arnOf(id)]),
+        );
+        const [, parameter] =
+          resourcesOfType(json, 'AWS::SSM::Parameter').find(
+            ([, candidate]) =>
+              candidate.Properties?.Name ===
+              tenantParameterName(stage, tenantId, environment, 'model-profiles'),
+          ) ?? [];
+        expect(JSON.parse(render(parameter?.Properties?.Value))).toEqual(expected);
+        const [, runtime] =
+          runtimes.find(([, candidate]) =>
+            String(candidate.Properties?.AgentRuntimeName).includes(`_${environment}_`),
+          ) ?? [];
+        const variables = property<Record<string, unknown>>(runtime, 'EnvironmentVariables');
+        expect(JSON.parse(render(variables[AGENT_HOST_ENV.MODEL_PROFILES]))).toEqual(expected);
+      }
+    });
+
+    it("lets each agent host call exactly its own environment's profiles, and the models only through them", () => {
+      for (const environment of ENVIRONMENTS) {
+        const other = ENVIRONMENTS.find((candidate) => candidate !== environment) ?? environment;
+        const own = Object.values(profilesOf(environment)).map(arnOf).sort();
+        const systemProfiles = models
+          .map((model) => `arn:aws:bedrock:us-east-1:000000000000:inference-profile/${model}`)
+          .sort();
+        const invoke = statementsOfRole(json, `bosun-dev-${tenant}-${environment}-agent-host`).filter(
+          (statement) => statement.actions.includes('bedrock:InvokeModel'),
+        );
+        expect(invoke).toHaveLength(2);
+        const [profileGrant, modelGrant] = invoke;
+        const granted = (profileGrant?.resources ?? []).map(render);
+        expect(granted.filter((resource) => resource.includes('application-inference-profile'))).toEqual([]);
+        expect(granted.filter((resource) => resource.startsWith('<GetAtt:')).sort()).toEqual(own);
+        expect(granted.filter((resource) => !resource.startsWith('<GetAtt:')).sort()).toEqual(systemProfiles);
+        for (const id of Object.values(profilesOf(other))) expect(granted).not.toContain(arnOf(id));
+        // The foundation models, only through the profiles this role may call.
+        const through = [modelGrant?.conditions.ArnLike?.['bedrock:InferenceProfileArn'] ?? []]
+          .flat()
+          .map(render);
+        expect([...through].sort()).toEqual([...own, ...systemProfiles].sort());
+        expect(granted.some((resource) => resource.includes('*'))).toBe(false);
+      }
+    });
   });
 
   it(

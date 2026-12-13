@@ -1,12 +1,18 @@
 // The five architecture views, as data.
 //
-// This file is a model of the infrastructure code, not a drawing: every node carries the stack and the
-// construct it stands for (`resource`), so the model can be reconciled with `infra/` and must be changed
-// whenever the infrastructure changes. Positions are icon centre x and icon top y on an 8 px grid.
+// This file is a model of the infrastructure code, not a drawing. Every node says what it stands for
+// (`resource`), and `infra/test/architecture.test.ts` checks that against the synthesized CDK app:
 //
-// Connector ends are `id.side` with side l, r, t or b; `id.r-8` shifts the end 8 px along that side and
-// `group.t@600` puts it at x = 600 on a group border. `step` draws the numbered callout; `steps` only
-// attaches a connector to a step for highlighting.
+// - `aws(...)`: deployed by a stack. `resource.stack` is a key of STACKS and `resource.constructs` lists
+//   construct paths relative to that stack, as in `cdk synth`. `<env>` stands for test and prod; a last
+//   path segment ending in `*` matches by prefix; `{ path, when }` exists only under a CONDITIONS entry.
+// - `runtime(...)`: created while the platform runs, by the control plane's deployer through the pool
+//   account's deployer role (D-011), so no stack has it. Drawn with a dotted frame.
+// - `ext(...)`: not deployed by this repository: a person, a workstation tool, a third-party service.
+//
+// Positions are icon centre x and icon top y on an 8 px grid. Connector ends are `id.side` with side l, r,
+// t or b; `id.r-8` shifts the end 8 px along that side and `group.t@600` puts it at x = 600 on a group
+// border. `step` draws the numbered callout; `steps` only attaches a connector to a step for highlighting.
 
 const S = 'service/Arch_';
 const G = 'general/Res_';
@@ -24,14 +30,12 @@ const ICON = {
   secrets: `${S}AWS-Secrets-Manager_48`,
   cloudwatch: `${S}Amazon-CloudWatch_48`,
   bedrock: `${S}Amazon-Bedrock_48`,
-  budgets: `${S}AWS-Budgets_48`,
   lambda: `${S}AWS-Lambda_48`,
   dynamodb: `${S}Amazon-DynamoDB_48`,
   agentcore: `${S}Amazon-Bedrock-AgentCore_48`,
   stepfunctions: `${S}AWS-Step-Functions_48`,
   iam: `${S}AWS-Identity-and-Access-Management_48`,
   apigateway: `${S}Amazon-API-Gateway_48`,
-  ses: `${S}Amazon-Simple-Email-Service_48`,
   // AWS Context and AWS Greenlight have no icon in the 31 July 2026 release: the official category icon
   // with a text label stands in for both (see icons/NOTICE.md).
   ai: 'category/Arch-Category_Artificial-Intelligence_48',
@@ -41,13 +45,13 @@ const ICON = {
   chat: `${G}Chat_48_Light`,
   document: `${G}Document_48_Light`,
   documents: `${G}Documents_48_Light`,
-  database: `${G}Database_48_Light`,
   sdk: `${G}SDK_48_Light`,
 };
 
-/** Stacks of the CDK app. `<stage>` is dev or demo, `<tenant>` is hanse, northwind or studio. */
+/** Stacks of the CDK app (`infra/lib/app.ts`). `<stage>` is dev or demo, `<tenant>` hanse, northwind or studio. */
 export const STACKS = {
   Guardrails: 'Bosun-<stage>-Guardrails',
+  Build: 'Bosun-<stage>-Build',
   Cell: 'Bosun-<stage>-Cell',
   Web: 'Bosun-<stage>-Web',
   Pool: 'Bosun-<stage>-Pool',
@@ -55,284 +59,377 @@ export const STACKS = {
   Sandbox: 'Bosun-<stage>-Sandbox',
 };
 
-/** A node that is a deployed resource: stack key and construct name. */
-function aws(id, icon, title, sub, x, y, stack, construct) {
-  return { id, icon: ICON[icon], title, sub, x, y, resource: { stack: STACKS[stack], construct } };
+/**
+ * When a Tenant-stack construct exists. `optional` conditions are deploy-time choices of the owner; a node
+ * that stands only for optional constructs is drawn with a dashed frame.
+ */
+export const CONDITIONS = {
+  tms: {
+    optional: false,
+    text: 'tenants with a sandbox TMS dataset (settings.tmsDatasetByTenant: hanse, northwind)',
+  },
+  slack: { optional: true, text: 'tenants listed in BOSUN_SLACK_TENANTS at deploy time' },
+  mail: {
+    optional: true,
+    text: 'deployments with BOSUN_MAIL_FROM set; the SES identity is verified outside the stacks',
+  },
+};
+
+const only = (when, path) => ({ path, when });
+
+/** A deployed resource: the stack key and the construct paths, relative to the stack, the box stands for. */
+function aws(id, icon, title, sub, x, y, stack, constructs, options = {}) {
+  if (!(stack in STACKS)) throw new Error(`Node "${id}": unknown stack "${stack}"`);
+  return { id, icon: ICON[icon], title, sub, x, y, ...options, resource: { stack, constructs } };
 }
 
-/** A node that is not deployed by this repository: a person, a workstation tool, a third-party service. */
-function ext(id, icon, title, sub, x, y, what) {
-  return { id, icon: ICON[icon], title, sub, x, y, resource: { stack: null, external: what } };
+/** A resource the control plane's deployer creates at run time in the pool account; `name` is its contracts name. */
+function runtime(id, icon, title, sub, x, y, name) {
+  return {
+    id,
+    icon: ICON[icon],
+    title,
+    sub,
+    x,
+    y,
+    runtime: true,
+    resource: { stack: null, createdBy: 'control plane deployer', account: 'pool', name },
+  };
+}
+
+/** Not deployed by this repository: a person, a workstation tool, a third-party service. */
+function ext(id, icon, title, sub, x, y, what, options = {}) {
+  return { id, icon: ICON[icon], title, sub, x, y, ...options, resource: { stack: null, external: what } };
 }
 
 function group(id, kind, label, x, y, w, h, sub, options = {}) {
   return { id, kind, label, sub, x, y, w, h, ...options };
 }
 
+// Names the deployer gives what it creates (libs/contracts/src/deployment.ts).
+const STATE_MACHINE = 'bosun-<stage>-<tenant>-<env>-<workflow>';
+const AGENT_CONTEXT = 'bosun-<stage>-<tenant>-<env>';
+
+// Construct lists used by more than one view.
+const C = {
+  web: ['Distribution', 'WebBucket', 'SecurityHeaders', 'SpaRewrite'],
+  controlPlane: ['Cluster', 'ControlPlane', 'TaskDefinition', 'TaskRole'],
+  runQueue: ['RunEventQueue', 'RunEventDeadLetters'],
+  approvalQueue: ['ApprovalRequestQueue', 'ApprovalRequestDeadLetters'],
+  runEvents: ['RunEventBus', 'RunEventsToProjector'],
+  models: ['Guardrail', 'GuardrailVersion'],
+  // One application inference profile per model and tenant environment, tagged with both (§5.3).
+  modelProfiles: ['<env>/ModelProfile-*'],
+  executor: ['Executor-<env>', 'ExecutorAlias-<env>', 'ExecutorRole-<env>'],
+  interceptors: ['<env>/Interceptor-request', '<env>/Interceptor-response', '<env>/InterceptorRole'],
+  agentHost: ['<env>/AgentHost', '<env>/AgentHostEndpoint', '<env>/AgentHostRole'],
+  gateway: ['<env>/Gateway', '<env>/GatewayRole'],
+  policyEngine: ['<env>/PolicyEngine', '<env>/Policy-*'],
+  identity: [only('tms', '<env>/TmsCredentials'), only('slack', '<env>/SlackCredentials')],
+  laneSecrets: ['<env>/LaneSecret-agent', '<env>/LaneSecret-step', '<env>/LaneSecret-approved'],
+  tmsApi: ['Api', 'ApiStage'],
+};
+
 // ---------------------------------------------------------------------------------------------------------
 // 1. Overview
 // ---------------------------------------------------------------------------------------------------------
 
 function overview() {
-  const c = [288, 440, 592, 744, 896, 1048];
-  const row1 = 144;
-  const row2 = 320;
-  const rowB = 568;
-  const rowA = 760;
+  const c = [336, 512, 688, 864, 1040, 1216];
+  const r1 = 128;
+  const r2 = 264;
+  const p1 = 464;
+  const p2 = 608;
+  const p3 = 752;
+  const x0 = 104;
   return {
     id: 'overview',
     title: 'Overview',
     subtitle: 'Agents propose; deterministic controls outside the agent decide and execute.',
     desc:
-      'The whole platform. Tenant users reach the control plane in the cell account. Runs execute in a pool ' +
-      'account that holds one slice per tenant and environment next to a shared stack. Every tool call leaves ' +
-      'through Amazon Bedrock AgentCore Gateway, where Policy in AgentCore and the interceptors decide.',
+      'The whole platform. Tenant users reach the control plane in the cell account through CloudFront. ' +
+      'Runs execute in a pool account: a shared stack holds the executor, ledgers, data bucket and guardrail; ' +
+      "each tenant's stack holds its slice: gateway, policy engine, interceptors, agent host and model " +
+      'profiles per environment. Every tool call leaves through Amazon Bedrock AgentCore Gateway, where Policy in ' +
+      'AgentCore and the interceptors decide.',
     size: [1440, 960],
+    key: { x: 224, y: 916 },
     groups: [
-      group('cloud', 'cloud', 'AWS Cloud', 184, 8, 984, 920),
-      group('region', 'region', 'Region', 192, 48, 968, 872, 'us-east-1'),
-      group(
-        'cell',
-        'account',
-        'Cell account',
-        200,
-        88,
-        952,
-        336,
-        'control plane: stacks Cell, Web, Guardrails',
-      ),
-      group('pool', 'account', 'Pool account', 200, 456, 952, 456, 'data plane: stack Pool'),
-      group('slice', 'generic', 'Tenant slice', 368, 512, 768, 160, 'one per tenant and environment', {
-        subBelow: true,
-      }),
-      group('workstation', 'server', 'Workstation', 8, 272, 160, 280),
-      group('company', 'corporate', 'Company systems', 1184, 424, 248, 288, 'Sandbox'),
-      group('saas', 'generic', 'External SaaS', 1184, 728, 248, 152, undefined, { align: 'right' }),
+      group('cloud', 'cloud', 'AWS Cloud', 224, 8, 1088, 896),
+      group('region', 'region', 'Region', 232, 48, 1072, 848, 'us-east-1'),
+      group('cell', 'account', 'Cell account', 240, 88, 1056, 280, 'stacks Cell, Web, Build, Guardrails'),
+      group('pool', 'account', 'Pool account', 240, 384, 1056, 504, 'stack Pool, shared by all tenants'),
+      group('slice', 'generic', 'Tenant slice', 264, 424, 696, 432, 'stack Tenant-<tenant>: test and prod'),
+      group('workstation', 'server', 'Workstation', 8, 240, 200, 264),
+      group('company', 'corporate', 'Company systems', 8, 552, 200, 160, 'Sandbox stack', { subBelow: true }),
+      group('saas', 'generic', 'External SaaS', 8, 728, 200, 152),
     ],
     nodes: [
-      ext('users', 'users', 'Tenant users', 'owner, approver, expert', 88, row1, 'people of the tenant'),
+      ext('users', 'users', 'Tenant users', 'owner, approver, expert', x0, r1, 'people of the tenant'),
       ext(
         'greenlight',
         'ai',
         'AWS Greenlight',
         'plugin (preview)',
-        88,
-        row2,
+        x0,
+        280,
         'coding-agent plugin, not deployed',
       ),
-      ext('engineer', 'user', 'Pack engineer', 'ours', 88, 448, 'person on our side'),
+      ext('engineer', 'user', 'Pack engineer', 'ours', x0, 400, 'person on our side'),
 
-      aws('web', 'cloudfront', 'Amazon CloudFront', 'web (S3 origin)', c[0], row1, 'Web', 'web'),
-      aws('cognito', 'cognito', 'Amazon Cognito', 'users', c[1], row1, 'Cell', 'users'),
-      aws('registry', 'aurora', 'Amazon Aurora', 'registry (RLS)', c[2], row1, 'Cell', 'registry'),
-      aws('drafting', 'bedrock', 'Amazon Bedrock', 'drafting', c[3], row1, 'Cell', 'drafting model access'),
-      aws('keys', 'kms', 'AWS KMS', 'signing keys', c[4], row1, 'Cell', 'run-context, approval-token'),
-      aws('audit', 's3', 'Amazon S3', 'audit (Object Lock)', c[5], row1, 'Cell', 'audit'),
-      aws(
-        'alb',
-        'elb',
-        'Application\nLoad Balancer',
-        undefined,
-        c[0],
-        row2,
-        'Cell',
-        'control-plane load balancer',
-      ),
-      aws('control', 'ecs', 'Amazon ECS', 'control-plane (Fargate)', c[2], row2, 'Cell', 'control-plane'),
-      aws('projector', 'sqs', 'Amazon SQS', 'projector (+ DLQ)', c[3], row2, 'Cell', 'projector'),
-      aws('events', 'eventbridge', 'Amazon EventBridge', 'run-events', c[4], row2, 'Cell', 'run-events'),
-      aws(
-        'cellwatch',
-        'cloudwatch',
-        'Amazon CloudWatch',
-        'logs, alarms',
-        c[5],
-        row2,
-        'Cell',
-        'log groups and alarms',
-      ),
+      aws('web', 'cloudfront', 'Amazon CloudFront', 'web app, /api/*', c[0], r1, 'Web', C.web),
+      aws('cognito', 'cognito', 'Amazon Cognito', 'users', c[1], r1, 'Cell', ['Users']),
+      aws('keys', 'kms', 'AWS KMS', '3 signing keys, data key', c[2], r1, 'Cell', [
+        'RunContextKey',
+        'ApprovalKey',
+        'ManifestKey',
+        'DataKey',
+      ]),
+      aws('registry', 'aurora', 'Amazon Aurora', 'registry (RLS)', c[3], r1, 'Cell', ['Registry']),
+      // No construct of its own: the task role holds the grant on the pinned cross-Region profiles.
+      aws('drafting', 'bedrock', 'Amazon Bedrock', 'drafting (task role)', c[4], r1, 'Cell', ['TaskRole']),
+      aws('cellwatch', 'cloudwatch', 'Amazon CloudWatch', 'logs, alarms', c[5], r1, 'Cell', [
+        'ControlPlaneLogs',
+        'Alarms',
+        'Dashboard',
+      ]),
+      aws('alb', 'elb', 'Application\nLoad Balancer', undefined, c[0], r2, 'Cell', ['LoadBalancer']),
+      aws('control', 'ecs', 'Amazon ECS', 'control-plane (Fargate)', c[3], r2, 'Cell', C.controlPlane),
+      aws('queues', 'sqs', 'Amazon SQS', 'run events, approvals', c[4], r2, 'Cell', [
+        ...C.runQueue,
+        ...C.approvalQueue,
+      ]),
+      aws('events', 'eventbridge', 'Amazon EventBridge', 'run-events bus', c[5], r2, 'Cell', C.runEvents),
 
-      aws(
-        'observability',
-        'cloudwatch',
-        'Amazon CloudWatch',
-        'Observability',
-        c[0],
-        rowB,
-        'Pool',
-        'AgentCore Observability',
-      ),
-      aws(
-        'context',
-        'ai',
-        'AWS Context',
-        'Agent Contexts',
-        c[1],
-        rowB,
-        'Tenant',
-        'Agent Contexts test and prod',
-      ),
-      aws(
-        'sfn',
-        'stepfunctions',
-        'AWS Step Functions',
-        'one per workflow',
-        c[2],
-        rowB,
-        'Tenant',
-        'workflow state machines',
-      ),
-      aws(
-        'gateway',
-        'agentcore',
-        'AgentCore Gateway',
-        'MCP + Policy',
-        c[4],
-        rowB,
-        'Tenant',
-        'gateway and policy engine',
-      ),
       aws(
         'identity',
         'agentcore',
         'AgentCore Identity',
-        'credentials',
-        c[5],
-        rowB,
-        'Tenant',
         'credential providers',
-      ),
-
-      aws(
-        'models',
-        'bedrock',
-        'Amazon Bedrock',
-        'Claude + Guardrails',
         c[0],
-        rowA,
-        'Pool',
-        'inference profiles, guardrail',
+        p1,
+        'Tenant',
+        C.identity,
       ),
-      aws('host', 'agentcore', 'AgentCore Runtime', 'agent-host (Strands)', c[1], rowA, 'Pool', 'agent-host'),
-      aws('executor', 'lambda', 'AWS Lambda', 'executor', c[2], rowA, 'Pool', 'executor'),
+      aws('policy', 'agentcore', 'Policy in AgentCore', 'policy engine', c[1], p1, 'Tenant', C.policyEngine),
+      aws('lanes', 'cognito', 'Amazon Cognito', 'lane pool', c[2], p1, 'Tenant', ['LanePool']),
+      runtime('sfn', 'stepfunctions', 'AWS Step Functions', 'one per workflow', c[3], p1, STATE_MACHINE),
+      aws('gateway', 'agentcore', 'AgentCore Gateway', 'MCP endpoint', c[1], p2, 'Tenant', [
+        ...C.gateway,
+        only('tms', '<env>/TmsTarget'),
+        only('slack', '<env>/SlackTarget'),
+      ]),
+      aws('host', 'agentcore', 'AgentCore Runtime', 'agent-host', c[2], p2, 'Tenant', C.agentHost),
+      aws('profiles', 'bedrock', 'Amazon Bedrock', 'inference profiles', c[3], p2, 'Tenant', C.modelProfiles),
       aws(
-        'interceptors',
+        'mail',
         'lambda',
         'AWS Lambda',
-        'interceptors',
-        c[4],
-        rowA,
-        'Pool',
-        'interceptor-request, interceptor-response',
+        'mail target (SES)',
+        c[0],
+        p2,
+        'Tenant',
+        [only('mail', 'MailTarget'), only('mail', 'MailTargetRole'), only('mail', '<env>/MailTarget')],
+        { optional: true },
       ),
-      aws('ledger', 'dynamodb', 'Amazon DynamoDB', 'ledger', c[5], rowA, 'Pool', 'ledger'),
+      aws('interceptors', 'lambda', 'AWS Lambda', 'interceptors', c[1], p3, 'Tenant', C.interceptors),
+      runtime('context', 'ai', 'AWS Context', 'Agent Contexts', c[2], p3, AGENT_CONTEXT),
 
-      aws('tms', 'apigateway', 'Amazon API Gateway', 'sandbox-tms', 1320, 472, 'Sandbox', 'sandbox-tms API'),
-      aws('mail', 'ses', 'Amazon SES', 'mail (sandbox mode)', 1320, 608, 'Sandbox', 'mail identity'),
-      ext('slack', 'chat', 'Slack', 'developer workspace', 1320, 776, 'third-party SaaS'),
+      aws('executor', 'lambda', 'AWS Lambda', 'executor', c[4], p1, 'Pool', C.executor),
+      aws('session', 'iam', 'AWS IAM', 'tenant-session role', c[5], p1, 'Pool', ['TenantSessionRole']),
+      aws('models', 'bedrock', 'Amazon Bedrock', 'models, guardrail', c[4], p2, 'Pool', C.models),
+      aws('logs', 'cloudwatch', 'Amazon CloudWatch', 'logs, X-Ray traces', c[5], p2, 'Pool', [
+        'ExecutorLogs',
+        'InterceptorLogs',
+        'AgentHostLogs',
+        'TransactionSearch',
+        'TransactionSearchLogs',
+      ]),
+      aws('ledger', 'dynamodb', 'Amazon DynamoDB', 'ledgers, step stores', c[4], p3, 'Pool', [
+        'Ledger-<env>',
+        'Steps-<env>',
+      ]),
+      aws('bucket', 's3', 'Amazon S3', 'data and audit', c[5], p3, 'Pool', ['DataBucket']),
+
+      aws('tms', 'apigateway', 'Amazon API Gateway', 'sandbox-tms', x0, p2, 'Sandbox', C.tmsApi),
+      ext(
+        'slack',
+        'chat',
+        'Slack',
+        'bot token',
+        x0,
+        776,
+        'third-party SaaS, reached through the slack target',
+        {
+          optional: true,
+        },
+      ),
     ],
     edges: [
       { from: 'users.r', to: 'web.l', step: 1 },
       { from: 'web.r', to: 'cognito.l', steps: [1] },
-      { from: 'web.b', to: 'alb.t', step: 2 },
-      { from: 'alb.r', to: 'control.l', steps: [2] },
+      { from: 'web.b', to: 'alb.t', steps: [2] },
+      { from: 'alb.r', to: 'control.l', step: 2 },
       { from: 'control.t', to: 'registry.b', steps: [2] },
-      { from: 'control.t+16', to: 'drafting.b', step: 3, calloutOn: [1] },
-      { from: 'control.b', to: 'sfn.t', step: 4, calloutAt: [592, 472] },
-      { from: 'sfn.b', to: 'executor.t', step: 5 },
-      { from: 'executor.l', to: 'host.r', step: 6 },
-      { from: 'host.l', to: 'models.r', step: 7 },
-      { from: 'host.t', to: 'context.b', step: 8 },
       {
-        from: 'host.b',
-        to: 'gateway.l+8',
+        from: 'control.t+16',
+        to: 'drafting.b',
         via: [
-          [440, 876],
-          [704, 876],
-          [704, 600],
+          [880, 244],
+          [c[4], 244],
         ],
-        step: 9,
-        calloutOn: [1],
+        step: 3,
       },
+      { from: 'control.b', to: 'sfn.t', step: 4 },
+      { from: 'sfn.r', to: 'executor.l', step: 5 },
+      { from: 'executor.r', to: 'session.l', steps: [5] },
       {
-        from: 'executor.r',
-        to: 'gateway.l-8',
+        from: 'executor.b',
+        to: 'host.t',
         via: [
-          [688, 784],
-          [688, 584],
+          [c[4], 592],
+          [c[2], 592],
+        ],
+        step: 6,
+      },
+      { from: 'host.r', to: 'profiles.l', step: 7 },
+      { from: 'profiles.r', to: 'models.l', steps: [7] },
+      { from: 'host.b', to: 'context.t', step: 8 },
+      { from: 'host.l', to: 'gateway.r', step: 9 },
+      {
+        from: 'executor.b-16',
+        to: 'gateway.r',
+        via: [
+          [1024, 572],
+          [600, 572],
+          [600, p2 + 24],
         ],
         steps: [9],
       },
+      { from: 'gateway.t', to: 'policy.b', both: true, steps: [9] },
       { from: 'gateway.b', to: 'interceptors.t', step: 10 },
-      { from: 'interceptors.r', to: 'ledger.l', steps: [10] },
-      { from: 'gateway.r', to: 'identity.l', steps: [11] },
-      { from: 'gateway.t', to: 'tms.l', via: [[896, 496]], step: 11, calloutAt: [1056, 496] },
       {
-        from: 'gateway.t',
-        to: 'mail.l',
+        from: 'interceptors.b',
+        to: 'ledger.b',
         via: [
-          [896, 496],
-          [1216, 496],
-          [1216, 632],
+          [c[1], 872],
+          [c[4], 872],
+        ],
+        steps: [10],
+      },
+      {
+        from: 'interceptors.b',
+        to: 'bucket.b',
+        via: [
+          [c[1], 872],
+          [c[5], 872],
+        ],
+        steps: [10],
+      },
+      {
+        from: 'gateway.l',
+        to: 'tms.r',
+        via: [
+          [424, p2 + 24],
+          [424, 580],
+          [220, 580],
+          [220, p2 + 24],
+        ],
+        step: 11,
+      },
+      {
+        from: 'gateway.l',
+        to: 'identity.b',
+        via: [
+          [424, p2 + 24],
+          [424, 580],
+          [c[0], 580],
         ],
         steps: [11],
       },
+      { from: 'gateway.l', to: 'mail.r', steps: [11] },
       {
-        from: 'gateway.t',
-        to: 'slack.l',
+        from: 'gateway.l',
+        to: 'slack.r',
         via: [
-          [896, 496],
-          [1216, 496],
-          [1216, 800],
+          [424, p2 + 24],
+          [424, 800],
         ],
         steps: [11],
       },
-      { from: 'sfn.t+16', to: 'events.b-16', mid: 440, step: 12, calloutOn: [1] },
-      { from: 'events.l', to: 'projector.r', steps: [12] },
-      { from: 'projector.l', to: 'control.r', steps: [12] },
+      { from: 'executor.t', to: 'queues.b', step: 12, calloutAt: [c[4], 408] },
+      {
+        from: 'executor.t',
+        to: 'events.b',
+        via: [
+          [c[4], 432],
+          [c[5], 432],
+        ],
+        steps: [12],
+      },
+      { from: 'events.l', to: 'queues.r', steps: [12] },
+      { from: 'queues.l', to: 'control.r', steps: [12] },
       { from: 'engineer.t', to: 'greenlight.b', steps: [13] },
-      { from: 'greenlight.r', to: 'alb.l', step: 13 },
+      {
+        from: 'greenlight.r',
+        to: 'web.l',
+        via: [
+          [256, 304],
+          [256, r1 + 24],
+        ],
+        step: 13,
+        calloutAt: [256, 264],
+      },
     ],
     steps: [
-      { n: 1, text: 'Tenant users sign in with Amazon Cognito and load the web app from Amazon CloudFront.' },
+      { n: 1, text: 'Tenant users load the web app from Amazon CloudFront and sign in with Amazon Cognito.' },
       {
         n: 2,
-        text: 'The web app calls the control-plane service on Fargate, which keeps specs, releases, policies and the run index in the registry.',
+        text: 'CloudFront reaches the internal load balancer through a VPC origin. The control plane on Fargate keeps specs, releases, policies and runs in the registry.',
       },
-      { n: 3, text: 'The control plane drafts workflows and rules with a Claude model on Amazon Bedrock.' },
+      {
+        n: 3,
+        text: 'The control plane drafts workflows and rules with Claude on Amazon Bedrock, under its task role.',
+      },
       {
         n: 4,
-        text: 'The deployer applies a signed release to the tenant slice, and a trigger starts one Step Functions execution per run.',
+        text: "At run time the control plane's deployer creates a tenant's state machines and Agent Contexts; each run is one Step Functions execution.",
       },
       {
         n: 5,
-        text: 'Step Functions hands each step to the executor function and keeps the state of the run.',
+        text: 'Step Functions hands each step to the shared executor, which reaches tenant data only under the tenant-session role.',
       },
-      { n: 6, text: 'An agentic step runs as one session of the Strands agent host on AgentCore Runtime.' },
+      {
+        n: 6,
+        text: "An agentic step runs as one session of the tenant environment's agent host on AgentCore Runtime.",
+      },
       {
         n: 7,
-        text: "The agent reasons with Claude Sonnet 5.5; extraction uses Claude Haiku 5.5. Each is the other's fallback.",
+        text: "The agent reasons with Claude Sonnet 5.5 and extraction uses Claude Haiku 5.5, each called through the tenant environment's application inference profile, so Bedrock's own usage is attributed to the tenant. The pool holds the guardrail for untrusted input.",
       },
-      { n: 8, text: "The agent reads the company's context graph in AWS Context under a persona role." },
+      {
+        n: 8,
+        text: "The agent reads the company's context graph in its tenant's Agent Context under a persona role.",
+      },
       {
         n: 9,
-        text: 'Every tool call, from an agent or a step, goes to AgentCore Gateway, where Policy in AgentCore decides. No component holds a credential for a company system.',
+        text: "Every tool call, from an agent or a step, goes to the tenant environment's AgentCore Gateway, where Policy in AgentCore decides.",
       },
       {
         n: 10,
-        text: 'The interceptors check the run context, approval token and limits, and record the call in the ledger under a platform-derived idempotency key.',
+        text: 'The interceptors check run context, approval token and limits, record the call in the ledger with its idempotency key, and write the decision record.',
       },
       {
         n: 11,
-        text: 'The gateway takes the outbound credential from AgentCore Identity and calls the target: the transport system, mail or Slack.',
+        text: 'With a credential from AgentCore Identity the gateway calls the target: the transport system and, if configured, mail through Amazon SES or Slack.',
       },
       {
         n: 12,
-        text: 'Run events return through EventBridge and the projector queue; traces go to AgentCore Observability and the audit record to S3 with Object Lock.',
+        text: 'Run events return through EventBridge and an SQS queue, approval requests through a second queue. Logs, traces and agent spans go to CloudWatch.',
       },
       {
         n: 13,
-        text: 'Our pack engineer verifies policy variants with AWS Greenlight on a workstation and submits them to the control plane.',
+        text: 'Our pack engineer verifies policy variants with AWS Greenlight on a workstation and submits them to the control plane through CloudFront.',
       },
     ],
   };
@@ -343,182 +440,197 @@ function overview() {
 // ---------------------------------------------------------------------------------------------------------
 
 function workflowRun() {
-  const c = [304, 456, 608, 760, 912, 1064];
-  const r0 = 136;
-  const r1 = 424;
-  const r2 = 600;
-  const r3 = 768;
+  const c = [336, 512, 688, 864, 1040, 1216];
+  const r1 = 128;
+  const r2 = 264;
+  const p1 = 464;
+  const p2 = 608;
+  const p3 = 752;
+  const x0 = 104;
   return {
     id: 'run',
     title: 'Workflow run',
     subtitle: 'One live run: from the trigger to the tool call, the approval and the resume.',
     desc:
-      'The path of one run. A signed webhook starts a Step Functions execution. Steps run in the executor ' +
-      'and the agent host. Every tool call passes the gateway, the policy engine and the interceptors with ' +
-      'their ledger before it reaches the system of record. A blocked call waits for a human approval, and a ' +
-      'lost response is resumed from the ledger without repeating the write.',
+      'The path of one run of tenant hanse in its test environment. A signed webhook starts a Step Functions ' +
+      'execution. Steps run in the shared executor and the agent host. Every tool call passes the gateway, ' +
+      'the policy engine and the interceptors with their ledger before it reaches the system of record. A ' +
+      'blocked call waits for a human approval, and a lost response is resumed from the ledger without ' +
+      'repeating the write.',
     size: [1440, 960],
+    key: { x: 224, y: 916 },
     groups: [
-      group('cloud', 'cloud', 'AWS Cloud', 184, 8, 992, 896),
-      group('region', 'region', 'Region', 192, 48, 976, 848, 'us-east-1'),
-      group('cell', 'account', 'Cell account', 200, 88, 960, 160, 'control plane'),
-      group('pool', 'account', 'Pool account', 200, 296, 960, 592),
-      group('slice', 'generic', 'Tenant slice', 376, 360, 768, 168, 'hanse, test', { align: 'right' }),
-      group('company', 'corporate', 'Company systems', 1192, 272, 240, 448, 'Sandbox'),
+      group('cloud', 'cloud', 'AWS Cloud', 224, 8, 1088, 896),
+      group('region', 'region', 'Region', 232, 48, 1072, 848, 'us-east-1'),
+      group('cell', 'account', 'Cell account', 240, 88, 1056, 280, 'control plane'),
+      group('pool', 'account', 'Pool account', 240, 384, 1056, 504, 'data plane'),
+      group('slice', 'generic', 'Tenant slice: hanse, test', 264, 424, 696, 432),
+      group('company', 'corporate', 'Company systems', 8, 368, 200, 488, 'Sandbox stack', { subBelow: true }),
     ],
     nodes: [
-      ext('carrier', 'client', 'Carrier system', 'signed webhook', 88, r0, 'client outside the platform'),
-      ext('approver', 'user', 'Approver', 'Carla, operations lead', 88, 248, 'person of the tenant'),
+      ext('carrier', 'client', 'Carrier system', 'signed webhook', x0, r1, 'client outside the platform'),
+      ext('approver', 'user', 'Approver', 'Carla, operations lead', x0, 248, 'person of the tenant'),
 
-      aws(
-        'alb',
-        'elb',
-        'Application\nLoad Balancer',
-        undefined,
-        c[0],
-        r0,
-        'Cell',
-        'control-plane load balancer',
-      ),
-      aws('control', 'ecs', 'Amazon ECS', 'control-plane', c[1], r0, 'Cell', 'control-plane'),
-      aws('projector', 'sqs', 'Amazon SQS', 'projector', c[2], r0, 'Cell', 'projector'),
-      aws('events', 'eventbridge', 'Amazon EventBridge', 'run-events', c[3], r0, 'Cell', 'run-events'),
-      aws('registry', 'aurora', 'Amazon Aurora', 'registry (run index)', c[4], r0, 'Cell', 'registry'),
-      aws('keys', 'kms', 'AWS KMS', 'signing keys', c[5], r0, 'Cell', 'run-context, approval-token'),
+      aws('web', 'cloudfront', 'Amazon CloudFront', '/hooks/*, web inbox', c[0], r1, 'Web', C.web),
+      aws('keys', 'kms', 'AWS KMS', 'signing keys', c[1], r1, 'Cell', ['RunContextKey', 'ApprovalKey']),
+      aws('registry', 'aurora', 'Amazon Aurora', 'registry (run index)', c[2], r1, 'Cell', ['Registry']),
+      aws('runq', 'sqs', 'Amazon SQS', 'run events (+ DLQ)', c[4], r1, 'Cell', C.runQueue),
+      aws('alb', 'elb', 'Application\nLoad Balancer', undefined, c[0], r2, 'Cell', ['LoadBalancer']),
+      aws('control', 'ecs', 'Amazon ECS', 'control-plane', c[3], r2, 'Cell', C.controlPlane),
+      aws('approvalq', 'sqs', 'Amazon SQS', 'approval requests (+ DLQ)', c[4], r2, 'Cell', C.approvalQueue),
+      aws('events', 'eventbridge', 'Amazon EventBridge', 'run-events bus', c[5], r2, 'Cell', C.runEvents),
 
-      aws(
-        'sfn',
-        'stepfunctions',
-        'AWS Step Functions',
-        'state machine',
-        c[1],
-        r1,
-        'Tenant',
-        'workflow state machine',
-      ),
-      aws('gateway', 'agentcore', 'AgentCore Gateway', 'MCP endpoint', c[3], r1, 'Tenant', 'gateway'),
-      aws(
-        'policy',
-        'agentcore',
-        'Policy in AgentCore',
-        'engine, ENFORCE',
-        c[4],
-        r1,
-        'Tenant',
-        'policy engine',
-      ),
-      aws(
-        'identity',
-        'agentcore',
-        'AgentCore Identity',
-        'credentials',
-        c[5],
-        r1,
-        'Tenant',
-        'credential providers',
-      ),
+      aws('policy', 'agentcore', 'Policy in AgentCore', 'engine, ENFORCE', c[2], p1, 'Tenant', [
+        'test/PolicyEngine',
+        'test/Policy-*',
+      ]),
+      runtime('sfn', 'stepfunctions', 'AWS Step Functions', 'state machine', c[3], p1, STATE_MACHINE),
+      aws('gateway', 'agentcore', 'AgentCore Gateway', 'MCP endpoint', c[2], p2, 'Tenant', [
+        'test/Gateway',
+        'test/GatewayRole',
+        only('tms', 'test/TmsTarget'),
+      ]),
+      aws('host', 'agentcore', 'AgentCore Runtime', 'agent-host', c[3], p2, 'Tenant', [
+        'test/AgentHost',
+        'test/AgentHostEndpoint',
+      ]),
+      aws('identity', 'agentcore', 'AgentCore Identity', 'OAuth2 credentials', c[0], p3, 'Tenant', [
+        only('tms', 'test/TmsCredentials'),
+      ]),
+      aws('response', 'lambda', 'AWS Lambda', 'interceptor-response', c[1], p3, 'Tenant', [
+        'test/Interceptor-response',
+      ]),
+      aws('request', 'lambda', 'AWS Lambda', 'interceptor-request', c[3], p3, 'Tenant', [
+        'test/Interceptor-request',
+      ]),
 
-      aws('executor', 'lambda', 'AWS Lambda', 'executor', c[1], r2, 'Pool', 'executor'),
-      aws('request', 'lambda', 'AWS Lambda', 'interceptor-request', c[3], r2, 'Pool', 'interceptor-request'),
-      aws('ledger', 'dynamodb', 'Amazon DynamoDB', 'ledger', c[4], r2, 'Pool', 'ledger'),
-      aws(
-        'response',
-        'lambda',
-        'AWS Lambda',
-        'interceptor-response',
-        c[5],
-        r2,
-        'Pool',
-        'interceptor-response',
-      ),
+      aws('executor', 'lambda', 'AWS Lambda', 'executor', c[4], p1, 'Pool', [
+        'Executor-test',
+        'ExecutorAlias-test',
+      ]),
+      aws('models', 'bedrock', 'Amazon Bedrock', 'Claude models', c[4], p2, 'Pool', C.models),
+      aws('ledger', 'dynamodb', 'Amazon DynamoDB', 'ledger', c[4], p3, 'Pool', ['Ledger-test']),
+      aws('bucket', 's3', 'Amazon S3', 'decision records', c[5], p3, 'Pool', ['DataBucket']),
 
-      aws(
-        'models',
-        'bedrock',
-        'Amazon Bedrock',
-        'Claude Haiku, Sonnet',
-        c[0],
-        r3,
-        'Pool',
-        'inference profiles, guardrail',
-      ),
-      aws('host', 'agentcore', 'AgentCore Runtime', 'agent-host', c[1], r3, 'Pool', 'agent-host'),
-
-      aws('tms', 'apigateway', 'Amazon API Gateway', 'HTTP API', 1312, 320, 'Sandbox', 'sandbox-tms API'),
-      aws('tmsfn', 'lambda', 'AWS Lambda', 'sandbox-tms', 1312, 464, 'Sandbox', 'sandbox-tms'),
-      aws('tmsdb', 'aurora', 'Amazon Aurora', 'system of record', 1312, 608, 'Sandbox', 'sandbox database'),
+      aws('tms', 'apigateway', 'Amazon API Gateway', 'HTTP API', x0, p1, 'Sandbox', C.tmsApi),
+      aws('tmsfn', 'lambda', 'AWS Lambda', 'sandbox-tms', x0, p2, 'Sandbox', ['Service']),
+      aws('tmsdb', 'aurora', 'Amazon Aurora', 'system of record', x0, p3, 'Sandbox', ['Database']),
     ],
     edges: [
-      { from: 'carrier.r', to: 'alb.l', step: 1 },
+      { from: 'carrier.r', to: 'web.l', step: 1 },
+      { from: 'web.b', to: 'alb.t', steps: [1, 12] },
       { from: 'alb.r', to: 'control.l', steps: [1, 12] },
-      { from: 'control.b', to: 'sfn.t', steps: [2, 12], step: 2, calloutAt: [456, 328] },
-      { from: 'sfn.b-12', to: 'executor.t-12', step: 3, calloutOn: [0, 0.3] },
-      { from: 'sfn.b+12', to: 'executor.t+12', step: 13, dashed: true, calloutOn: [0, 0.72] },
-      { from: 'executor.b', to: 'host.t', step: 4 },
-      { from: 'host.l', to: 'models.r', step: 5 },
-      { from: 'executor.l+12', to: 'models.t', steps: [5] },
       {
-        from: 'host.r',
-        to: 'gateway.l+8',
+        from: 'control.t-16',
+        to: 'registry.b',
         via: [
-          [616, 792],
-          [616, 456],
+          [848, 240],
+          [c[2], 240],
         ],
-        step: 6,
-        calloutOn: [1, 0.3],
+        steps: [1],
       },
+      { from: 'control.b', to: 'sfn.t', step: 2, steps: [2, 12] },
+      { from: 'sfn.r-12', to: 'executor.l-12', step: 3, calloutOn: [0, 0.3] },
+      { from: 'sfn.r+12', to: 'executor.l+12', step: 13, dashed: true, calloutOn: [0, 0.7] },
       {
-        from: 'executor.r-8',
-        to: 'gateway.l-8',
+        from: 'executor.b',
+        to: 'host.t',
         via: [
-          [600, 616],
-          [600, 440],
+          [c[4], 592],
+          [c[3], 592],
+        ],
+        step: 4,
+      },
+      { from: 'host.r', to: 'models.l', step: 5 },
+      { from: 'executor.b+16', to: 'models.t+16', steps: [5] },
+      { from: 'host.l', to: 'gateway.r', step: 6 },
+      {
+        from: 'executor.b-16',
+        to: 'gateway.r',
+        via: [
+          [1024, 572],
+          [776, 572],
+          [776, p2 + 24],
         ],
         steps: [6],
       },
-      { from: 'gateway.r', to: 'policy.l', both: true, step: 7 },
-      { from: 'gateway.b', to: 'request.t', step: 8 },
-      { from: 'request.r', to: 'ledger.l', steps: [8] },
-      { from: 'gateway.t', to: 'tms.l', via: [[760, 344]], step: 9, calloutAt: [1000, 344] },
+      { from: 'gateway.t', to: 'policy.b', both: true, step: 7 },
       {
-        from: 'gateway.t+16',
-        to: 'identity.t',
+        from: 'gateway.b+16',
+        to: 'request.t',
         via: [
-          [776, 400],
-          [1064, 400],
+          [704, 728],
+          [c[3], 728],
         ],
-        steps: [9],
+        step: 8,
       },
+      { from: 'request.r', to: 'ledger.l', steps: [8] },
+      {
+        from: 'gateway.l',
+        to: 'tms.r',
+        via: [
+          [c[0], p2 + 24],
+          [c[0], p1 + 24],
+        ],
+        step: 9,
+      },
+      { from: 'gateway.l', to: 'identity.t', via: [[c[0], p2 + 24]], steps: [9] },
       { from: 'tms.b', to: 'tmsfn.t', steps: [9] },
       { from: 'tmsfn.b', to: 'tmsdb.t', steps: [9] },
-      { from: 'gateway.b+16', to: 'response.t', mid: 564, step: 10, calloutOn: [1, 0.6] },
-      { from: 'response.l', to: 'ledger.r', steps: [10] },
       {
-        from: 'executor.l-12',
-        to: 'control.b-20',
+        from: 'gateway.b-16',
+        to: 'response.t',
         via: [
-          [352, 612],
-          [352, 272],
-          [436, 272],
+          [672, 728],
+          [c[1], 728],
         ],
-        step: 11,
-        calloutOn: [1, 0.55],
+        step: 10,
       },
+      {
+        from: 'response.b',
+        to: 'ledger.b',
+        via: [
+          [c[1], 872],
+          [c[4], 872],
+        ],
+        steps: [10],
+      },
+      {
+        from: 'response.b',
+        to: 'bucket.b',
+        via: [
+          [c[1], 872],
+          [c[5], 872],
+        ],
+        steps: [10],
+      },
+      { from: 'executor.t', to: 'approvalq.b', step: 11, calloutAt: [c[4], 408] },
+      { from: 'approvalq.l', to: 'control.r', steps: [11] },
       {
         from: 'approver.r',
-        to: 'alb.b',
+        to: 'web.l',
+        via: [
+          [256, 272],
+          [256, r1 + 24],
+        ],
         step: 12,
-        calloutAt: [156, 272],
-        label: { text: 'web inbox', x: 252, y: 264 },
       },
-      { from: 'sfn.t+20', to: 'events.b', mid: 272, step: 14, calloutOn: [1] },
-      { from: 'events.l', to: 'projector.r', steps: [14] },
-      { from: 'projector.l', to: 'control.r', steps: [14] },
+      {
+        from: 'executor.t',
+        to: 'events.b',
+        via: [
+          [c[4], 432],
+          [c[5], 432],
+        ],
+        step: 14,
+      },
+      { from: 'events.t', to: 'runq.r', via: [[c[5], r1 + 24]], steps: [14] },
+      { from: 'runq.l', to: 'control.t+16', via: [[880, r1 + 24]], steps: [14] },
     ],
     steps: [
       {
         n: 1,
-        text: 'The carrier system posts a signed manifest. The control plane verifies it, checks rate and budget and records the run.',
+        text: 'The carrier posts a signed manifest to /hooks/* on CloudFront; the control plane verifies it, checks rate and budget and records the run.',
       },
       { n: 2, text: 'The control plane starts one Step Functions execution, named after the run id.' },
       {
@@ -527,7 +639,7 @@ function workflowRun() {
       },
       {
         n: 4,
-        text: 'For an agentic step the executor opens a session of the agent host with the signed run context.',
+        text: 'For an agentic step the executor signs the run context with its KMS key and opens a session of the agent host.',
       },
       {
         n: 5,
@@ -547,22 +659,28 @@ function workflowRun() {
       },
       {
         n: 9,
-        text: 'Allowed: the gateway adds the credential from AgentCore Identity and calls the tool in the system of record.',
+        text: 'Allowed: the gateway adds the credential from AgentCore Identity and calls the system of record.',
       },
-      { n: 10, text: 'The response interceptor commits the ledger entry and writes the decision record.' },
+      {
+        n: 10,
+        text: 'The response interceptor commits the ledger entry and writes the decision record.',
+      },
       {
         n: 11,
-        text: 'Blocked: the run waits on a task token while the executor asks the control plane for an approval of this exact action.',
+        text: 'Blocked: the run waits on a task token, and the executor queues an approval request for this exact action, which the web inbox lists.',
       },
       {
         n: 12,
-        text: 'Carla approves in the web inbox. The control plane signs a token bound to the action hash and resumes the run in the approved lane.',
+        text: 'Carla approves in the web inbox; the control plane signs a token bound to the action hash and resumes the run.',
       },
       {
         n: 13,
-        text: 'Lost response: the retry finds the key reserved and replays with the same idempotency key or reconciles by a read. The write is never repeated blind.',
+        text: 'Lost response: the retry finds the key reserved and replays it or reconciles by a read; the write is never repeated blind.',
       },
-      { n: 14, text: 'Run events reach the run projector through EventBridge and the projector queue.' },
+      {
+        n: 14,
+        text: "Run events go from the executor through EventBridge and the run-event queue to the control plane's run projector.",
+      },
     ],
   };
 }
@@ -584,8 +702,9 @@ function governance() {
     desc:
       'How a policy reaches enforcement. Our pack engineer drafts, verifies and replays policy variants with ' +
       "AWS Greenlight on a workstation; two people approve; the deployer enforces them at the tenant's " +
-      "gateway; decisions are monitored and feed the next round. A tenant's own rule is drafted from a " +
-      "sentence, validated, checked against the pack's ceiling, replayed, soaked in log-only mode and enforced.",
+      "gateway; the decision records are monitored and feed the next round. A tenant's own rule is drafted " +
+      "from a sentence, validated, checked against the pack's ceiling, replayed, soaked in log-only mode and " +
+      'enforced.',
     size: [1440, 960],
     groups: [
       group('workstation', 'server', 'Workstation', 8, 280 + dy, 384, 416),
@@ -613,8 +732,17 @@ function governance() {
         'Ontology',
         'approved, as Turtle',
         104,
-        rowB + 152,
+        rowB + 128,
         'exported ontology version',
+      ),
+      ext(
+        'sessions',
+        'documents',
+        'Recorded sessions',
+        'pack fixtures',
+        104,
+        rowP,
+        'policies/freight/fixtures/sessions in the pack project folder',
       ),
       ext('agent', 'sdk', 'Coding agent', 'drafts Dogwood', 288, rowB, 'coding agent on the workstation'),
       ext(
@@ -629,49 +757,28 @@ function governance() {
       ext('reviewer', 'user', 'Second reviewer', 'ours', 1376, rowA + 72, 'person on our side'),
       ext('owner', 'user', 'Business owner', 'tenant', 1376, rowB + 104, 'person of the tenant'),
 
-      aws('drafting', 'bedrock', 'Amazon Bedrock', 'drafting', k[1], rowA, 'Cell', 'drafting model access'),
-      aws('registry', 'aurora', 'Amazon Aurora', 'policy registry', k[2], rowA, 'Cell', 'registry'),
-      aws('control', 'ecs', 'Amazon ECS', 'control-plane', k[2], rowB, 'Cell', 'control-plane'),
+      aws('drafting', 'bedrock', 'Amazon Bedrock', 'drafting (task role)', k[1], rowA, 'Cell', ['TaskRole']),
+      aws('registry', 'aurora', 'Amazon Aurora', 'policy registry', k[2], rowA, 'Cell', ['Registry']),
+      aws('control', 'ecs', 'Amazon ECS', 'control-plane', k[2], rowB, 'Cell', C.controlPlane),
 
-      aws(
-        'calls',
-        'cloudwatch',
-        'Amazon CloudWatch',
-        'recorded calls',
-        k[0],
-        rowP,
-        'Pool',
-        'gateway and policy log groups',
-      ),
-      aws('gwtest', 'agentcore', 'AgentCore Gateway', 'test', k[1], rowP, 'Tenant', 'gateway (test)'),
-      aws(
-        'petest',
-        'agentcore',
-        'Policy engine',
-        'test: ENFORCE',
-        k[2],
-        rowP,
-        'Tenant',
-        'policy engine (test)',
-      ),
-      aws(
-        'peprod',
-        'agentcore',
-        'Policy engine',
-        'prod: soak first',
-        k[3],
-        rowP,
-        'Tenant',
-        'policy engine (prod)',
-      ),
-      aws('gwprod', 'agentcore', 'AgentCore Gateway', 'prod', k[4], rowP, 'Tenant', 'gateway (prod)'),
+      aws('calls', 's3', 'Amazon S3', 'decision records', k[0], rowP, 'Pool', ['DataBucket']),
+      aws('gwtest', 'agentcore', 'AgentCore Gateway', 'test', k[1], rowP, 'Tenant', ['test/Gateway']),
+      aws('petest', 'agentcore', 'Policy engine', 'test: ENFORCE', k[2], rowP, 'Tenant', [
+        'test/PolicyEngine',
+        'test/Policy-*',
+      ]),
+      aws('peprod', 'agentcore', 'Policy engine', 'prod: ENFORCE', k[3], rowP, 'Tenant', [
+        'prod/PolicyEngine',
+        'prod/Policy-*',
+      ]),
+      aws('gwprod', 'agentcore', 'AgentCore Gateway', 'prod', k[4], rowP, 'Tenant', ['prod/Gateway']),
     ],
     edges: [
       { from: 'procedures.r', to: 'agent.l', step: 1 },
       { from: 'ontology.r', to: 'agent.l+12', mid: 200, steps: [1] },
       { from: 'engineer.b', to: 'agent.t', step: 2 },
       { from: 'agent.b', to: 'greenlight.t', step: 3 },
-      { from: 'calls.l', to: 'greenlight.r', step: 4, calloutAt: [488, rowP + 24] },
+      { from: 'sessions.r', to: 'greenlight.l', step: 4 },
       { from: 'agent.r-12', to: 'control.l-12', step: 5, calloutAt: [488, rowB + 12] },
       {
         from: 'reviewer.l',
@@ -708,17 +815,8 @@ function governance() {
       },
       { from: 'control.t-16', to: 'drafting.b', step: 10, calloutOn: [1] },
       { from: 'control.b+20', to: 'petest.t+20', step: 11, calloutOn: [0, 0.7] },
-      { from: 'control.t', to: 'registry.b', step: 12 },
-      {
-        from: 'calls.t+16',
-        to: 'control.b-20',
-        via: [
-          [k[0] + 16, rowB + 128],
-          [k[2] - 20, rowB + 128],
-        ],
-        step: 13,
-        calloutOn: [1],
-      },
+      { from: 'control.t', to: 'registry.b', step: 12, calloutAt: [k[2], rowA + 158] },
+      { from: 'registry.b+16', to: 'control.t+16', step: 13, calloutAt: [k[2] + 16, rowA + 118] },
       { from: 'petest.r', to: 'peprod.l', step: 14 },
     ],
     steps: [
@@ -736,7 +834,7 @@ function governance() {
       },
       {
         n: 4,
-        text: 'Replay: Greenlight simulates the drafts against recorded gateway calls; every new denial is explained.',
+        text: "Replay: Greenlight simulates the drafts against recorded gateway sessions, today the pack's fixture sessions; every new denial is explained.",
       },
       {
         n: 5,
@@ -746,8 +844,11 @@ function governance() {
         n: 6,
         text: "Enforce: the deployer applies the tenant's selected variants to the policy engine at its gateway.",
       },
-      { n: 7, text: 'Monitor: allow, deny and log-only decisions and the recorded calls go to CloudWatch.' },
-      { n: 8, text: 'Refine: new recorded calls and decision metadata start the next draft.' },
+      {
+        n: 7,
+        text: "Monitor: the gateway's interceptors write a decision record for every allow and deny to the pool's data bucket.",
+      },
+      { n: 8, text: 'Refine: the decision records of new calls start the next draft.' },
       { n: 9, text: 'Custom rule: the business owner states a rule in one sentence and picks its tools.' },
       {
         n: 10,
@@ -759,11 +860,11 @@ function governance() {
       },
       {
         n: 12,
-        text: 'Bounded ceiling check: over generated inputs the candidate may allow nothing the pack\'s ceiling set denies. The label is "analysed", not "proven".',
+        text: 'Bounded ceiling check: over generated inputs the tenant\'s policies with the candidate may allow nothing the pack\'s ceiling denies. The label is "analysed", not "proven".',
       },
       {
         n: 13,
-        text: "Replay: the candidate set runs against the tenant's recorded calls and shows what would change.",
+        text: "Replay: the candidate set runs against the tenant's recorded sessions in the registry, or the pack's fixture sessions while it has none, and shows what would change.",
       },
       {
         n: 14,
@@ -791,27 +892,17 @@ function context() {
       'How company context is built and used. Documents and the system of record are connected to the ' +
       "tenant's test Agent Context in AWS Context. A domain expert reviews what the models propose. The " +
       'approved ontology version is uploaded to test, evaluated, and only then promoted to prod. Agents query ' +
-      'the graph over MCP under a persona role, and traces of runs come back as proposals.',
+      'the graph over MCP under a persona role, as does a person in the context explorer, and traces of runs ' +
+      'come back as proposals.',
     size: [1440, 960],
+    key: { x: 336, y: 872 },
     groups: [
-      group('company', 'corporate', 'Company systems', 8, 336 + dy, 288, 296, 'Sandbox'),
-      group('cloud', 'cloud', 'AWS Cloud', 336, 8 + dy, 984, 712),
-      group('region', 'region', 'Region', 344, 48 + dy, 968, 664, 'us-east-1'),
+      group('company', 'corporate', 'Company systems', 8, 336 + dy, 288, 296, 'Sandbox stack'),
+      group('cloud', 'cloud', 'AWS Cloud', 336, 8 + dy, 984, 744),
+      group('region', 'region', 'Region', 344, 48 + dy, 968, 696, 'us-east-1'),
       group('cell', 'account', 'Cell account', 352, 88 + dy, 952, 168, 'control plane'),
-      group('pool', 'account', 'Pool account', 352, 288 + dy, 952, 416),
-      group(
-        'slice',
-        'generic',
-        'Tenant slice: hanse',
-        400,
-        336 + dy,
-        888,
-        168,
-        'two graphs per tenant: test, prod',
-        {
-          subBelow: true,
-        },
-      ),
+      group('pool', 'account', 'Pool account', 352, 288 + dy, 952, 448),
+      group('slice', 'generic', 'Tenant slice: hanse', 544, 336 + dy, 744, 376),
     ],
     nodes: [
       ext('expert', 'user', 'Domain expert', 'reviews the ontology', 152, rowC, 'person of the tenant'),
@@ -824,53 +915,56 @@ function context() {
         rowS,
         'document source of the company',
       ),
-      aws(
-        'tms',
-        'aurora',
-        'Amazon Aurora',
-        'sandbox-tms data',
-        152,
-        rowS + 136,
-        'Sandbox',
-        'sandbox database',
-      ),
+      aws('tms', 'aurora', 'Amazon Aurora', 'sandbox-tms data', 152, rowS + 136, 'Sandbox', ['Database']),
 
-      aws('web', 'cloudfront', 'Amazon CloudFront', 'web: review queue', m[0], rowC, 'Web', 'web'),
-      aws('control', 'ecs', 'Amazon ECS', 'control-plane', m[1], rowC, 'Cell', 'control-plane'),
-      aws('registry', 'aurora', 'Amazon Aurora', 'ontology versions', m[2], rowC, 'Cell', 'registry'),
+      aws('web', 'cloudfront', 'Amazon CloudFront', 'web: review queue', m[0], rowC, 'Web', C.web),
+      aws('control', 'ecs', 'Amazon ECS', 'control-plane', m[1], rowC, 'Cell', C.controlPlane),
+      aws('registry', 'aurora', 'Amazon Aurora', 'ontology versions', m[2], rowC, 'Cell', ['Registry']),
 
-      aws('bucket', 's3', 'Amazon S3', 'documents prefix', m[0], rowS, 'Tenant', 'documents prefix'),
-      aws('ctxtest', 'ai', 'AWS Context', 'Agent Context (test)', m[1], rowS, 'Tenant', 'Agent Context test'),
-      aws('ctxprod', 'ai', 'AWS Context', 'Agent Context (prod)', m[2], rowS, 'Tenant', 'Agent Context prod'),
-      aws('persona', 'iam', 'AWS IAM', 'persona role', m[3], rowS, 'Tenant', 'persona roles'),
+      aws('bucket', 's3', 'Amazon S3', 'documents prefix', 464, rowS, 'Pool', ['DataBucket']),
+      runtime('ctxtest', 'ai', 'AWS Context', 'Agent Context (test)', m[1], rowS, AGENT_CONTEXT),
+      runtime('ctxprod', 'ai', 'AWS Context', 'Agent Context (prod)', m[2], rowS, AGENT_CONTEXT),
+      aws('persona', 'iam', 'AWS IAM', 'persona roles', m[3], rowS, 'Tenant', [
+        'Persona-svc-ocean-import',
+        'Persona-ops-restricted',
+      ]),
 
-      aws('executor', 'lambda', 'AWS Lambda', 'executor', m[2], rowH, 'Pool', 'executor'),
-      aws('host', 'agentcore', 'AgentCore Runtime', 'agent-host', m[3], rowH, 'Pool', 'agent-host'),
+      aws('executor', 'lambda', 'AWS Lambda', 'executor', 472, rowH, 'Pool', C.executor),
+      aws('host', 'agentcore', 'AgentCore Runtime', 'agent-host', m[3], rowH, 'Tenant', C.agentHost),
     ],
     edges: [
       { from: 'docs.r', to: 'bucket.l', step: 1 },
       { from: 'tms.r', to: 'ctxtest.b', steps: [1] },
       { from: 'bucket.r', to: 'ctxtest.l', step: 2 },
-      { from: 'ctxtest.t-12', to: 'control.b-12', step: 3, calloutOn: [0, 0.3] },
+      { from: 'ctxtest.t-12', to: 'control.b-12', step: 3, calloutAt: [m[1] - 12, 408] },
       { from: 'expert.r', to: 'web.l', step: 4 },
       { from: 'web.r', to: 'control.l', steps: [4] },
       { from: 'control.r', to: 'registry.l', step: 5 },
-      { from: 'control.b+12', to: 'ctxtest.t+12', step: 6, calloutOn: [0, 0.3] },
+      { from: 'control.b+12', to: 'ctxtest.t+12', step: 6, calloutAt: [m[1] + 12, 368] },
       { from: 'ctxtest.r', to: 'ctxprod.l', step: 7 },
       { from: 'host.t', to: 'persona.b', step: 8 },
+      {
+        from: 'control.t',
+        to: 'persona.t',
+        via: [
+          [m[1], rowC - 24],
+          [m[3], rowC - 24],
+        ],
+        steps: [8],
+      },
       {
         from: 'persona.l',
         to: 'ctxprod.r',
         steps: [8],
         label: { text: 'MCP, SigV4', x: 1076, y: rowS + 14 },
       },
-      { from: 'executor.r', to: 'host.l', steps: [8] },
-      { from: 'executor.t', to: 'ctxprod.b', step: 9 },
+      { from: 'executor.r+12', to: 'host.l+12', steps: [8] },
+      { from: 'executor.r-12', to: 'ctxprod.b', via: [[m[2], rowH + 12]], step: 9 },
     ],
     steps: [
       {
         n: 1,
-        text: "Connect: documents go to the tenant's S3 prefix and the system of record is connected as a structured source, to the test graph first.",
+        text: "Connect: documents go to the tenant's prefix in the pool's data bucket, and the system of record is connected as a structured source, to the test graph first.",
       },
       { n: 2, text: "Build: AWS Context builds the tenant's test context graph from the connected sources." },
       {
@@ -895,11 +989,11 @@ function context() {
       },
       {
         n: 8,
-        text: 'Query: the agent host assumes the persona role named in the signed run context and queries the graph over MCP. Agents cannot write to it.',
+        text: 'Query: the agent host assumes the persona role named in the signed run context and queries the graph over MCP; the control plane assumes a persona role when a person asks in the context explorer. Neither can write to the graph.',
       },
       {
         n: 9,
-        text: 'Feedback: after a run the executor sends its trace; AWS Context proposes learnings, which return to the review queue.',
+        text: 'Feedback: after a run the executor sends its trace under the tenant session; AWS Context proposes learnings, which return to the review queue.',
       },
     ],
   };
@@ -910,207 +1004,205 @@ function context() {
 // ---------------------------------------------------------------------------------------------------------
 
 function security() {
-  const s = [368, 520, 672, 824, 984, 1128];
-  const row1 = 208;
-  const row2 = 376;
-  const rowB = 592;
-  const rowA = 768;
+  const s = [352, 672, 824, 1016];
+  const rowP = 192;
+  const rowI = 344;
+  const h = [520, 680, 840, 1000, 1160];
+  const nw = 312;
+  const b1 = 560;
+  const b2 = 680;
+  const rowA = 832;
+  const xc = 1344;
   return {
     id: 'security',
     title: 'Security and multi-tenancy',
     subtitle: "Who each hop acts as, and what keeps one tenant out of another's slice.",
     desc:
       'Identity and isolation. Users sign in with Amazon Cognito and the registry enforces row-level security. ' +
-      'In the pool account, platform code works under a tenant-scoped session, calls the gateway with a lane ' +
-      'token, and only AgentCore Identity holds credentials for company systems. Signing keys are in AWS KMS, ' +
-      'secrets in AWS Secrets Manager, and the audit log is in an S3 bucket with Object Lock.',
+      'The load balancer and the registry sit in isolated subnets; the only way in is CloudFront. In the pool ' +
+      'account, platform code works under a tenant-scoped session, calls the gateway with a lane token, and ' +
+      'only AgentCore Identity holds credentials for company systems. Signing keys are in AWS KMS, secrets in ' +
+      'AWS Secrets Manager in the stack that owns them, and the audit record in an S3 bucket with Object Lock.',
     size: [1440, 960],
     groups: [
-      group('cloud', 'cloud', 'AWS Cloud', 184, 8, 1056, 912),
-      group('region', 'region', 'Region', 192, 48, 1040, 864, 'us-east-1'),
-      group('cell', 'account', 'Cell account', 200, 88, 1024, 392, 'control plane'),
-      group('vpc', 'vpc', 'VPC', 432, 128, 480, 192),
-      group('public', 'public', 'Public subnet', 440, 168, 160, 144),
-      group('private', 'private', 'Private subnet', 608, 168, 296, 144),
-      group('pool', 'account', 'Pool account', 200, 512, 1024, 392),
-      group('hanse', 'generic', 'Tenant slice: hanse', 440, 552, 456, 144),
-      group('northwind', 'generic', 'Tenant slice: northwind', 904, 552, 304, 144),
-      group('company', 'corporate', 'Company systems', 1256, 328, 176, 384),
+      group('cloud', 'cloud', 'AWS Cloud', 184, 8, 1056, 944),
+      group('region', 'region', 'Region', 192, 48, 1040, 896, 'us-east-1'),
+      group('cell', 'account', 'Cell account', 200, 88, 1024, 376, 'control plane'),
+      group('vpc', 'vpc', 'VPC', 440, 120, 472, 336, 'no NAT gateway'),
+      group('public', 'public', 'Public subnet', 448, 160, 456, 136),
+      group('isolated', 'private', 'Isolated subnet', 448, 304, 456, 144),
+      group('pool', 'account', 'Pool account', 200, 480, 1024, 456),
+      group('northwind', 'generic', 'Tenant slice', 216, 520, 200, 264, 'northwind'),
+      group('hanse', 'generic', 'Tenant slice', 432, 520, 648, 264, 'hanse'),
+      group('company', 'corporate', 'Company systems', 1248, 496, 184, 440, 'Sandbox stack', {
+        subBelow: true,
+      }),
     ],
     nodes: [
-      ext('user', 'user', 'Tenant user', 'Carla', 88, row1, 'person of the tenant'),
+      ext('user', 'user', 'Tenant user', 'Carla', 88, rowP, 'person of the tenant'),
 
-      aws('userpool', 'cognito', 'Amazon Cognito', 'users (MFA)', s[0], row1, 'Cell', 'users'),
-      aws(
-        'alb',
-        'elb',
-        'Application\nLoad Balancer',
-        undefined,
-        s[1],
-        row1,
-        'Cell',
-        'control-plane load balancer',
-      ),
-      aws('control', 'ecs', 'Amazon ECS', 'control-plane', s[2], row1, 'Cell', 'control-plane'),
-      aws('registry', 'aurora', 'Amazon Aurora', 'registry (RLS)', s[3], row1, 'Cell', 'registry'),
-      aws('audit', 's3', 'Amazon S3', 'audit (Object Lock)', s[0], row2, 'Cell', 'audit'),
-      aws(
-        'keys',
-        'kms',
-        'AWS KMS',
-        'run-context, approval-token',
-        s[2],
-        row2,
-        'Cell',
-        'run-context, approval-token',
-      ),
-      aws('secrets', 'secrets', 'AWS Secrets Manager', 'platform secrets', s[4], row2, 'Cell', 'secrets'),
+      aws('userpool', 'cognito', 'Amazon Cognito', 'users (MFA)', s[0], rowP, 'Cell', ['Users']),
+      aws('web', 'cloudfront', 'Amazon CloudFront', 'VPC origin', s[0], rowI, 'Web', C.web),
+      aws('control', 'ecs', 'Amazon ECS', 'control-plane tasks', s[1], rowP, 'Cell', C.controlPlane),
+      aws('alb', 'elb', 'Application\nLoad Balancer', undefined, s[1], rowI, 'Cell', ['LoadBalancer']),
+      aws('registry', 'aurora', 'Amazon Aurora', 'registry (RLS)', s[2], rowI, 'Cell', ['Registry']),
+      aws('keys', 'kms', 'AWS KMS', 'signing keys', s[3], rowP, 'Cell', [
+        'RunContextKey',
+        'ApprovalKey',
+        'ManifestKey',
+      ]),
+      aws('secrets', 'secrets', 'AWS Secrets Manager', 'registry credentials', s[3], rowI, 'Cell', [
+        'Registry/Secret',
+      ]),
+
+      aws('nwgateway', 'agentcore', 'AgentCore Gateway', 'own policy engine', nw, b1, 'Tenant', [
+        ...C.gateway,
+        ...C.policyEngine,
+      ]),
+      aws('nwlanes', 'cognito', 'Amazon Cognito', 'own lane pool', nw, b2, 'Tenant', ['LanePool']),
 
       aws(
-        'lanes',
-        'cognito',
-        'Amazon Cognito',
-        'lane clients',
-        s[1],
-        rowB,
+        'lanesecrets',
+        'secrets',
+        'AWS Secrets Manager',
+        'lane client secrets',
+        h[0],
+        b1,
         'Tenant',
-        'lane OAuth clients agent, step, approved',
+        C.laneSecrets,
       ),
-      aws(
-        'gateway',
-        'agentcore',
-        'AgentCore Gateway',
-        'MCP + Policy',
-        s[2],
-        rowB,
-        'Tenant',
-        'gateway and policy engine',
-      ),
-      aws(
-        'identity',
-        'agentcore',
-        'AgentCore Identity',
-        'outbound OAuth',
-        s[3],
-        rowB,
-        'Tenant',
-        'credential providers',
-      ),
-      aws(
-        'nwgateway',
-        'agentcore',
-        'AgentCore Gateway',
-        'own policy engine',
-        s[4],
-        rowB,
-        'Tenant',
-        'gateway and policy engine (northwind)',
-      ),
-      aws('nwcontext', 'ai', 'AWS Context', 'own graphs', s[5], rowB, 'Tenant', 'Agent Contexts (northwind)'),
+      aws('lanes', 'cognito', 'Amazon Cognito', 'lane pool', h[1], b1, 'Tenant', ['LanePool']),
+      aws('gateway', 'agentcore', 'AgentCore Gateway', 'MCP + Policy', h[2], b1, 'Tenant', [
+        ...C.gateway,
+        ...C.policyEngine,
+      ]),
+      aws('interceptor', 'lambda', 'AWS Lambda', 'interceptors', h[2], b2, 'Tenant', C.interceptors),
+      aws('identity', 'agentcore', 'AgentCore Identity', 'outbound OAuth', h[3], b2, 'Tenant', [
+        only('tms', '<env>/TmsCredentials'),
+      ]),
 
-      aws('session', 'iam', 'AWS IAM', 'tenant-scoped session', s[0], rowA, 'Pool', 'tenant data role'),
-      aws('executor', 'lambda', 'AWS Lambda', 'executor', s[1], rowA, 'Pool', 'executor'),
-      aws(
-        'interceptor',
-        'lambda',
-        'AWS Lambda',
-        'interceptors',
-        s[2],
-        rowA,
-        'Pool',
-        'interceptor-request, interceptor-response',
-      ),
-      aws('ledger', 'dynamodb', 'Amazon DynamoDB', 'ledger', s[3], rowA, 'Pool', 'ledger'),
+      aws('session', 'iam', 'AWS IAM', 'tenant-session role', nw, rowA, 'Pool', ['TenantSessionRole']),
+      aws('executor', 'lambda', 'AWS Lambda', 'executor', h[1], rowA, 'Pool', C.executor),
+      aws('ledger', 'dynamodb', 'Amazon DynamoDB', 'ledger', h[2], rowA, 'Pool', ['Ledger-<env>']),
+      aws('bucket', 's3', 'Amazon S3', 'audit (Object Lock)', h[3], rowA, 'Pool', ['DataBucket']),
+      aws('datakey', 'kms', 'AWS KMS', 'pool data key', h[4], rowA, 'Pool', ['DataKey']),
 
-      aws('tms', 'apigateway', 'Amazon API Gateway', 'sandbox-tms', 1344, 376, 'Sandbox', 'sandbox-tms API'),
-      aws('idp', 'cognito', 'Amazon Cognito', 'sandbox-idp', 1344, 592, 'Sandbox', 'sandbox-idp'),
+      aws('tms', 'apigateway', 'Amazon API Gateway', 'sandbox-tms', xc, b1, 'Sandbox', C.tmsApi),
+      aws('idp', 'cognito', 'Amazon Cognito', 'sandbox-idp', xc, b2, 'Sandbox', ['IdentityProvider']),
+      aws('clientsecrets', 'secrets', 'AWS Secrets Manager', 'client secrets', xc, rowA, 'Sandbox', [
+        'ClientSecret-hanse',
+        'ClientSecret-northwind',
+        'ClientSecret-admin',
+      ]),
     ],
     edges: [
-      { from: 'user.r', to: 'userpool.l', step: 1 },
+      { from: 'user.r', to: 'userpool.l', step: 1, calloutAt: [152, rowP + 24] },
+      { from: 'user.b', to: 'web.l', via: [[88, rowI + 24]], step: 2, calloutOn: [0] },
+      { from: 'web.r', to: 'alb.l', steps: [2] },
+      { from: 'alb.t-16', to: 'control.b-16', steps: [2] },
       {
-        from: 'user.b',
-        to: 'alb.b',
+        from: 'control.b+16',
+        to: 'registry.t',
         via: [
-          [88, 344],
-          [520, 344],
+          [s[1] + 16, 320],
+          [s[2], 320],
         ],
-        step: 2,
-        calloutOn: [1, 0.4],
+        steps: [2],
       },
-      { from: 'alb.r', to: 'control.l', steps: [2] },
-      { from: 'control.r', to: 'registry.l', steps: [2] },
-      { from: 'control.b', to: 'keys.t', step: 3, calloutOn: [0, 0.62] },
-      { from: 'control.b+16', to: 'secrets.t', mid: 344, step: 4, calloutOn: [1] },
-      { from: 'executor.l', to: 'session.r', step: 5 },
-      { from: 'executor.t', to: 'lanes.b', step: 6 },
+      { from: 'control.r', to: 'keys.l', step: 3, calloutAt: [960, rowP + 24] },
       {
-        from: 'executor.t+16',
-        to: 'gateway.b-12',
+        from: 'control.r',
+        to: 'secrets.l',
         via: [
-          [536, 728],
-          [660, 728],
+          [936, rowP + 24],
+          [936, rowI + 24],
+        ],
+        step: 4,
+        calloutOn: [1],
+      },
+      { from: 'executor.l', to: 'session.r', step: 5 },
+      { from: 'executor.t', to: 'lanes.b', steps: [6] },
+      {
+        from: 'executor.t',
+        to: 'lanesecrets.b',
+        via: [
+          [h[1], 808],
+          [h[0], 808],
+        ],
+        step: 6,
+        calloutOn: [1],
+      },
+      {
+        from: 'executor.r',
+        to: 'gateway.l',
+        via: [
+          [h[2] - 80, rowA + 24],
+          [h[2] - 80, b1 + 24],
         ],
         step: 7,
-        calloutOn: [1],
       },
-      { from: 'gateway.b+12', to: 'interceptor.t+12', step: 8 },
-      { from: 'interceptor.r', to: 'ledger.l', steps: [8] },
-      { from: 'gateway.r', to: 'identity.l', steps: [9] },
+      { from: 'gateway.b', to: 'interceptor.t', steps: [8] },
+      { from: 'interceptor.b', to: 'ledger.t', step: 8 },
+      { from: 'gateway.r', to: 'tms.l', steps: [9] },
       {
-        from: 'identity.t',
-        to: 'idp.l',
+        from: 'gateway.r',
+        to: 'identity.l',
         via: [
-          [824, 528],
-          [1276, 528],
-          [1276, 616],
-        ],
-        step: 9,
-        calloutOn: [1],
-      },
-      {
-        from: 'gateway.t',
-        to: 'tms.b',
-        via: [
-          [672, 496],
-          [1344, 496],
+          [h[2] + 96, b1 + 24],
+          [h[2] + 96, b2 + 24],
         ],
         steps: [9],
       },
-      { from: 'session.t', to: 'audit.b', step: 10 },
+      { from: 'identity.r', to: 'idp.l', step: 9 },
       {
-        from: 'executor.b',
-        to: 'northwind.b@1056',
+        from: 'identity.r+12',
+        to: 'clientsecrets.l',
         via: [
-          [520, 884],
-          [1056, 884],
+          [1208, b2 + 36],
+          [1208, rowA + 24],
         ],
+        steps: [9],
+      },
+      {
+        from: 'interceptor.b+24',
+        to: 'bucket.t',
+        via: [
+          [h[2] + 24, 808],
+          [h[3], 808],
+        ],
+        step: 10,
+        calloutOn: [1],
+      },
+      { from: 'bucket.r', to: 'datakey.l', steps: [10] },
+      {
+        from: 'session.t',
+        to: `northwind.b@${nw}`,
         step: 11,
         dashed: true,
-        calloutOn: [1],
-        label: { text: 'denied by IAM', x: 1068, y: 800, anchor: 'start' },
+        label: { text: 'denied by IAM', x: nw + 20, y: 812, anchor: 'start' },
       },
     ],
     steps: [
       { n: 1, text: 'Sign-in: a user signs in at the Amazon Cognito user pool, with MFA.' },
       {
         n: 2,
-        text: 'Every request carries the token. The control plane reloads the membership, and row-level security in the registry scopes each query to the tenant.',
+        text: 'Requests reach the internal load balancer in the isolated subnets only through CloudFront. Row-level security in the registry scopes each query to the tenant.',
       },
       {
         n: 3,
-        text: 'Signing keys: the control plane signs run contexts and approval tokens with asymmetric AWS KMS keys; the interceptors verify with the public keys.',
+        text: 'Signing keys in AWS KMS: the control plane signs approval tokens and release manifests, the executors sign run contexts; interceptors and agent host verify them.',
       },
       {
         n: 4,
-        text: 'Secrets of the platform are in AWS Secrets Manager, never in code, configuration or logs.',
+        text: 'Each secret is in Secrets Manager in the stack that owns it: registry credentials in the cell, lane client secrets in the tenant stack, identity-provider client secrets in the sandbox.',
       },
       {
         n: 5,
-        text: 'Tenant-scoped session: the executor, the interceptors and the agent host assume a role with the tenant tag that the deployer set, never one from a request.',
+        text: 'Tenant-scoped session: the executor and interceptors assume the tenant-session role with the tenant tag the deployer set, never one from a request; the agent host has its own role.',
       },
       {
         n: 6,
-        text: 'Lane token: the caller gets an OAuth client-credentials token for its lane: agent, step or approved.',
+        text: "Lane token: platform code reads its lane's client secret and gets an OAuth client-credentials token from the tenant's lane pool: agent, step or approved.",
       },
       {
         n: 7,
@@ -1118,19 +1210,19 @@ function security() {
       },
       {
         n: 8,
-        text: 'The interceptors verify the signed run context and the approval token, which is bound to the action hash and used once.',
+        text: 'The interceptors verify the signed run context and the approval token, which is bound to the action hash and used once, and keep the ledger.',
       },
       {
         n: 9,
-        text: "Outbound: AgentCore Identity gets a token from the company's identity provider, and only the gateway calls the system with it.",
+        text: "Outbound: AgentCore Identity reads the client secret and gets a token from the company's identity provider, and only the gateway calls the system with it.",
       },
       {
         n: 10,
-        text: 'Audit: hash-chained records are appended to the audit bucket, where Object Lock stops any change or deletion.',
+        text: 'Audit: decision records are written to the data bucket, encrypted with the pool data key, where Object Lock stops any change or deletion.',
       },
       {
         n: 11,
-        text: "Isolation: a session of one tenant cannot reach another tenant's gateway, policy engine, graphs or ledger partition.",
+        text: "Isolation: a session of one tenant cannot reach another tenant's gateway, lane pool, graphs or ledger partition.",
       },
     ],
   };

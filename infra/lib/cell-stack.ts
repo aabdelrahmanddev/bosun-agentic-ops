@@ -14,6 +14,8 @@ import {
   runEventBusName,
   runEventQueueName,
   type StageName,
+  type TenantId,
+  webhookSecretName,
 } from '@bosun/contracts';
 import { CfnOutput, Duration, Stack, type StackProps } from 'aws-cdk-lib';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
@@ -422,11 +424,27 @@ export class CellStack extends Stack {
         resources: [roleArn(poolAccount, `${resourcePrefix(stage)}-*-persona-*`)],
       }),
     );
+    taskRole.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'ManageWebhookSecrets',
+        // One signing secret per webhook endpoint, created when the endpoint is created (D-028). The control
+        // plane serves every tenant of the cell, so the pattern spans tenants; it never leaves this stage.
+        actions: [
+          'secretsmanager:CreateSecret',
+          'secretsmanager:TagResource',
+          'secretsmanager:GetSecretValue',
+          'secretsmanager:DeleteSecret',
+        ],
+        resources: [
+          `arn:aws:secretsmanager:${this.region}:${this.account}:secret:${webhookSecretName(stage, '*' as TenantId, '*')}`,
+        ],
+      }),
+    );
     for (const statement of bedrockModelStatements(this, config.models)) taskRole.addToPolicy(statement);
     acknowledge(
       taskRole,
       'AwsSolutions-IAM5',
-      `${MODEL_WILDCARD_REASON} Persona roles are created per tenant as ${resourcePrefix(stage)}-<tenant>-persona-<persona> in the pool account; the pattern stays within that account and stage, and each role's trust policy must also name this role.`,
+      `${MODEL_WILDCARD_REASON} Webhook signing secrets are created at run time as ${webhookSecretName(stage, '<tenant>' as TenantId, '<hook>')} in this account; the pattern stays within this stage. Persona roles are created per tenant as ${resourcePrefix(stage)}-<tenant>-persona-<persona> in the pool account; the pattern stays within that account and stage, and each role's trust policy must also name this role.`,
     );
 
     const serviceLogs = logGroup(this, 'ControlPlaneLogs', logGroupName(stage, 'control-plane'), settings);

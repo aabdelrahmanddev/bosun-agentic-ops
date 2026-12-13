@@ -1,9 +1,18 @@
-import { PROJECT_TAG_VALUE, STAGES, TAG_KEYS, TenantIdSchema } from '@bosun/contracts';
+import { ENVIRONMENTS, PROJECT_TAG_VALUE, STAGES, TAG_KEYS, TenantIdSchema } from '@bosun/contracts';
 import { Annotations, Match } from 'aws-cdk-lib/assertions';
 import { describe, expect, it } from 'vitest';
 import { stackOrder } from '../lib/app.ts';
 import { PLACEHOLDER_ACCOUNT, PLACEHOLDER_OWNER_EMAIL } from '../lib/config.ts';
-import { DEPLOY_INPUTS, placeholderStage, statements, synthesize, THREE_ACCOUNTS } from './helpers.ts';
+import { executorRoleName } from '../lib/names.ts';
+import {
+  DEPLOY_INPUTS,
+  placeholderStage,
+  render,
+  statements,
+  synthesize,
+  type TemplateJson,
+  THREE_ACCOUNTS,
+} from './helpers.ts';
 
 const TENANTS = ['hanse', 'northwind', 'studio'];
 
@@ -46,6 +55,24 @@ function tagsOf(value: unknown): Record<string, unknown> {
     );
   }
   return (value ?? {}) as Record<string, unknown>;
+}
+
+/**
+ * The names of the roles a policy is attached to (an inline policy of a role is the role itself); nothing for a
+ * role without a literal name, so such a policy never counts as one of a named role.
+ */
+function rolesOf(template: TemplateJson, source: string): string[] {
+  const holder = template.Resources[source];
+  const refs =
+    holder?.Type === 'AWS::IAM::Role'
+      ? [`<Ref:${source}>`]
+      : ([holder?.Properties?.Roles ?? []].flat() as unknown[]).map(render);
+  if (refs.length === 0) return ['<none>'];
+  return refs.map((ref) => {
+    const role = template.Resources[ref.replace(/^<Ref:(.*)>$/, '$1')];
+    const name = role?.Properties?.RoleName;
+    return typeof name === 'string' ? name : `<unnamed:${ref}>`;
+  });
 }
 
 /** Actions that have no resource type in IAM: AWS requires `Resource: "*"` for them. */
@@ -129,6 +156,35 @@ describe.each(STAGES)('stage %s', (stage) => {
           statement.actions
             .filter((action) => !NO_RESOURCE_LEVEL.some((allowed) => allowed.test(action)))
             .map((action) => `${statement.source}: ${action}`),
+        );
+      expect(offending).toEqual([]);
+    });
+
+    it('grants a Bedrock resource type as a whole only to the executors, for the profiles AWS names by ids', () => {
+      const stack = synth.stacks.all.find((candidate) => candidate.stackName === id);
+      const executors = ENVIRONMENTS.map((environment) => executorRoleName(stage, environment));
+      // A Bedrock ARN whose resource id is only "*": every resource of that type in that account and Region.
+      const wholeType = /^arn:aws:bedrock:[^:]*:[^:]*:[a-z-]+\/\*$/;
+      const offending = statements(template)
+        .filter((statement) => statement.kind === 'identity' && statement.effect === 'Allow')
+        .flatMap((statement) =>
+          statement.resources
+            .filter((resource) => wholeType.test(resource))
+            .filter(
+              (resource) =>
+                // The one exception: the pool's executors call each tenant environment's application
+                // inference profile, whose ARN carries an id AWS generates; so they name the type, in the
+                // stack's own account and Region, for the invoke actions only.
+                !(
+                  resource ===
+                    `arn:aws:bedrock:${stack?.region}:${stack?.account}:application-inference-profile/*` &&
+                  rolesOf(template, statement.source).every((role) => executors.includes(role)) &&
+                  statement.actions.every((action) =>
+                    ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'].includes(action),
+                  )
+                ),
+            )
+            .map((resource) => `${statement.source}: ${statement.actions.join(',')} on ${resource}`),
         );
       expect(offending).toEqual([]);
     });

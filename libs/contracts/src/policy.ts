@@ -276,6 +276,12 @@ export function recordedCallPrefix(tenantId: TenantId, environment: Environment,
   return `${payloadObjectPrefix(tenantId, environment, runId)}calls/`;
 }
 
+/**
+ * The `metric` field of the interceptor's log line for a call it could not record (D-035). A metric filter in the
+ * pool counts these lines, because a failed recording never denies the call and would otherwise go unseen.
+ */
+export const CALL_RECORDING_FAILED_METRIC = 'CallRecordingFailed';
+
 export function recordedCallKey(
   tenantId: TenantId,
   environment: Environment,

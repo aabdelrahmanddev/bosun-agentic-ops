@@ -19,6 +19,7 @@ import {
   laneOAuthScope,
   laneUserPoolName,
   ledgerTableName,
+  modelProfileName,
   personaRoleName,
   policyEngineName,
   resourcePrefix,
@@ -30,6 +31,7 @@ import {
   tenantParameterName,
 } from '@bosun/contracts';
 import { CfnOutput, Duration, SecretValue, Stack, type StackProps, Tags } from 'aws-cdk-lib';
+import * as bedrock from 'aws-cdk-lib/aws-bedrock';
 import * as agentcore from 'aws-cdk-lib/aws-bedrockagentcore';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as iam from 'aws-cdk-lib/aws-iam';
@@ -41,7 +43,12 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 import type { z } from 'zod';
 import type { SandboxConnection } from './config.ts';
-import { bedrockModelStatements, MODEL_WILDCARD_REASON } from './models.ts';
+import {
+  bedrockModelStatements,
+  MODEL_WILDCARD_REASON,
+  pinnedModelIds,
+  systemInferenceProfileArn,
+} from './models.ts';
 import {
   AGENT_RUNTIME_ENDPOINT,
   agentHostRoleName,
@@ -205,8 +212,8 @@ function slackOpenApiDocument(): Record<string, unknown> {
 
 /**
  * One tenant's slice of a pool account (§6.10): for each of its environments a gateway with its policy
- * engine, interceptors and targets, the agent host, and the lane clients; and for the tenant the lane user
- * pool and the persona roles.
+ * engine, interceptors and targets, the agent host, the lane clients, and an application inference profile
+ * per model; and for the tenant the lane user pool and the persona roles.
  *
  * Every role here is the tenant's own. Its policy names this tenant's resources by name; nothing in it is
  * a pattern that another tenant's name could match (the isolation tests check each statement).
@@ -347,8 +354,10 @@ export class TenantStack extends Stack {
               // Exactly one lane per client: `laneFromScopeClaim` refuses a token with two.
               scopes: [cognito.OAuthScope.resourceServer(resourceServer, laneScopes[lane])],
             },
-            // "Tokens live minutes" (§9.3). Callers cache a token for its lifetime.
-            accessTokenValidity: Duration.minutes(15),
+            // "Tokens live minutes" (§9.3). Twenty, because one token must outlive the longest agent session:
+            // a 900 s step plus the 60 s the executor adds to its run context, plus the host's 60 s margin.
+            // The host refuses a token that cannot last the session rather than lose it halfway.
+            accessTokenValidity: Duration.minutes(20),
             enableTokenRevocation: true,
           });
           const cfnClient = client.node.defaultChild;
@@ -575,10 +584,27 @@ export class TenantStack extends Stack {
         previous = created;
       }
 
+      // Application inference profiles: one per model of the stage, copying its cross-Region system profile
+      // and carrying this slice's tenant and environment tags, so that Bedrock's own usage of the tenant
+      // environment can be read per profile and cross-checked against the usage records (§5.3). The agent
+      // host and the executor call each model through its profile; the map goes to both.
+      const modelProfiles: Record<string, string> = {};
+      for (const modelId of pinnedModelIds(config.models)) {
+        const profile = new bedrock.CfnApplicationInferenceProfile(slice, `ModelProfile-${modelId}`, {
+          inferenceProfileName: modelProfileName(stage, tenantId, environment, modelId),
+          // Letters, digits, ":" and ".", each followed by at most one space, "_" or "-" (no "/" or ",").
+          description: `Model ${modelId} of tenant ${tenantId} in ${environment}. Bedrock usage per tenant.`,
+          modelSource: { copyFrom: systemInferenceProfileArn(this, modelId) },
+        });
+        modelProfiles[modelId] = profile.attrInferenceProfileArn;
+      }
+      const modelProfilesJson = this.toJsonString(modelProfiles);
+
       // Agent host.
       const agentHostRole = this.agentHostRole(slice, environment, runtimeName, props, {
         laneSecret: laneClients.agent.secret,
         personaRoles,
+        modelProfileArns: Object.values(modelProfiles),
       });
       const hostEnvironment: ComponentEnvironment<z.input<typeof AgentHostEnvSchema>> = {
         [AGENT_HOST_ENV.BOSUN_STAGE]: stage,
@@ -596,6 +622,7 @@ export class TenantStack extends Stack {
         // Every model call of the host is screened by the pool's guardrail, by its published version.
         [AGENT_HOST_ENV.GUARDRAIL_ID]: pool.guardrail.id,
         [AGENT_HOST_ENV.GUARDRAIL_VERSION]: pool.guardrail.version,
+        [AGENT_HOST_ENV.MODEL_PROFILES]: modelProfilesJson,
         // AGENT_CONTEXT_ARN is absent until the first graph build; the host then reads the
         // `agent-context-arn` parameter that the deployer writes.
       };
@@ -632,6 +659,7 @@ export class TenantStack extends Stack {
         'policy-engine-arn': engine.attrPolicyEngineArn,
         'lane-token-endpoint': tokenEndpoint,
         'agent-runtime-arn': runtime.attrAgentRuntimeArn,
+        'model-profiles': modelProfilesJson,
         // 'agent-context-arn' is written by the control plane's deployer when it builds the graph (D-011).
       };
       for (const [name, value] of Object.entries(parameters) as [TenantParameter, string][]) {
@@ -845,7 +873,12 @@ export class TenantStack extends Stack {
     environment: Environment,
     runtimeName: string,
     props: TenantStackProps,
-    own: { readonly laneSecret: secretsmanager.ISecret; readonly personaRoles: readonly iam.IRole[] },
+    own: {
+      readonly laneSecret: secretsmanager.ISecret;
+      readonly personaRoles: readonly iam.IRole[];
+      /** This tenant environment's application inference profiles, and no other. */
+      readonly modelProfileArns: readonly string[];
+    },
   ): iam.Role {
     const { config, tenantId, pool } = props;
     const stage = config.stage;
@@ -939,7 +972,9 @@ export class TenantStack extends Stack {
         ],
       }),
     );
-    for (const statement of bedrockModelStatements(this, config.models)) role.addToPolicy(statement);
+    for (const statement of bedrockModelStatements(this, config.models, own.modelProfileArns)) {
+      role.addToPolicy(statement);
+    }
     role.addToPolicy(
       new iam.PolicyStatement({
         sid: 'ApplyPoolGuardrail',

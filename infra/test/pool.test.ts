@@ -1,7 +1,21 @@
-import { ENVIRONMENTS, EXECUTOR_ENV, ExecutorEnvSchema, kmsAliases, TAG_KEYS } from '@bosun/contracts';
+import {
+  CALL_RECORDING_FAILED_METRIC,
+  ENVIRONMENTS,
+  EXECUTOR_ENV,
+  ExecutorEnvSchema,
+  kmsAliases,
+  TAG_KEYS,
+} from '@bosun/contracts';
 import { Match } from 'aws-cdk-lib/assertions';
 import { describe, expect, it } from 'vitest';
-import { placeholderStage, property, resourcesOfType, statements, statementsOfRole } from './helpers.ts';
+import {
+  placeholderStage,
+  property,
+  render,
+  resourcesOfType,
+  statements,
+  statementsOfRole,
+} from './helpers.ts';
 
 describe('Pool stack', () => {
   const synth = placeholderStage('dev');
@@ -143,14 +157,36 @@ describe('Pool stack', () => {
     template.resourceCountIs('AWS::Bedrock::GuardrailVersion', 1);
   });
 
-  it('has an application inference profile for each of the two pinned models', () => {
-    const sources = resourcesOfType(json, 'AWS::Bedrock::ApplicationInferenceProfile').map(
-      ([, profile]) => property<{ CopyFrom: string }>(profile, 'ModelSource').CopyFrom,
-    );
-    expect(sources.sort()).toEqual([
+  it('has no application inference profile: those are per tenant environment, in the tenant stacks', () => {
+    expect(resourcesOfType(json, 'AWS::Bedrock::ApplicationInferenceProfile')).toEqual([]);
+  });
+
+  it("lets the executor call the pinned models only through this account's profiles", () => {
+    const systemProfiles = [
       'arn:aws:bedrock:us-east-1:000000000000:inference-profile/us.anthropic.claude-haiku-5-5',
       'arn:aws:bedrock:us-east-1:000000000000:inference-profile/us.anthropic.claude-sonnet-5-5',
-    ]);
+    ];
+    const ownProfiles = 'arn:aws:bedrock:us-east-1:000000000000:application-inference-profile/*';
+    const invoke = statementsOfRole(json, 'bosun-dev-executor-test')
+      .concat(statementsOfRole(json, 'bosun-dev-executor-prod'))
+      .filter((statement) => statement.actions.some((action) => action.startsWith('bedrock:Invoke')));
+    expect(invoke.length).toBeGreaterThan(0);
+    for (const statement of invoke) {
+      expect([...statement.actions].sort()).toEqual([
+        'bedrock:InvokeModel',
+        'bedrock:InvokeModelWithResponseStream',
+      ]);
+      const resources = statement.resources.map(render);
+      if (resources.every((resource) => resource.includes(':foundation-model/'))) {
+        // The models themselves, only when the call names one of the profiles.
+        const through = [statement.conditions.ArnLike?.['bedrock:InferenceProfileArn'] ?? []]
+          .flat()
+          .map(render);
+        expect(through.sort()).toEqual([...systemProfiles, ownProfiles].sort());
+      } else {
+        expect(resources.sort()).toEqual([...systemProfiles, ownProfiles].sort());
+      }
+    }
   });
 
   it('creates the tenant-session role and the three roles of the control plane under their contract names', () => {
@@ -193,6 +229,25 @@ describe('Pool stack', () => {
         expect(names).toContain(`bosun-dev-pool-interceptor-error-rate-${tenant}-${environment}`);
       }
     }
+  });
+
+  it('counts the calls the interceptors could not record and alarms when replays lose many of them', () => {
+    template.hasResourceProperties('AWS::Logs::MetricFilter', {
+      LogGroupName: Match.anyValue(),
+      FilterPattern: `{ $.metric = "${CALL_RECORDING_FAILED_METRIC}" }`,
+      MetricTransformations: [
+        { MetricNamespace: 'Bosun/dev', MetricName: CALL_RECORDING_FAILED_METRIC, MetricValue: '1' },
+      ],
+    });
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      AlarmName: 'bosun-dev-pool-call-recording-failures',
+      Namespace: 'Bosun/dev',
+      MetricName: CALL_RECORDING_FAILED_METRIC,
+      Statistic: 'Sum',
+      Period: 900,
+      Threshold: 10,
+      AlarmActions: Match.anyValue(),
+    });
   });
 
   it('tags each table with its environment, which the session policy relies on by name', () => {

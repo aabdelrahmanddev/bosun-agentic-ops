@@ -1,4 +1,5 @@
 import {
+  CALL_RECORDING_FAILED_METRIC,
   type RecordedCallAnswer,
   RecordedCallAnswerSchema,
   RecordedCallObjectSchema,
@@ -25,7 +26,7 @@ import type { InterceptorDeps, ObjectAccess, TimeLeft } from './ports.ts';
  */
 
 /** The log field that a metric filter counts: one line per record that was not written. */
-export const RECORDING_FAILED_METRIC = 'CallRecordingFailed';
+export const RECORDING_FAILED_METRIC = CALL_RECORDING_FAILED_METRIC;
 
 /** The longest a recording may take; an S3 PutObject normally answers in tens of milliseconds. */
 export const RECORDING_BUDGET_MS = 400;

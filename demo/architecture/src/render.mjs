@@ -24,7 +24,28 @@ export const STYLE = {
   anchorGap: 4,
   arrowLength: 8,
   arrowHalfWidth: 3.5,
+  // The frame around the icon of an optional or run-time node. It sits on the anchor gap, so a connector
+  // ends on the frame.
+  frameGap: 4,
+  keySize: 14,
 };
+
+/**
+ * Node kinds that are drawn with a frame around the icon, and the line of the key that explains them.
+ * `optional`: deployed only when the owner configures it. `runtime`: created by the control plane's
+ * deployer while the platform runs, not by a stack.
+ */
+export const FRAMES = {
+  optional: { dash: '6 4', text: 'optional: deployed only when configured' },
+  runtime: { dash: '2 3', text: "run time: created by the control plane's deployer, not by a stack" },
+};
+
+function frameOf(node) {
+  if (node.optional && node.runtime) throw new Error(`Node "${node.id}" cannot be optional and run-time`);
+  if (node.optional) return 'optional';
+  if (node.runtime) return 'runtime';
+  return null;
+}
 
 /** Smallest text size the renderer draws, in diagram units (1 unit = 1 px at 1920x1080). */
 export const MIN_FONT_SIZE = Math.min(
@@ -33,6 +54,7 @@ export const MIN_FONT_SIZE = Math.min(
   STYLE.groupLabelSize,
   STYLE.edgeLabelSize,
   STYLE.calloutSize,
+  STYLE.keySize,
 );
 
 const GROUP_KINDS = {
@@ -94,7 +116,14 @@ function nodeGeometry(node) {
   const labelHeight = lines.length * STYLE.lineGap + (lines.length === 1 ? 6 : 8);
   const half = STYLE.icon / 2;
   const bottom = node.y + STYLE.icon + labelHeight;
-  const iconBox = { x1: node.x - half, y1: node.y, x2: node.x + half, y2: node.y + STYLE.icon };
+  const frame = frameOf(node);
+  const pad = frame ? STYLE.frameGap : 0;
+  const iconBox = {
+    x1: node.x - half - pad,
+    y1: node.y - pad,
+    x2: node.x + half + pad,
+    y2: node.y + STYLE.icon + pad,
+  };
   const labelBox = {
     x1: node.x - labelWidth / 2,
     y1: node.y + STYLE.icon,
@@ -104,6 +133,7 @@ function nodeGeometry(node) {
   return {
     id: node.id,
     lines,
+    frame,
     cx: node.x,
     top: node.y,
     cy: node.y + half,
@@ -111,11 +141,32 @@ function nodeGeometry(node) {
     boxes: [iconBox, labelBox],
     box: {
       x1: Math.min(iconBox.x1, labelBox.x1),
-      y1: node.y,
+      y1: iconBox.y1,
       x2: Math.max(iconBox.x2, labelBox.x2),
       y2: bottom,
     },
   };
+}
+
+/**
+ * The key of a view: one entry per frame kind its nodes use, in a row from `view.key` (top-left corner).
+ * Drawn inside the SVG so that an exported view keeps it.
+ */
+export function keyGeometry(view) {
+  const kinds = Object.keys(FRAMES).filter((kind) => view.nodes.some((node) => frameOf(node) === kind));
+  if (kinds.length === 0 || !view.key) return null;
+  const sample = 20;
+  const gap = 8;
+  const spacing = 24;
+  let x = view.key.x + 8;
+  const y = view.key.y + 8;
+  const entries = kinds.map((kind) => {
+    const entry = { kind, sample: { x, y, size: sample }, text: { x: x + sample + gap, y: y + 15 } };
+    x += sample + gap + textWidth(FRAMES[kind].text, STYLE.keySize) + spacing;
+    return entry;
+  });
+  const box = { x1: view.key.x, y1: view.key.y, x2: x - spacing + 8, y2: y + sample + 8 };
+  return { kinds, entries, box };
 }
 
 /**
@@ -375,7 +426,14 @@ export function renderView(view, iconRef) {
   out.push('<g class="nodes">');
   for (const node of view.nodes) {
     const geo = nodes.get(node.id);
-    out.push(`<g class="node" data-id="${esc(node.id)}">`);
+    const kindAttr = geo.frame ? ` data-kind="${geo.frame}"` : '';
+    out.push(`<g class="node" data-id="${esc(node.id)}"${kindAttr}>`);
+    if (geo.frame) {
+      const box = geo.boxes[0];
+      out.push(
+        `<rect class="frame" x="${box.x1}" y="${box.y1}" width="${box.x2 - box.x1}" height="${box.y2 - box.y1}" fill="none" stroke="${STYLE.ink}" stroke-width="${STYLE.lineWidth}" stroke-dasharray="${FRAMES[geo.frame].dash}"/>`,
+      );
+    }
     out.push(iconRef(node.icon, node.x - STYLE.icon / 2, node.y, STYLE.icon));
     geo.lines.forEach((line, i) => {
       const y = node.y + STYLE.icon + (i + 1) * STYLE.lineGap;
@@ -412,6 +470,25 @@ export function renderView(view, iconRef) {
     out.push('</g>');
   }
   out.push('</g>');
+
+  const key = keyGeometry(view);
+  if (key) {
+    const { box } = key;
+    out.push('<g class="key">');
+    out.push(
+      `<rect x="${box.x1}" y="${box.y1}" width="${box.x2 - box.x1}" height="${box.y2 - box.y1}" fill="#FFFFFF" stroke="#7D8998" stroke-width="1"/>`,
+    );
+    for (const entry of key.entries) {
+      const { x, y, size } = entry.sample;
+      out.push(
+        `<rect x="${x}" y="${y}" width="${size}" height="${size}" fill="none" stroke="${STYLE.ink}" stroke-width="${STYLE.lineWidth}" stroke-dasharray="${FRAMES[entry.kind].dash}"/>`,
+      );
+      out.push(
+        `<text x="${entry.text.x}" y="${entry.text.y}" ${textAttrs(STYLE.keySize, STYLE.ink)}>${esc(FRAMES[entry.kind].text)}</text>`,
+      );
+    }
+    out.push('</g>');
+  }
 
   return out.join('\n');
 }
@@ -528,6 +605,46 @@ export function lintView(view) {
       ];
       if (borders.some((border) => segmentHitsBox(border, labelBox, 0))) {
         problems.push(`border of group ${other.id} runs through the label of group ${group.id}`);
+      }
+    }
+  }
+
+  // The key: required when a node has a frame, and an obstacle like a node.
+  const framed = view.nodes.some((node) => frameOf(node) !== null);
+  const key = keyGeometry(view);
+  if (framed && !key) problems.push('view has optional or run-time nodes but no key');
+  if (!framed && view.key) problems.push('view has a key but no optional or run-time node');
+  if (key) {
+    const box = key.box;
+    if (box.x1 < 0 || box.y1 < 0 || box.x2 > width || box.y2 > height)
+      problems.push('the key leaves the canvas');
+    for (const geo of nodeList) {
+      if (hitsNode(geo, (nodeBox) => boxesOverlap(box, nodeBox, 6)))
+        problems.push(`the key overlaps node ${geo.id}`);
+    }
+    for (const group of view.groups) {
+      if (boxesOverlap(box, groupLabelBox(group), 4))
+        problems.push(`the key overlaps the label of group ${group.id}`);
+      const borders = [
+        { x1: group.x, y1: group.y, x2: group.x + group.w, y2: group.y },
+        { x1: group.x, y1: group.y + group.h, x2: group.x + group.w, y2: group.y + group.h },
+        { x1: group.x, y1: group.y, x2: group.x, y2: group.y + group.h },
+        { x1: group.x + group.w, y1: group.y, x2: group.x + group.w, y2: group.y + group.h },
+      ];
+      if (borders.some((border) => segmentHitsBox(border, box, 6))) {
+        problems.push(`the border of group ${group.id} runs through or near the key`);
+      }
+    }
+    for (const item of edges) {
+      if (item.segs.some((seg) => segmentHitsBox(seg, box, 4))) {
+        problems.push(`connector ${item.edge.from} -> ${item.edge.to} runs through the key`);
+      }
+      if (item.callout) {
+        const [cx, cy] = item.callout.at;
+        const r = STYLE.calloutRadius;
+        if (boxesOverlap(box, { x1: cx - r, y1: cy - r, x2: cx + r, y2: cy + r }, 2)) {
+          problems.push(`callout ${item.callout.step} overlaps the key`);
+        }
       }
     }
   }
