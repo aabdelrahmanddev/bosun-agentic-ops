@@ -79,3 +79,12 @@ available here, and installing a system toolchain was not something to do unatte
 **What was built around it.** The custom-policy path runs every step except the proof (draft, validate, replay,
 confirm) and labels the result "analysed", which is the fallback the design names for this case. The proof step
 is one interface with no implementation behind it; see `docs/BACKLOG.md`, item BL-01.
+
+## B-05 Docker is not installed (worked around, no action needed)
+
+**What was checked (2026-12-13).** `docker --version` → command not found.
+
+**What was built around it.** Images are built in AWS CodeBuild during `make deploy` (`docs/DECISIONS.md`, D-016),
+so a local Docker daemon is not needed to deploy. It is still useful for running the control plane image locally;
+that is optional.
+

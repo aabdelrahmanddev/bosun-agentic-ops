@@ -1,0 +1,72 @@
+.stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  padding: var(--s-1) var(--s-2);
+  border: var(--hair) solid currentcolor;
+  border-radius: var(--r-1);
+  font: var(--text-caption);
+  letter-spacing: var(--caption-tracking);
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--ink-soft);
+}
+
+.stamp__mark {
+  width: var(--dot);
+  height: var(--dot);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: var(--rule);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.stamp--allowed,
+.stamp--verified,
+.stamp--proven_per_call {
+  color: var(--allow);
+  background: var(--allow-wash);
+}
+
+.stamp--blocked {
+  color: var(--deny);
+  background: var(--deny-wash);
+}
+
+.stamp--waiting,
+.stamp--analysed,
+.stamp--tested {
+  color: var(--warn);
+  background: var(--warn-wash);
+}
+
+/* Allowed: the tick draws once. */
+.stamp__draw {
+  stroke-dasharray: 1;
+  animation: stamp-draw var(--t-settle) var(--ease) both;
+}
+
+/* Blocked: a short bar closes across; no shake. */
+.stamp__bar {
+  transform-origin: left center;
+  animation: stamp-close var(--t-step) var(--ease) both;
+}
+
+@keyframes stamp-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes stamp-close {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}

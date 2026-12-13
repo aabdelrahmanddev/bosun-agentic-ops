@@ -1,0 +1,107 @@
+.course__line {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+}
+
+.course__stop {
+  position: relative;
+}
+
+/* The segment that arrives at this waypoint from the previous one. */
+.course__stop::before {
+  content: "";
+  position: absolute;
+  inset-block-start: calc(var(--target) / 2);
+  inset-inline: -50% 50%;
+  border-block-start: var(--hair) solid var(--line-strong);
+  transition: border-color var(--t-settle);
+}
+
+.course__stop:first-child::before {
+  display: none;
+}
+
+.course__stop[data-travelled="true"]::before {
+  border-block-start: var(--rule) solid var(--accent);
+}
+
+.course__link {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: var(--s-1);
+  padding-block-end: var(--s-2);
+  border-radius: var(--r-1);
+  color: var(--ink-soft);
+  text-decoration: none;
+}
+
+.course__link:hover {
+  color: var(--accent);
+}
+
+.course__dot {
+  display: grid;
+  place-items: center;
+  width: var(--dot);
+  height: var(--dot);
+  margin-block: calc((var(--target) - var(--dot)) / 2);
+  border: var(--rule) solid var(--line-strong);
+  border-radius: var(--r-round);
+  background: var(--paper);
+  transition:
+    background var(--t-settle),
+    border-color var(--t-settle);
+}
+
+.course__dot svg {
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: var(--accent-ink);
+  stroke-width: var(--rule);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.course__stop[data-done="true"] .course__dot {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.course__stop[data-current="true"] .course__dot {
+  border-color: var(--accent);
+  outline: var(--rule) solid var(--accent);
+  outline-offset: var(--s-1);
+}
+
+.course__stop[data-current="true"] .course__link {
+  color: var(--ink);
+}
+
+/* Waiting on a person: the ring breathes. The only looping motion in the app. */
+.course__stop[data-waiting="true"] .course__dot {
+  outline: var(--rule) solid var(--warn);
+  outline-offset: var(--s-1);
+  animation: course-breathe var(--t-breath) ease-in-out infinite;
+}
+
+.course__label {
+  font: var(--text-caption);
+  letter-spacing: var(--caption-tracking);
+  text-transform: uppercase;
+}
+
+@keyframes course-breathe {
+  50% {
+    outline-offset: var(--s-2);
+    outline-color: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .course__stop[data-waiting="true"] .course__dot {
+    animation: none;
+  }
+}

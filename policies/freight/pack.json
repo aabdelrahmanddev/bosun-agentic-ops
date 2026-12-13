@@ -1,0 +1,304 @@
+{
+  "name": "freight-forwarding",
+  "version": "0.1.0",
+  "description": "Policies of the freight-forwarding pack for a tenant gateway: platform baseline, permits, selectable limits and the ceiling set.",
+  "placeholders": ["gatewayArn"],
+  "toolSchema": "tools.json",
+  "verification": {
+    "tool": "AWS Greenlight",
+    "status": "not_run",
+    "reportPath": "reports/greenlight-verification.json",
+    "blockedBy": "docs/BLOCKED.md B-03",
+    "note": "Greenlight has not been run on this pack. Until the report at reportPath exists, every policy is labelled \"tested\": it validates against the gateway schema and has allow and deny tests on the official Cedar and Dogwood evaluators. Nothing here is \"verified\"."
+  },
+  "policies": [
+    {
+      "id": "baseline_cancel_shipment",
+      "file": "baseline/cancel-shipment.cedar",
+      "kind": "baseline",
+      "language": "cedar",
+      "title": "No shipment cancellation",
+      "label": "tested",
+      "verification": {
+        "status": "not_run"
+      }
+    },
+    {
+      "id": "baseline_lane_required",
+      "file": "baseline/lane-required.cedar",
+      "kind": "baseline",
+      "language": "cedar",
+      "title": "Calls only on one of the three lanes",
+      "label": "tested",
+      "verification": {
+        "status": "not_run"
+      }
+    },
+    {
+      "id": "baseline_charge_per_call_cap",
+      "file": "baseline/charge-per-call-cap.cedar",
+      "kind": "baseline",
+      "language": "cedar",
+      "title": "Charges above EUR 1,000 need the approved lane",
+      "label": "tested",
+      "verification": {
+        "status": "not_run"
+      }
+    },
+    {
+      "id": "baseline_charge_absolute_cap",
+      "file": "baseline/charge-absolute-cap.cedar",
+      "kind": "baseline",
+      "language": "cedar",
+      "title": "No charge above EUR 10,000",
+      "label": "tested",
+      "verification": {
+        "status": "not_run"
+      }
+    },
+    {
+      "id": "baseline_charge_currency",
+      "file": "baseline/charge-currency.cedar",
+      "kind": "baseline",
+      "language": "cedar",
+      "title": "Charges in EUR or USD only",
+      "label": "tested",
+      "verification": {
+        "status": "not_run"
+      }
+    },
+    {
+      "id": "baseline_weight_change_cap",
+      "file": "baseline/weight-change-cap.cedar",
+      "kind": "baseline",
+      "language": "cedar",
+      "title": "No weight correction beyond 20 %",
+      "label": "tested",
+      "verification": {
+        "status": "not_run"
+      }
+    },
+    {
+      "id": "permit_reads",
+      "file": "permits/reads.cedar",
+      "kind": "permit",
+      "language": "cedar",
+      "title": "Reads on all three lanes",
+      "label": "tested",
+      "verification": {
+        "status": "not_run"
+      }
+    },
+    {
+      "id": "permit_create_exception",
+      "file": "permits/create-exception.cedar",
+      "kind": "permit",
+      "language": "cedar",
+      "title": "Exception records by agent and step",
+      "label": "tested",
+      "verification": {
+        "status": "not_run"
+      }
+    },
+    {
+      "id": "permit_correct_weight_step",
+      "file": "permits/correct-weight-step.cedar",
+      "kind": "permit",
+      "language": "cedar",
+      "title": "Weight correction within 10 % without approval",
+      "label": "tested",
+      "verification": {
+        "status": "not_run"
+      }
+    },
+    {
+      "id": "permit_correct_weight_approved",
+      "file": "permits/correct-weight-approved.cedar",
+      "kind": "permit",
+      "language": "cedar",
+      "title": "Weight correction up to 20 % with approval",
+      "label": "tested",
+      "verification": {
+        "status": "not_run"
+      }
+    },
+    {
+      "id": "permit_post_charge_step",
+      "file": "permits/post-charge-step.cedar",
+      "kind": "permit",
+      "language": "cedar",
+      "title": "Re-weigh fee up to EUR 250 per call",
+      "label": "tested",
+      "verification": {
+        "status": "not_run"
+      }
+    },
+    {
+      "id": "permit_post_charge_approved",
+      "file": "permits/post-charge-approved.cedar",
+      "kind": "permit",
+      "language": "cedar",
+      "title": "Charges up to EUR 10,000 with approval",
+      "label": "tested",
+      "verification": {
+        "status": "not_run"
+      }
+    },
+    {
+      "id": "permit_void_charge_step",
+      "file": "permits/void-charge-step.cedar",
+      "kind": "permit",
+      "language": "cedar",
+      "title": "Voiding a charge by a step",
+      "label": "tested",
+      "verification": {
+        "status": "not_run"
+      }
+    },
+    {
+      "id": "permit_slack_step",
+      "file": "permits/slack-step.cedar",
+      "kind": "permit",
+      "language": "cedar",
+      "title": "Slack summary by a step",
+      "label": "tested",
+      "verification": {
+        "status": "not_run"
+      }
+    },
+    {
+      "id": "permit_mail_step",
+      "file": "permits/mail-step.cedar",
+      "kind": "permit",
+      "language": "cedar",
+      "title": "E-mail to the coordinator by a step",
+      "label": "tested",
+      "verification": {
+        "status": "not_run"
+      }
+    },
+    {
+      "id": "variant_run_fee_limit_25000",
+      "file": "variants/run-fee-limit-25000.cedar",
+      "kind": "variant",
+      "language": "dogwood",
+      "title": "Fees up to EUR 250 per run",
+      "label": "tested",
+      "verification": {
+        "status": "not_run"
+      }
+    },
+    {
+      "id": "variant_run_fee_limit_50000",
+      "file": "variants/run-fee-limit-50000.cedar",
+      "kind": "variant",
+      "language": "dogwood",
+      "title": "Fees up to EUR 500 per run",
+      "label": "tested",
+      "verification": {
+        "status": "not_run"
+      }
+    },
+    {
+      "id": "variant_run_fee_limit_100000",
+      "file": "variants/run-fee-limit-100000.cedar",
+      "kind": "variant",
+      "language": "dogwood",
+      "title": "Fees up to EUR 1,000 per run",
+      "label": "tested",
+      "verification": {
+        "status": "not_run"
+      }
+    },
+    {
+      "id": "ceiling_reads",
+      "file": "ceiling/reads.cedar",
+      "kind": "ceiling",
+      "language": "cedar",
+      "title": "Ceiling: reads",
+      "label": "tested",
+      "verification": {
+        "status": "not_run"
+      }
+    },
+    {
+      "id": "ceiling_create_exception",
+      "file": "ceiling/create-exception.cedar",
+      "kind": "ceiling",
+      "language": "cedar",
+      "title": "Ceiling: exception records",
+      "label": "tested",
+      "verification": {
+        "status": "not_run"
+      }
+    },
+    {
+      "id": "ceiling_correct_weight",
+      "file": "ceiling/correct-weight.cedar",
+      "kind": "ceiling",
+      "language": "cedar",
+      "title": "Ceiling: weight corrections",
+      "label": "tested",
+      "verification": {
+        "status": "not_run"
+      }
+    },
+    {
+      "id": "ceiling_post_charge_unapproved",
+      "file": "ceiling/post-charge-unapproved.cedar",
+      "kind": "ceiling",
+      "language": "cedar",
+      "title": "Ceiling: charges without approval",
+      "label": "tested",
+      "verification": {
+        "status": "not_run"
+      }
+    },
+    {
+      "id": "ceiling_post_charge_approved",
+      "file": "ceiling/post-charge-approved.cedar",
+      "kind": "ceiling",
+      "language": "cedar",
+      "title": "Ceiling: charges with approval",
+      "label": "tested",
+      "verification": {
+        "status": "not_run"
+      }
+    },
+    {
+      "id": "ceiling_void_charge",
+      "file": "ceiling/void-charge.cedar",
+      "kind": "ceiling",
+      "language": "cedar",
+      "title": "Ceiling: voiding a charge",
+      "label": "tested",
+      "verification": {
+        "status": "not_run"
+      }
+    },
+    {
+      "id": "ceiling_notify",
+      "file": "ceiling/notify.cedar",
+      "kind": "ceiling",
+      "language": "cedar",
+      "title": "Ceiling: Slack and e-mail",
+      "label": "tested",
+      "verification": {
+        "status": "not_run"
+      }
+    }
+  ],
+  "variantGroups": [
+    {
+      "id": "run_fee_limit",
+      "title": "Re-weigh fees per run without approval",
+      "tool": "tms___postCharge",
+      "options": [
+        "variant_run_fee_limit_25000",
+        "variant_run_fee_limit_50000",
+        "variant_run_fee_limit_100000"
+      ],
+      "default": "variant_run_fee_limit_25000"
+    }
+  ]
+}

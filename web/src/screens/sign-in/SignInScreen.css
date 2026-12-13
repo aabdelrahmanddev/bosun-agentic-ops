@@ -1,0 +1,58 @@
+.signin {
+  display: grid;
+  place-items: center;
+  min-height: var(--viewport);
+  padding: var(--s-7);
+}
+
+.signin__panel {
+  display: grid;
+  gap: var(--s-5);
+  width: min(var(--reading), 100%);
+}
+
+.signin__title {
+  font: var(--text-display);
+}
+
+/* The course line as a promise of what is inside: six hollow waypoints on one line. */
+.signin__course {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  padding-block: var(--s-4);
+}
+
+.signin__course li {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: var(--s-2);
+  font: var(--text-caption);
+  letter-spacing: var(--caption-tracking);
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+.signin__course li::before {
+  content: "";
+  position: relative;
+  z-index: 1;
+  width: var(--dot);
+  height: var(--dot);
+  border: var(--rule) solid var(--line-strong);
+  border-radius: var(--r-round);
+  background: var(--paper);
+}
+
+.signin__course li::after {
+  content: "";
+  position: absolute;
+  inset-block-start: calc(var(--dot) / 2);
+  inset-inline: -50% 50%;
+  border-block-start: var(--hair) solid var(--line-strong);
+}
+
+.signin__course li:first-child::after {
+  display: none;
+}

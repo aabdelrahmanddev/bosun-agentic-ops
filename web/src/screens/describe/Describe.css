@@ -1,0 +1,29 @@
+.describe__picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-5);
+  border-block-end: var(--hair) solid var(--line);
+}
+
+.describe__pick {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target);
+  padding: 0;
+  border: 0;
+  border-block-end: var(--rule) solid transparent;
+  background: none;
+  color: var(--ink-soft);
+  font: var(--text-body-strong);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.describe__pick:hover {
+  color: var(--accent);
+}
+
+.describe__pick[aria-current="page"] {
+  border-block-end-color: var(--accent);
+  color: var(--ink);
+}

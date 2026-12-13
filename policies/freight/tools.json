@@ -1,0 +1,196 @@
+{
+  "tools": [
+    {
+      "name": "tms___getShipment",
+      "description": "Read one shipment with its containers.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": "string"
+          }
+        },
+        "required": ["reference"]
+      }
+    },
+    {
+      "name": "tms___listContainerEvents",
+      "description": "Read the weighing and gate events of one container.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": "string"
+          },
+          "containerNo": {
+            "type": "string"
+          }
+        },
+        "required": ["reference", "containerNo"]
+      }
+    },
+    {
+      "name": "tms___findChange",
+      "description": "Reconcile read: find a change by the client reference it was made with.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRef": {
+            "type": "string"
+          }
+        },
+        "required": ["clientRef"]
+      }
+    },
+    {
+      "name": "tms___createException",
+      "description": "Open an exception record on a shipment.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "clientRef": {
+            "type": "string"
+          }
+        },
+        "required": ["reference", "kind", "summary", "evidence", "clientRef"]
+      }
+    },
+    {
+      "name": "tms___correctWeight",
+      "description": "Replace the declared weight of a container, in whole kilograms.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": "string"
+          },
+          "containerNo": {
+            "type": "string"
+          },
+          "declaredKg": {
+            "type": "integer"
+          },
+          "correctedKg": {
+            "type": "integer"
+          },
+          "clientRef": {
+            "type": "string"
+          }
+        },
+        "required": ["reference", "containerNo", "declaredKg", "correctedKg", "clientRef"]
+      }
+    },
+    {
+      "name": "tms___postCharge",
+      "description": "Post a charge to a shipment, in integer minor units.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": "string"
+          },
+          "containerNo": {
+            "type": "string"
+          },
+          "chargeType": {
+            "type": "string",
+            "enum": ["REWEIGH_FEE", "DEMURRAGE", "HANDLING"]
+          },
+          "amountMinor": {
+            "type": "integer"
+          },
+          "currency": {
+            "type": "string",
+            "enum": ["EUR", "USD"]
+          },
+          "idempotencyKey": {
+            "type": "string"
+          }
+        },
+        "required": ["reference", "containerNo", "chargeType", "amountMinor", "currency", "idempotencyKey"]
+      }
+    },
+    {
+      "name": "tms___voidCharge",
+      "description": "Void a posted charge.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "chargeId": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "type": "string"
+          }
+        },
+        "required": ["chargeId", "reason", "idempotencyKey"]
+      }
+    },
+    {
+      "name": "tms___cancelShipment",
+      "description": "Cancel a shipment.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": ["reference", "reason"]
+      }
+    },
+    {
+      "name": "slack___postMessage",
+      "description": "Post a message to a channel.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": ["channel", "text"]
+      }
+    },
+    {
+      "name": "mail___sendEmail",
+      "description": "Send an e-mail.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          }
+        },
+        "required": ["to", "subject", "body"]
+      }
+    }
+  ]
+}

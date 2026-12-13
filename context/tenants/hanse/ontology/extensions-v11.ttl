@@ -1,0 +1,369 @@
+# Synthetic data: Hanse Freight and every company, person, document and figure named here are fictional and exist only for the Bosun demo.
+#
+# Hanse Freight, tenant extensions of the freight pack core, as approved in ontology version hf-ontology@11.
+# Version 11 is the state before the demo. Version 12 adds the increment described in expected-v12-increment.md.
+# Every element is built on the core (pack version 0.1.0), cites the document section it came from and names
+# the person who approved it. Nothing here changes a statement of the core.
+
+@prefix hf:   <https://bosun.example/tenants/hanse/ontology#> .
+@prefix ont:  <https://bosun.example/ontology/freight#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+
+<https://bosun.example/tenants/hanse/ontology>
+    a owl:Ontology ;
+    rdfs:label "Hanse Freight ontology extensions"@en ;
+    rdfs:comment "Extensions of tenant hanse to the freight pack core. Registered as hf-ontology, version 11."@en ;
+    owl:imports <https://bosun.example/ontology/freight> ;
+    owl:versionInfo "11" ;
+    ont:packVersion "0.1.0" .
+
+# ---------------------------------------------------------------------------------------------------------------
+# Customer tiers
+# ---------------------------------------------------------------------------------------------------------------
+
+hf:CustomerTier
+    a owl:Class ;
+    rdfs:label "Customer tier"@en ;
+    rdfs:comment "The commercial tier of a customer. It decides freight rates, payment terms and rebates. It does not change ancillary charges such as the re-weigh fee."@en ;
+    skos:altLabel "account tier"@en ;
+    ont:hasSource [
+        a ont:SourceReference ;
+        ont:sourceDocument "fee-schedule-2026.md" ;
+        ont:sourceSection "2.3" ;
+        ont:sourceSentence "The tier decides freight rates, payment terms and rebates, which are set in the customer terms."
+    ] ;
+    ont:reviewedBy "Carla, operations lead" ;
+    ont:reviewedOn "2026-03-09"^^xsd:date ;
+    ont:packVersion "0.1.0" .
+
+hf:TierStandard
+    a hf:CustomerTier ;
+    rdfs:label "Standard"@en ;
+    rdfs:comment "A customer without a signed customer terms document."@en ;
+    skos:notation "STANDARD" ;
+    ont:hasSource [
+        a ont:SourceReference ;
+        ont:sourceDocument "fee-schedule-2026.md" ;
+        ont:sourceSection "2.1" ;
+        ont:sourceSentence "Every customer without a signed customer terms document."
+    ] ;
+    ont:reviewedBy "Carla, operations lead" ;
+    ont:reviewedOn "2026-03-09"^^xsd:date ;
+    ont:packVersion "0.1.0" .
+
+hf:TierKeyAccount
+    a hf:CustomerTier ;
+    rdfs:label "Key Account"@en ;
+    rdfs:comment "A customer with a signed customer terms document and an agreed annual volume."@en ;
+    skos:notation "KEY_ACCOUNT" ;
+    ont:hasSource [
+        a ont:SourceReference ;
+        ont:sourceDocument "fee-schedule-2026.md" ;
+        ont:sourceSection "2.2" ;
+        ont:sourceSentence "A customer with a signed customer terms document and an agreed annual volume."
+    ] ;
+    ont:reviewedBy "Carla, operations lead" ;
+    ont:reviewedOn "2026-03-09"^^xsd:date ;
+    ont:packVersion "0.1.0" .
+
+hf:customerTier
+    a owl:ObjectProperty ;
+    rdfs:label "customer tier"@en ;
+    rdfs:comment "The tier of a consignee. Which tier a named customer has is a commercial fact and is read from the system of record, not stored here."@en ;
+    rdfs:domain ont:Consignee ;
+    rdfs:range hf:CustomerTier ;
+    ont:hasSource [
+        a ont:SourceReference ;
+        ont:sourceDocument "fee-schedule-2026.md" ;
+        ont:sourceSection "2"
+    ] ;
+    ont:reviewedBy "Carla, operations lead" ;
+    ont:reviewedOn "2026-03-09"^^xsd:date ;
+    ont:packVersion "0.1.0" .
+
+# ---------------------------------------------------------------------------------------------------------------
+# Where exceptions are announced
+# ---------------------------------------------------------------------------------------------------------------
+
+hf:SlackChannel
+    a owl:Class ;
+    rdfs:label "Slack channel"@en ;
+    rdfs:comment "A channel of the company's Slack workspace to which a workflow may post."@en ;
+    ont:mapsToToolField "slack___postMessage.channel" ;
+    ont:hasSource [
+        a ont:SourceReference ;
+        ont:sourceDocument "carrier-manifest-discrepancy-procedure.md" ;
+        ont:sourceSection "8.2"
+    ] ;
+    ont:reviewedBy "Carla, operations lead" ;
+    ont:reviewedOn "2026-03-09"^^xsd:date ;
+    ont:packVersion "0.1.0" .
+
+hf:channelName
+    a owl:DatatypeProperty ;
+    rdfs:label "channel name"@en ;
+    rdfs:comment "Name of the Slack channel, with its leading hash."@en ;
+    rdfs:domain hf:SlackChannel ;
+    rdfs:range xsd:string ;
+    ont:mapsToToolField "slack___postMessage.channel" ;
+    ont:hasSource [
+        a ont:SourceReference ;
+        ont:sourceDocument "carrier-manifest-discrepancy-procedure.md" ;
+        ont:sourceSection "8.2"
+    ] ;
+    ont:reviewedBy "Carla, operations lead" ;
+    ont:reviewedOn "2026-03-09"^^xsd:date ;
+    ont:packVersion "0.1.0" .
+
+hf:OpsExceptionsChannel
+    a hf:SlackChannel ;
+    rdfs:label "Operations exceptions channel"@en ;
+    rdfs:comment "The channel to which a summary of every completed discrepancy case is posted."@en ;
+    hf:channelName "#ops-exceptions" ;
+    ont:hasSource [
+        a ont:SourceReference ;
+        ont:sourceDocument "carrier-manifest-discrepancy-procedure.md" ;
+        ont:sourceSection "8.2" ;
+        ont:sourceSentence "A summary of the case is posted to the operations channel for exceptions, `#ops-exceptions`, in the company's Slack workspace."
+    ] ;
+    ont:reviewedBy "Carla, operations lead" ;
+    ont:reviewedOn "2026-03-09"^^xsd:date ;
+    ont:packVersion "0.1.0" .
+
+hf:announcedIn
+    a owl:ObjectProperty ;
+    rdfs:label "announced in"@en ;
+    rdfs:comment "The Slack channel in which exception records are announced when the case is complete."@en ;
+    rdfs:domain ont:ExceptionRecord ;
+    rdfs:range hf:SlackChannel ;
+    ont:hasSource [
+        a ont:SourceReference ;
+        ont:sourceDocument "carrier-manifest-discrepancy-procedure.md" ;
+        ont:sourceSection "8.2"
+    ] ;
+    ont:reviewedBy "Carla, operations lead" ;
+    ont:reviewedOn "2026-03-09"^^xsd:date ;
+    ont:packVersion "0.1.0" .
+
+# ---------------------------------------------------------------------------------------------------------------
+# Approver roles and their limits
+# ---------------------------------------------------------------------------------------------------------------
+
+hf:ApproverRole
+    a owl:Class ;
+    rdfs:label "Approver role"@en ;
+    rdfs:comment "A role whose holder may approve an action up to a limit per action. The role name a Workflow Spec uses is in skos:notation."@en ;
+    ont:hasSource [
+        a ont:SourceReference ;
+        ont:sourceDocument "approval-matrix.md" ;
+        ont:sourceSection "3.3"
+    ] ;
+    ont:reviewedBy "Carla, operations lead" ;
+    ont:reviewedOn "2026-06-15"^^xsd:date ;
+    ont:packVersion "0.1.0" .
+
+hf:approvalLimitMinor
+    a owl:DatatypeProperty ;
+    rdfs:label "approval limit (minor units)"@en ;
+    rdfs:comment "The highest amount of a single action the role may approve, in euro cents."@en ;
+    rdfs:domain hf:ApproverRole ;
+    rdfs:range xsd:integer ;
+    ont:hasSource [
+        a ont:SourceReference ;
+        ont:sourceDocument "approval-matrix.md" ;
+        ont:sourceSection "2.1"
+    ] ;
+    ont:reviewedBy "Carla, operations lead" ;
+    ont:reviewedOn "2026-06-15"^^xsd:date ;
+    ont:packVersion "0.1.0" .
+
+hf:escalatesTo
+    a owl:ObjectProperty ;
+    rdfs:label "escalates to"@en ;
+    rdfs:comment "The role a request goes to when it is not decided in time or exceeds the limit."@en ;
+    rdfs:domain hf:ApproverRole ;
+    rdfs:range hf:ApproverRole ;
+    ont:hasSource [
+        a ont:SourceReference ;
+        ont:sourceDocument "approval-matrix.md" ;
+        ont:sourceSection "4.1" ;
+        ont:sourceSentence "A request for approval that is not decided within 24 hours is escalated to the next level."
+    ] ;
+    ont:reviewedBy "Carla, operations lead" ;
+    ont:reviewedOn "2026-06-15"^^xsd:date ;
+    ont:packVersion "0.1.0" .
+
+hf:OpsApprover
+    a hf:ApproverRole ;
+    rdfs:label "Operations lead"@en ;
+    rdfs:comment "Approves up to EUR 1,000 per action, and weight corrections above 10 %. Held by Carla."@en ;
+    skos:notation "ops-approver" ;
+    hf:approvalLimitMinor 100000 ;
+    hf:escalatesTo hf:FinanceApprover ;
+    ont:hasSource [
+        a ont:SourceReference ;
+        ont:sourceDocument "approval-matrix.md" ;
+        ont:sourceSection "3.3"
+    ] ;
+    ont:reviewedBy "Carla, operations lead" ;
+    ont:reviewedOn "2026-06-15"^^xsd:date ;
+    ont:packVersion "0.1.0" .
+
+hf:FinanceApprover
+    a hf:ApproverRole ;
+    rdfs:label "Finance approver"@en ;
+    rdfs:comment "Approves above EUR 1,000 and up to EUR 10,000 per action. Held by Sam, finance and compliance lead."@en ;
+    skos:notation "finance-approver" ;
+    hf:approvalLimitMinor 1000000 ;
+    ont:hasSource [
+        a ont:SourceReference ;
+        ont:sourceDocument "approval-matrix.md" ;
+        ont:sourceSection "3.3"
+    ] ;
+    ont:reviewedBy "Carla, operations lead" ;
+    ont:reviewedOn "2026-06-15"^^xsd:date ;
+    ont:packVersion "0.1.0" .
+
+# ---------------------------------------------------------------------------------------------------------------
+# The company's documents, as instances of the core class Procedure
+#
+# The customer terms of Baltic Timber are of sensitivity "commercial" and are not connected to the context
+# graph (see ../sources.json), so they have no element here.
+# ---------------------------------------------------------------------------------------------------------------
+
+hf:ManifestDiscrepancyProcedure
+    a ont:Procedure ;
+    rdfs:label "Carrier manifest discrepancy handling (OPS-PR-014)"@en ;
+    rdfs:comment "The written procedure of the ocean freight desk for manifests that do not match the booking."@en ;
+    ont:documentPath "carrier-manifest-discrepancy-procedure.md" ;
+    ont:documentVersion "3.0" ;
+    ont:definesRule ont:WeightToleranceRule , ont:Iso6346CheckDigit , ont:ReweighFeeRule , ont:WeightCorrectionLimitRule ;
+    ont:hasSource [
+        a ont:SourceReference ;
+        ont:sourceDocument "carrier-manifest-discrepancy-procedure.md" ;
+        ont:sourceSection "1"
+    ] ;
+    ont:reviewedBy "Carla, operations lead" ;
+    ont:reviewedOn "2026-03-09"^^xsd:date ;
+    ont:packVersion "0.1.0" .
+
+hf:ReweighFeePolicyV1
+    a ont:Procedure ;
+    rdfs:label "Re-weigh fee policy, version 1.0 (FIN-PO-007)"@en ;
+    rdfs:comment "The policy under which the re-weigh fee is passed on to the customer. It refers to the procedure for the condition and to the fee schedule for the amount."@en ;
+    ont:documentPath "reweigh-fee-policy-v1.md" ;
+    ont:documentVersion "1.0" ;
+    ont:definesRule ont:ReweighFeeRule ;
+    ont:hasSource [
+        a ont:SourceReference ;
+        ont:sourceDocument "reweigh-fee-policy-v1.md" ;
+        ont:sourceSection "2"
+    ] ;
+    ont:reviewedBy "Carla, operations lead" ;
+    ont:reviewedOn "2026-03-09"^^xsd:date ;
+    ont:packVersion "0.1.0" .
+
+hf:FeeSchedule2026
+    a ont:Procedure ;
+    rdfs:label "Fee schedule 2026 (FIN-FS-2026)"@en ;
+    rdfs:comment "The ancillary charges billed in 2026, including item A-07, the re-weigh fee."@en ;
+    ont:documentPath "fee-schedule-2026.md" ;
+    ont:documentVersion "1.0" ;
+    ont:definesRule ont:ReweighFeeRule ;
+    ont:hasSource [
+        a ont:SourceReference ;
+        ont:sourceDocument "fee-schedule-2026.md" ;
+        ont:sourceSection "3"
+    ] ;
+    ont:reviewedBy "Carla, operations lead" ;
+    ont:reviewedOn "2026-03-09"^^xsd:date ;
+    ont:packVersion "0.1.0" .
+
+hf:ApprovalMatrix
+    a ont:Procedure ;
+    rdfs:label "Approval matrix (FIN-AM-003)"@en ;
+    rdfs:comment "Who may approve an action on a shipment, and up to what amount."@en ;
+    ont:documentPath "approval-matrix.md" ;
+    ont:documentVersion "2.1" ;
+    ont:definesRule ont:WeightCorrectionLimitRule ;
+    ont:hasSource [
+        a ont:SourceReference ;
+        ont:sourceDocument "approval-matrix.md" ;
+        ont:sourceSection "3"
+    ] ;
+    ont:reviewedBy "Carla, operations lead" ;
+    ont:reviewedOn "2026-06-15"^^xsd:date ;
+    ont:packVersion "0.1.0" .
+
+hf:NordicLinesAgreement
+    a ont:Procedure ;
+    rdfs:label "Service agreement with Nordic Lines, operations extract (CT-NL-2026)"@en ;
+    rdfs:comment "The clauses of the carrier contract the desk works with: manifest content, weighing and the status of remarks."@en ;
+    ont:documentPath "carrier-contract-nordic-lines.md" ;
+    ont:documentVersion "1.0" ;
+    ont:hasSource [
+        a ont:SourceReference ;
+        ont:sourceDocument "carrier-contract-nordic-lines.md" ;
+        ont:sourceSection "1"
+    ] ;
+    ont:reviewedBy "Carla, operations lead" ;
+    ont:reviewedOn "2026-03-09"^^xsd:date ;
+    ont:packVersion "0.1.0" .
+
+# ---------------------------------------------------------------------------------------------------------------
+# The contract carrier
+# ---------------------------------------------------------------------------------------------------------------
+
+hf:contractedUnder
+    a owl:ObjectProperty ;
+    rdfs:label "contracted under"@en ;
+    rdfs:comment "The agreement under which a carrier carries the company's containers."@en ;
+    rdfs:domain ont:Carrier ;
+    rdfs:range ont:Procedure ;
+    ont:hasSource [
+        a ont:SourceReference ;
+        ont:sourceDocument "carrier-contract-nordic-lines.md" ;
+        ont:sourceSection "1.1"
+    ] ;
+    ont:reviewedBy "Carla, operations lead" ;
+    ont:reviewedOn "2026-03-09"^^xsd:date ;
+    ont:packVersion "0.1.0" .
+
+hf:NordicLines
+    a ont:Carrier ;
+    rdfs:label "Nordic Lines"@en ;
+    rdfs:comment "Contract carrier for containers between ports of the Baltic Sea and Hamburg. Carrier code NRDL."@en ;
+    skos:notation "NRDL" ;
+    hf:contractedUnder hf:NordicLinesAgreement ;
+    ont:hasSource [
+        a ont:SourceReference ;
+        ont:sourceDocument "carrier-contract-nordic-lines.md" ;
+        ont:sourceSection "1.1" ;
+        ont:sourceSentence "The agreement is between Hanse Freight (\"the forwarder\") and Nordic Lines (\"the carrier\", carrier code NRDL)."
+    ] ;
+    ont:reviewedBy "Carla, operations lead" ;
+    ont:reviewedOn "2026-03-09"^^xsd:date ;
+    ont:packVersion "0.1.0" .
+
+# ---------------------------------------------------------------------------------------------------------------
+# Synonyms the desk uses for core entities
+#
+# The only statements a tenant may make about a core element are additional labels. They add words; they do not
+# change what the element means.
+# ---------------------------------------------------------------------------------------------------------------
+
+ont:ReweighFee
+    skos:altLabel "item A-07"@en , "Verwiegegebühr"@de , "Nachverwiegung"@de .
+
+ont:WeighbridgeReading
+    skos:altLabel "Wiegeschein"@de , "Wiegenote"@de .
+
+ont:CarrierManifest
+    skos:altLabel "Ladungsmanifest"@de .
+
+ont:Shipment
+    skos:altLabel "Sendung"@de , "HF reference"@en .

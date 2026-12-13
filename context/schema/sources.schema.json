@@ -1,0 +1,294 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bosun.example/schema/context/sources.schema.json",
+  "title": "Tenant context sources",
+  "description": "Declarative configuration of one tenant's context sources, read by the deployer. It names what is connected to the tenant's Agent Contexts in each environment, how sensitive each document and column is, and what each persona may read. It holds no ARN, Region, account id or secret: named references are resolved from the stage configuration.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "description",
+    "tenant",
+    "pack",
+    "baseSensitivity",
+    "ontology",
+    "environments",
+    "documentSource",
+    "structuredSource",
+    "personas"
+  ],
+  "properties": {
+    "$schema": { "type": "string" },
+    "schemaVersion": { "const": 1 },
+    "description": { "type": "string", "minLength": 1 },
+    "synthetic": {
+      "type": "boolean",
+      "description": "True when every document and dataset named here is made up."
+    },
+    "tenant": { "$ref": "#/$defs/slug" },
+    "pack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version"],
+      "properties": {
+        "name": { "$ref": "#/$defs/slug" },
+        "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" }
+      }
+    },
+    "baseSensitivity": {
+      "$ref": "#/$defs/sensitivity",
+      "description": "The sensitivity every persona of the tenant may read. A document above it is never connected to the context graph, because filtering documents per caller is not verified for IAM roles (design 6.7)."
+    },
+    "ontology": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "core", "extensions"],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/slug",
+          "description": "Name under which the tenant's ontology is registered, as in hf-ontology@12."
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The approved version this configuration starts from."
+        },
+        "core": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Repository path of the pack's core ontology."
+        },
+        "extensions": {
+          "type": ["string", "null"],
+          "description": "Repository path of the tenant's approved extensions, or null for a tenant that has none."
+        }
+      }
+    },
+    "environments": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["test", "prod"],
+      "properties": {
+        "test": { "$ref": "#/$defs/environment" },
+        "prod": { "$ref": "#/$defs/environment" }
+      }
+    },
+    "documentSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "localPath", "files"],
+      "properties": {
+        "id": { "$ref": "#/$defs/slug" },
+        "kind": { "const": "s3-knowledge-base" },
+        "localPath": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Folder holding the files, relative to this configuration file."
+        },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/documentFile" }
+        }
+      }
+    },
+    "structuredSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "system", "dataset", "rowFilter", "tables"],
+      "properties": {
+        "id": { "$ref": "#/$defs/slug" },
+        "kind": { "const": "glue-catalog" },
+        "system": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The system of record the tables belong to."
+        },
+        "dataset": {
+          "$ref": "#/$defs/slug",
+          "description": "The tenant's dataset in the system of record. The tables are shared between datasets and every row carries its dataset."
+        },
+        "rowFilter": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["column", "equals"],
+          "description": "The row filter the deployer puts on every catalogued table for every persona. `equals` must be the value of `dataset`; the deployer refuses the file otherwise.",
+          "properties": {
+            "column": { "$ref": "#/$defs/identifier" },
+            "equals": { "$ref": "#/$defs/slug" }
+          }
+        },
+        "tables": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/table" }
+        }
+      }
+    },
+    "personas": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/persona" }
+    }
+  },
+  "$defs": {
+    "slug": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+      "maxLength": 40
+    },
+    "identifier": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "maxLength": 63
+    },
+    "sensitivity": {
+      "enum": ["internal", "commercial"],
+      "description": "internal: readable by every persona of the tenant. commercial: rates, credit and payment terms agreed with a customer."
+    },
+    "ontologyIri": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*:[A-Za-z][A-Za-z0-9_.-]*$",
+      "maxLength": 200
+    },
+    "environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["connectSources", "documents", "structured"],
+      "properties": {
+        "connectSources": {
+          "enum": ["at-deploy", "on-promotion"],
+          "description": "at-deploy: the deployer connects the sources when it applies the tenant slice. on-promotion: the Agent Context is created empty and a source is connected only when it is promoted from test."
+        },
+        "documents": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["bucketRef", "prefix"],
+          "properties": {
+            "bucketRef": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Name of a bucket in the stage configuration. Not a bucket name or an ARN."
+            },
+            "prefix": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9/_-]*/$",
+              "description": "Key prefix under which the files are placed. Starts with the tenant id."
+            }
+          }
+        },
+        "structured": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["glueDatabase", "connectionRef"],
+          "properties": {
+            "glueDatabase": { "$ref": "#/$defs/identifier" },
+            "connectionRef": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Name of a database connection in the stage configuration. Not a host name or a secret."
+            }
+          }
+        }
+      }
+    },
+    "documentFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "documentId", "title", "sensitivity", "placement"],
+      "properties": {
+        "path": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.-]*\\.md$" },
+        "documentId": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "sensitivity": { "$ref": "#/$defs/sensitivity" },
+        "placement": {
+          "enum": ["seed", "live-upload", "withheld"],
+          "description": "seed: the deployer uploads the file to the test prefix. live-upload: a person uploads it through the product; the deployer skips it. withheld: listed for the record and never placed in a context bucket."
+        },
+        "note": { "type": "string" }
+      },
+      "if": {
+        "properties": { "sensitivity": { "const": "commercial" } },
+        "required": ["sensitivity"]
+      },
+      "then": {
+        "properties": { "placement": { "const": "withheld" } }
+      }
+    },
+    "table": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "description", "ontologyClasses", "sensitiveColumns"],
+      "properties": {
+        "name": { "$ref": "#/$defs/identifier" },
+        "description": { "type": "string", "minLength": 1 },
+        "ontologyClasses": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ontologyIri" },
+          "description": "The ontology entities whose instances the rows are."
+        },
+        "sensitiveColumns": {
+          "type": "array",
+          "description": "Columns above the base sensitivity. Every column not listed has the base sensitivity.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "sensitivity"],
+            "properties": {
+              "name": { "$ref": "#/$defs/identifier" },
+              "sensitivity": { "$ref": "#/$defs/sensitivity" }
+            }
+          }
+        }
+      }
+    },
+    "persona": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "description", "read", "contextTools"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", "maxLength": 24 },
+        "kind": {
+          "enum": ["workflow-service", "user"],
+          "description": "workflow-service: the persona a triggered run acts for, approved at promotion. user: the persona mapped from a signed-in user's groups."
+        },
+        "description": { "type": "string", "minLength": 1 },
+        "read": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["documentSensitivities", "columnSensitivities", "tables"],
+          "properties": {
+            "documentSensitivities": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/sensitivity" }
+            },
+            "columnSensitivities": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/sensitivity" },
+              "description": "The persona is granted a column only if the column's sensitivity is listed here."
+            },
+            "tables": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/identifier" },
+              "description": "Tables of the structured source the persona may select from, always through the row filter."
+            }
+          }
+        },
+        "contextTools": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": ["SearchAgentContext", "TraverseAgentContext", "ExecuteSql", "RetrieveKnowledgeBase"]
+          },
+          "description": "Read tools of the AWS Context endpoint the persona's role may call. Write tools are denied to every persona and cannot be listed."
+        }
+      }
+    }
+  }
+}

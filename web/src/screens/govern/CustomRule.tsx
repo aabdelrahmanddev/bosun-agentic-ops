@@ -1,0 +1,313 @@
+import type { CustomPolicyPipeline, McpToolName, ToolDescriptor } from '@bosun/contracts';
+import { type FormEvent, useEffect, useState } from 'react';
+import { useMutation, useRoute } from '../../api/hooks.ts';
+import { Button } from '../../ui/Button.tsx';
+import { CodeBlock } from '../../ui/CodeBlock.tsx';
+import { Drawer } from '../../ui/Drawer.tsx';
+import { Checkbox, TextArea } from '../../ui/Field.tsx';
+import { toolLabel } from '../../ui/format.ts';
+import { LogEntry, LogLine, type LogTone } from '../../ui/LogLine.tsx';
+import { ASSURANCE_MEANING, Stamp } from '../../ui/Stamp.tsx';
+import { ErrorNote } from '../../ui/States.tsx';
+import { useToast } from '../../ui/Toast.tsx';
+
+const CHECK_WORDS = {
+  never_errors: 'It can never fail to evaluate',
+  within_ceiling: "It stays inside the pack's ceiling",
+  has_property: 'It has the property you stated',
+  changes_set: 'It changes what is allowed',
+} as const;
+
+const FINDING_WORDS = {
+  schema: 'Does not match the tool',
+  overly_permissive: 'Allows more than intended',
+  overly_restrictive: 'Blocks more than intended',
+  ineffective: 'Changes nothing',
+} as const;
+
+/** While the checks are still running, the pipeline is asked for again this often. */
+const PIPELINE_REFRESH_MS = 1500;
+
+function describeCall(input: Record<string, unknown>): string {
+  return Object.entries(input)
+    .map(([name, value]) => `${name}: ${typeof value === 'string' ? value : JSON.stringify(value)}`)
+    .join(', ');
+}
+
+/** The four visible steps of the path a sentence takes before it may enforce: draft, validate, prove, replay. */
+export function PipelineSteps({ pipeline }: { pipeline: CustomPolicyPipeline }) {
+  const { proof, replay, validationFindings: findings } = pipeline;
+  const running = pipeline.state === 'drafted';
+  const failedChecks = proof?.checks.filter((check) => check.outcome !== 'passed') ?? [];
+  const validateTone: LogTone = findings.length > 0 ? 'deny' : running ? 'plain' : 'allow';
+  const proveTone: LogTone = proof === undefined ? 'warn' : failedChecks.length > 0 ? 'deny' : 'allow';
+
+  return (
+    <LogLine label="Checks on your rule">
+      <LogEntry tone="step" title="1. Drafted from your sentence">
+        <blockquote className="quote">“{pipeline.sentence}”</blockquote>
+        <div className="stack-tight">
+          <h3 className="caption">The policy says</h3>
+          <p>{pipeline.draftedPolicy.reading}</p>
+        </div>
+        <div className="stack-tight">
+          <h3 className="caption">The property it must have says</h3>
+          <p>{pipeline.draftedProperty.reading}</p>
+        </div>
+        <p className="small soft">
+          Two separate drafts of the same sentence. If both read the way you meant it, the sentence was
+          understood.
+        </p>
+        <details className="more">
+          <summary>The exact text</summary>
+          <div className="stack">
+            <CodeBlock
+              label={`Policy (${pipeline.draftedPolicy.language})`}
+              code={pipeline.draftedPolicy.text}
+            />
+            <CodeBlock label="Property" code={pipeline.draftedProperty.text} />
+          </div>
+        </details>
+      </LogEntry>
+
+      <LogEntry tone={validateTone} title="2. Validated against your tools and existing policies">
+        {findings.length === 0 ? (
+          <p className="soft">{running ? 'Checking…' : 'No finding.'}</p>
+        ) : (
+          <ul className="plain-list">
+            {findings.map((finding) => (
+              <li key={`${finding.kind}-${finding.message}`} className="note note--deny">
+                <strong>{FINDING_WORDS[finding.kind]}:</strong> {finding.message}
+              </li>
+            ))}
+          </ul>
+        )}
+      </LogEntry>
+
+      <LogEntry tone={proveTone} title="3. Checked against the ceiling">
+        {proof === undefined ? (
+          <p className="soft">
+            {pipeline.ruleClass === 'sequence'
+              ? 'A rule across several calls is not proven. It is tested, under a verified limit that stays in force.'
+              : 'Not proven: the automatic proof is not available for this rule. It carries the label below, never a stronger one.'}
+          </p>
+        ) : (
+          <ul className="plain-list">
+            {proof.checks.map((check) => (
+              <li key={check.check} className="stack-tight">
+                <div className="row">
+                  <Stamp
+                    kind={check.outcome === 'passed' ? 'allowed' : 'blocked'}
+                    label={
+                      check.outcome === 'passed'
+                        ? 'Holds'
+                        : check.outcome === 'timeout'
+                          ? 'Not decided in time'
+                          : 'Fails'
+                    }
+                  />
+                  <span>{CHECK_WORDS[check.check]}</span>
+                </div>
+                {check.counterexample === undefined ? null : (
+                  <div className="note note--deny">
+                    <strong>A call that breaks it:</strong> {check.counterexample.explanation}
+                    <br />
+                    <span className="mono">{describeCall(check.counterexample.input)}</span>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </LogEntry>
+
+      <LogEntry
+        tone={replay === undefined ? 'plain' : 'allow'}
+        title="4. Replayed against your recorded calls"
+      >
+        {replay === undefined ? (
+          <p className="soft">
+            {pipeline.state === 'blocked' ? 'Not replayed: an earlier check stopped it.' : 'Replaying…'}
+          </p>
+        ) : (
+          <>
+            <p>
+              {replay.sessionsReplayed} recorded runs replayed. {replay.newlyDenied.length} past{' '}
+              {replay.newlyDenied.length === 1 ? 'call' : 'calls'} would now be blocked,{' '}
+              {replay.newlyAllowed.length} would now be allowed.
+            </p>
+            {replay.newlyDenied.length === 0 ? null : (
+              <ul className="bullets small">
+                {replay.newlyDenied.map((call) => (
+                  <li key={`${call.runId}-${call.stepId}`}>
+                    Would have been blocked: {toolLabel(call.tool)} in step {call.stepId} of{' '}
+                    <span className="mono">{call.runId}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+      </LogEntry>
+    </LogLine>
+  );
+}
+
+export interface CustomRuleDrawerProps {
+  open: boolean;
+  tools: readonly ToolDescriptor[];
+  onClose: () => void;
+}
+
+/** A rule of the tenant's own, from one sentence to enforcement, with every check in view. */
+export function CustomRuleDrawer({ open, tools, onClose }: CustomRuleDrawerProps) {
+  const notify = useToast();
+  const [sentence, setSentence] = useState('');
+  const [chosen, setChosen] = useState<readonly McpToolName[]>([]);
+  const [pipelineId, setPipelineId] = useState<string>();
+  const draft = useMutation('draftCustomPolicy');
+  const confirm = useMutation('confirmCustomPolicy', ['listPolicies', 'getCustomPolicy']);
+  const fetched = useRoute('getCustomPolicy', pipelineId === undefined ? null : { params: { pipelineId } });
+  const pipeline = fetched.data?.pipeline;
+  const running = pipeline?.state === 'drafted';
+  useRoute(
+    'getCustomPolicy',
+    pipelineId === undefined ? null : { params: { pipelineId } },
+    running ? { refetchMs: PIPELINE_REFRESH_MS } : {},
+  );
+  const writable = tools.filter((tool) => tool.risk !== 'read');
+
+  useEffect(() => {
+    if (!open) {
+      setPipelineId(undefined);
+    }
+  }, [open]);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    const started = await draft.run({ body: { sentence: sentence.trim(), tools: [...chosen] } });
+    if (started !== undefined) {
+      setPipelineId(started.pipeline.pipelineId);
+    }
+  };
+
+  const enforce = async () => {
+    if (pipelineId === undefined) {
+      return;
+    }
+    const done = await confirm.run({ params: { pipelineId } });
+    if (done !== undefined) {
+      notify('Your rule is enforcing on test.', 'allow');
+      setSentence('');
+      setChosen([]);
+      onClose();
+    }
+  };
+
+  const startOver = (
+    <Button
+      onClick={() => {
+        setPipelineId(undefined);
+        draft.reset();
+      }}
+    >
+      Write another sentence
+    </Button>
+  );
+
+  return (
+    <Drawer
+      open={open}
+      title="Write a rule"
+      onClose={onClose}
+      footer={
+        pipeline === undefined ? (
+          <Button
+            variant="primary"
+            type="submit"
+            form="rule-form"
+            busy={draft.pending || (pipelineId !== undefined && fetched.status === 'loading')}
+            disabled={chosen.length === 0}
+          >
+            Draft and check
+          </Button>
+        ) : pipeline.state === 'awaiting_confirmation' ? (
+          <>
+            {startOver}
+            <Button variant="primary" busy={confirm.pending} onClick={() => void enforce()}>
+              Confirm and enforce on test
+            </Button>
+          </>
+        ) : (
+          startOver
+        )
+      }
+    >
+      {pipeline === undefined ? (
+        <form id="rule-form" className="stack-loose" onSubmit={(event) => void submit(event)}>
+          <TextArea
+            label="Your rule, in one sentence"
+            hint="For example: A weight correction that lowers the declared weight needs approval."
+            value={sentence}
+            maxLength={1000}
+            required
+            onChange={(event) => setSentence(event.target.value)}
+          />
+          <fieldset className="fieldset">
+            <legend>Which tools is it about?</legend>
+            {writable.map((tool) => (
+              <Checkbox
+                key={tool.mcpName}
+                label={toolLabel(tool.mcpName)}
+                detail={tool.description}
+                checked={chosen.includes(tool.mcpName)}
+                onChange={(event) =>
+                  setChosen((current) =>
+                    event.target.checked
+                      ? [...current, tool.mcpName]
+                      : current.filter((name) => name !== tool.mcpName),
+                  )
+                }
+              />
+            ))}
+          </fieldset>
+          <p className="note">
+            A rule of your own may allow anything the pack's ceiling allows, and nothing beyond it. Nothing is
+            created in prod from here.
+          </p>
+          {draft.error === undefined ? null : (
+            <ErrorNote what="The rule could not be drafted." error={draft.error} />
+          )}
+          {fetched.status !== 'error' ? null : (
+            <ErrorNote
+              what="The checks could not be loaded."
+              error={fetched.error}
+              onRetry={fetched.refetch}
+            />
+          )}
+        </form>
+      ) : (
+        <>
+          <PipelineSteps pipeline={pipeline} />
+          {pipeline.state === 'blocked' ? (
+            <p className="note note--deny">
+              <strong>Refused.</strong> A check failed, so nothing was created. Change the sentence and try
+              again.
+            </p>
+          ) : pipeline.state === 'awaiting_confirmation' ? (
+            <div className="stack-tight">
+              <p>If you confirm, the rule enforces on test at once and carries this label:</p>
+              <div className="row">
+                <Stamp kind={pipeline.assurance} />
+                <span className="small soft">{ASSURANCE_MEANING[pipeline.assurance]}</span>
+              </div>
+            </div>
+          ) : null}
+          {confirm.error === undefined ? null : (
+            <ErrorNote what="The rule could not be confirmed." error={confirm.error} />
+          )}
+        </>
+      )}
+    </Drawer>
+  );
+}

@@ -1,0 +1,36 @@
+{
+  "id": "session-0003",
+  "synthetic": true,
+  "title": "Manifest within tolerance: reads only, nothing written",
+  "calls": [
+    {
+      "at": "2026-11-05T07:45:12Z",
+      "lane": "agent",
+      "tool": "tms___getShipment",
+      "input": {
+        "reference": "HF-SEA-10003"
+      },
+      "respondedAt": "2026-11-05T07:45:13Z"
+    },
+    {
+      "at": "2026-11-05T07:45:15Z",
+      "lane": "agent",
+      "tool": "tms___listContainerEvents",
+      "input": {
+        "reference": "HF-SEA-10003",
+        "containerNo": "TCLU4482910"
+      },
+      "respondedAt": "2026-11-05T07:45:16Z"
+    },
+    {
+      "at": "2026-11-05T07:45:18Z",
+      "lane": "agent",
+      "tool": "tms___listContainerEvents",
+      "input": {
+        "reference": "HF-SEA-10003",
+        "containerNo": "TCLU4482931"
+      },
+      "respondedAt": "2026-11-05T07:45:19Z"
+    }
+  ]
+}

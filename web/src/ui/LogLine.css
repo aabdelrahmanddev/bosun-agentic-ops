@@ -1,0 +1,114 @@
+.logline {
+  display: grid;
+}
+
+.logentry {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--s-5) minmax(0, 1fr);
+  gap: var(--s-3);
+  padding-block-end: var(--s-5);
+  animation: log-arrive var(--t-step) var(--ease) both;
+}
+
+/* The line grows to meet the entry. */
+.logentry::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(var(--s-5) / 2);
+  border-inline-start: var(--hair) solid var(--line-strong);
+  transform-origin: top;
+  animation: log-grow var(--t-step) var(--ease) both;
+}
+
+.logentry:last-child::before {
+  inset-block-end: auto;
+  height: var(--s-3);
+}
+
+.logentry__dot {
+  position: relative;
+  justify-self: center;
+  width: var(--dot-small);
+  height: var(--dot-small);
+  margin-block-start: var(--s-2);
+  border: var(--rule) solid var(--line-strong);
+  border-radius: var(--r-round);
+  background: var(--paper);
+}
+
+.logentry--step .logentry__dot {
+  width: var(--dot);
+  height: var(--dot);
+  margin-block-start: var(--s-1);
+  border-color: var(--ink);
+}
+
+.logentry--allow .logentry__dot {
+  border-color: var(--allow);
+  background: var(--allow);
+}
+
+/* Blocked: the marker is a bar across the line, not a dot. */
+.logentry--deny .logentry__dot {
+  width: var(--mark);
+  height: var(--s-1);
+  margin-block-start: var(--s-3);
+  border: 0;
+  border-radius: 0;
+  background: var(--deny);
+}
+
+.logentry--warn .logentry__dot {
+  border-color: var(--warn);
+}
+
+.logentry--done .logentry__dot {
+  width: var(--dot);
+  height: var(--dot);
+  margin-block-start: var(--s-1);
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.logentry__body {
+  display: grid;
+  gap: var(--s-2);
+  min-width: 0;
+}
+
+.logentry__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+
+.logentry__title {
+  font: var(--text-body);
+}
+
+.logentry--step .logentry__title,
+.logentry--done .logentry__title {
+  font: var(--text-body-strong);
+}
+
+.logentry__meta {
+  flex: none;
+  font: var(--text-small);
+  color: var(--ink-faint);
+}
+
+@keyframes log-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(var(--rise));
+  }
+}
+
+@keyframes log-grow {
+  from {
+    transform: scaleY(0);
+  }
+}

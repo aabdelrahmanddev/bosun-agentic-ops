@@ -1,0 +1,28 @@
+/* The case on the left, the decision on the right. The decision stays in view while the case is read. */
+.approval {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) calc(var(--s-8) * 5);
+  gap: var(--s-7);
+  align-items: start;
+}
+
+.approval__case {
+  display: grid;
+  gap: var(--s-6);
+  max-width: var(--reading);
+}
+
+.approval__decide {
+  position: sticky;
+  inset-block-start: var(--s-5);
+}
+
+@media (max-width: 960px) {
+  .approval {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .approval__decide {
+    position: static;
+  }
+}

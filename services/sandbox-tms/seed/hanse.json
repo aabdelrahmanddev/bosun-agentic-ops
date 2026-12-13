@@ -1,0 +1,1140 @@
+{
+  "dataset": "hanse",
+  "company": "Hanse Freight GmbH",
+  "consignees": [
+    {
+      "code": "BALTIM",
+      "name": "Baltic Timber",
+      "city": "Riga",
+      "country": "LV",
+      "contactEmail": "logistics@baltic-timber.example",
+      "paymentTerms": "NET30",
+      "creditLimitMinor": 5000000,
+      "currency": "EUR"
+    },
+    {
+      "code": "FJORDK",
+      "name": "Fjord Kjokken AS",
+      "city": "Bergen",
+      "country": "NO",
+      "contactEmail": "innkjop@fjord-kjokken.example",
+      "paymentTerms": "NET14",
+      "creditLimitMinor": 2500000,
+      "currency": "EUR"
+    },
+    {
+      "code": "ELBGLS",
+      "name": "Elbe Glaswerke GmbH",
+      "city": "Dresden",
+      "country": "DE",
+      "contactEmail": "versand@elbe-glaswerke.example",
+      "paymentTerms": "NET30",
+      "creditLimitMinor": 7500000,
+      "currency": "EUR"
+    },
+    {
+      "code": "TAGUSC",
+      "name": "Tagus Ceramica Lda",
+      "city": "Lisbon",
+      "country": "PT",
+      "contactEmail": "importacao@tagus-ceramica.example",
+      "paymentTerms": "NET45",
+      "creditLimitMinor": 3000000,
+      "currency": "EUR"
+    },
+    {
+      "code": "TAMKON",
+      "name": "Tampereen Konepaja Oy",
+      "city": "Tampere",
+      "country": "FI",
+      "contactEmail": "logistiikka@tampereen-konepaja.example",
+      "paymentTerms": "NET30",
+      "creditLimitMinor": 4000000,
+      "currency": "EUR"
+    },
+    {
+      "code": "ALSTKK",
+      "name": "Alster Kaffee Kontor GmbH",
+      "city": "Hamburg",
+      "country": "DE",
+      "contactEmail": "einkauf@alster-kaffee.example",
+      "paymentTerms": "NET21",
+      "creditLimitMinor": 6000000,
+      "currency": "EUR"
+    }
+  ],
+  "carriers": [
+    {
+      "scac": "NSCL",
+      "name": "Nordsee Container Line"
+    },
+    {
+      "scac": "BXFL",
+      "name": "Baltic Express Feeder"
+    },
+    {
+      "scac": "ATLC",
+      "name": "Atlantic Liner Company"
+    },
+    {
+      "scac": "OPSL",
+      "name": "Orient Pacific Shipping"
+    }
+  ],
+  "shipments": [
+    {
+      "reference": "HF-SEA-10012",
+      "status": "DELIVERED",
+      "consigneeCode": "ALSTKK",
+      "carrierScac": "ATLC",
+      "originPort": "BRSSZ",
+      "destinationPort": "DEHAM",
+      "vessel": "Atlantic Meridian",
+      "voyage": "0441N",
+      "eta": "2026-11-12",
+      "goodsDescription": "Green coffee beans in jute bags, 2 x 20' DV",
+      "containers": [
+        {
+          "containerNo": "ATLU7571209",
+          "isoType": "22G1",
+          "declaredKg": 19200,
+          "correctedKg": null,
+          "sealNo": "HF3732163",
+          "events": [
+            {
+              "type": "GATE_IN",
+              "occurredAt": "2026-10-21T07:40:00Z",
+              "location": "BRSSZ Terminal Santos Sul, gate",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "WEIGHBRIDGE",
+              "occurredAt": "2026-10-21T08:06:00Z",
+              "location": "BRSSZ Terminal Santos Sul, weighbridge",
+              "measuredKg": 19280,
+              "note": "Verified gross mass, method 1"
+            },
+            {
+              "type": "LOADED",
+              "occurredAt": "2026-10-23T12:40:00Z",
+              "location": "BRSSZ Terminal Santos Sul, quay",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "DISCHARGED",
+              "occurredAt": "2026-11-11T20:40:00Z",
+              "location": "DEHAM Terminal Waltershof, quay",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "CUSTOMS_RELEASE",
+              "occurredAt": "2026-11-13T00:40:00Z",
+              "location": "DEHAM Terminal Waltershof, customs",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "GATE_OUT",
+              "occurredAt": "2026-11-14T03:40:00Z",
+              "location": "DEHAM Terminal Waltershof, gate",
+              "measuredKg": null,
+              "note": null
+            }
+          ]
+        },
+        {
+          "containerNo": "ATLU8565915",
+          "isoType": "22G1",
+          "declaredKg": 19350,
+          "correctedKg": null,
+          "sealNo": "HF4388458",
+          "events": [
+            {
+              "type": "GATE_IN",
+              "occurredAt": "2026-10-21T07:57:00Z",
+              "location": "BRSSZ Terminal Santos Sul, gate",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "WEIGHBRIDGE",
+              "occurredAt": "2026-10-21T08:25:00Z",
+              "location": "BRSSZ Terminal Santos Sul, weighbridge",
+              "measuredKg": 19230,
+              "note": "Verified gross mass, method 1"
+            },
+            {
+              "type": "LOADED",
+              "occurredAt": "2026-10-23T09:57:00Z",
+              "location": "BRSSZ Terminal Santos Sul, quay",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "DISCHARGED",
+              "occurredAt": "2026-11-11T14:57:00Z",
+              "location": "DEHAM Terminal Waltershof, quay",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "CUSTOMS_RELEASE",
+              "occurredAt": "2026-11-12T15:57:00Z",
+              "location": "DEHAM Terminal Waltershof, customs",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "GATE_OUT",
+              "occurredAt": "2026-11-13T18:57:00Z",
+              "location": "DEHAM Terminal Waltershof, gate",
+              "measuredKg": null,
+              "note": null
+            }
+          ]
+        }
+      ],
+      "charges": []
+    },
+    {
+      "reference": "HF-SEA-10013",
+      "status": "DELIVERED",
+      "consigneeCode": "FJORDK",
+      "carrierScac": "NSCL",
+      "originPort": "DEHAM",
+      "destinationPort": "NOBGO",
+      "vessel": "NSCL Helgoland",
+      "voyage": "0318N",
+      "eta": "2026-11-09",
+      "goodsDescription": "Kitchen cabinet carcasses, flat packed, 1 x 40' HC",
+      "containers": [
+        {
+          "containerNo": "NSCU3420175",
+          "isoType": "45G1",
+          "declaredKg": 11800,
+          "correctedKg": null,
+          "sealNo": "HF4762268",
+          "events": [
+            {
+              "type": "GATE_IN",
+              "occurredAt": "2026-11-03T09:05:00Z",
+              "location": "DEHAM Terminal Waltershof, gate",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "WEIGHBRIDGE",
+              "occurredAt": "2026-11-03T09:35:00Z",
+              "location": "DEHAM Terminal Waltershof, weighbridge",
+              "measuredKg": 11930,
+              "note": "Verified gross mass, method 1"
+            },
+            {
+              "type": "LOADED",
+              "occurredAt": "2026-11-05T10:05:00Z",
+              "location": "DEHAM Terminal Waltershof, quay",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "DISCHARGED",
+              "occurredAt": "2026-11-08T15:05:00Z",
+              "location": "NOBGO Dokken Terminal, quay",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "CUSTOMS_RELEASE",
+              "occurredAt": "2026-11-09T19:05:00Z",
+              "location": "NOBGO Dokken Terminal, customs",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "GATE_OUT",
+              "occurredAt": "2026-11-10T22:05:00Z",
+              "location": "NOBGO Dokken Terminal, gate",
+              "measuredKg": null,
+              "note": null
+            }
+          ]
+        }
+      ],
+      "charges": []
+    },
+    {
+      "reference": "HF-SEA-10014",
+      "status": "DELIVERED",
+      "consigneeCode": "TAGUSC",
+      "carrierScac": "OPSL",
+      "originPort": "CNSHA",
+      "destinationPort": "PTLIS",
+      "vessel": "Orient Lotus",
+      "voyage": "0127W",
+      "eta": "2026-11-20",
+      "goodsDescription": "Ceramic glaze compounds in drums, 2 x 20' DV",
+      "containers": [
+        {
+          "containerNo": "OPSU7411899",
+          "isoType": "22G1",
+          "declaredKg": 21600,
+          "correctedKg": null,
+          "sealNo": "HF9832922",
+          "events": [
+            {
+              "type": "GATE_IN",
+              "occurredAt": "2026-10-14T06:30:00Z",
+              "location": "CNSHA Yangshan Terminal, gate",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "WEIGHBRIDGE",
+              "occurredAt": "2026-10-14T06:50:00Z",
+              "location": "CNSHA Yangshan Terminal, weighbridge",
+              "measuredKg": 21770,
+              "note": "Verified gross mass, method 1"
+            },
+            {
+              "type": "LOADED",
+              "occurredAt": "2026-10-16T09:30:00Z",
+              "location": "CNSHA Yangshan Terminal, quay",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "DISCHARGED",
+              "occurredAt": "2026-11-18T10:30:00Z",
+              "location": "PTLIS Terminal Alcantara, quay",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "CUSTOMS_RELEASE",
+              "occurredAt": "2026-11-19T13:30:00Z",
+              "location": "PTLIS Terminal Alcantara, customs",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "GATE_OUT",
+              "occurredAt": "2026-11-24T16:30:00Z",
+              "location": "PTLIS Terminal Alcantara, gate",
+              "measuredKg": null,
+              "note": null
+            }
+          ]
+        },
+        {
+          "containerNo": "OPSU6175417",
+          "isoType": "22G1",
+          "declaredKg": 21450,
+          "correctedKg": null,
+          "sealNo": "HF1547957",
+          "events": [
+            {
+              "type": "GATE_IN",
+              "occurredAt": "2026-10-14T06:47:00Z",
+              "location": "CNSHA Yangshan Terminal, gate",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "WEIGHBRIDGE",
+              "occurredAt": "2026-10-14T07:16:00Z",
+              "location": "CNSHA Yangshan Terminal, weighbridge",
+              "measuredKg": 21390,
+              "note": "Verified gross mass, method 1"
+            },
+            {
+              "type": "LOADED",
+              "occurredAt": "2026-10-16T10:47:00Z",
+              "location": "CNSHA Yangshan Terminal, quay",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "DISCHARGED",
+              "occurredAt": "2026-11-18T18:47:00Z",
+              "location": "PTLIS Terminal Alcantara, quay",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "CUSTOMS_RELEASE",
+              "occurredAt": "2026-11-19T22:47:00Z",
+              "location": "PTLIS Terminal Alcantara, customs",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "GATE_OUT",
+              "occurredAt": "2026-11-21T01:47:00Z",
+              "location": "PTLIS Terminal Alcantara, gate",
+              "measuredKg": null,
+              "note": null
+            }
+          ]
+        }
+      ],
+      "charges": [
+        {
+          "chargeId": "chg_seed_0001",
+          "containerNo": "OPSU7411899",
+          "chargeType": "DEMURRAGE",
+          "amountMinor": 25500,
+          "currency": "EUR",
+          "status": "POSTED",
+          "postedAt": "2026-11-26T10:12:00Z",
+          "voidedAt": null,
+          "voidReason": null
+        },
+        {
+          "chargeId": "chg_seed_0002",
+          "containerNo": "OPSU7411899",
+          "chargeType": "HANDLING",
+          "amountMinor": 6500,
+          "currency": "EUR",
+          "status": "POSTED",
+          "postedAt": "2026-11-26T10:14:00Z",
+          "voidedAt": null,
+          "voidReason": null
+        }
+      ]
+    },
+    {
+      "reference": "HF-SEA-10015",
+      "status": "ARRIVED",
+      "consigneeCode": "ELBGLS",
+      "carrierScac": "ATLC",
+      "originPort": "USSAV",
+      "destinationPort": "DEBRV",
+      "vessel": "Atlantic Solstice",
+      "voyage": "0452E",
+      "eta": "2026-12-10",
+      "goodsDescription": "Borosilicate glass tubing on pallets, 3 x 40' DV",
+      "containers": [
+        {
+          "containerNo": "ATLU6967999",
+          "isoType": "42G1",
+          "declaredKg": 17400,
+          "correctedKg": null,
+          "sealNo": "HF7459383",
+          "events": [
+            {
+              "type": "GATE_IN",
+              "occurredAt": "2026-11-22T13:15:00Z",
+              "location": "USSAV Garden City Terminal, gate",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "WEIGHBRIDGE",
+              "occurredAt": "2026-11-22T13:42:00Z",
+              "location": "USSAV Garden City Terminal, weighbridge",
+              "measuredKg": 17560,
+              "note": "Verified gross mass, method 1"
+            },
+            {
+              "type": "LOADED",
+              "occurredAt": "2026-11-24T20:15:00Z",
+              "location": "USSAV Garden City Terminal, quay",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "DISCHARGED",
+              "occurredAt": "2026-12-10T00:15:00Z",
+              "location": "DEBRV Stromkaje Terminal, quay",
+              "measuredKg": null,
+              "note": null
+            }
+          ]
+        },
+        {
+          "containerNo": "ATLU9903257",
+          "isoType": "42G1",
+          "declaredKg": 17150,
+          "correctedKg": null,
+          "sealNo": "HF2792703",
+          "events": [
+            {
+              "type": "GATE_IN",
+              "occurredAt": "2026-11-22T13:32:00Z",
+              "location": "USSAV Garden City Terminal, gate",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "WEIGHBRIDGE",
+              "occurredAt": "2026-11-22T13:50:00Z",
+              "location": "USSAV Garden City Terminal, weighbridge",
+              "measuredKg": 17370,
+              "note": "Verified gross mass, method 1"
+            },
+            {
+              "type": "LOADED",
+              "occurredAt": "2026-11-24T20:32:00Z",
+              "location": "USSAV Garden City Terminal, quay",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "DISCHARGED",
+              "occurredAt": "2026-12-09T21:32:00Z",
+              "location": "DEBRV Stromkaje Terminal, quay",
+              "measuredKg": null,
+              "note": null
+            }
+          ]
+        },
+        {
+          "containerNo": "ATLU3795392",
+          "isoType": "42G1",
+          "declaredKg": 16900,
+          "correctedKg": null,
+          "sealNo": "HF8461207",
+          "events": [
+            {
+              "type": "GATE_IN",
+              "occurredAt": "2026-11-22T13:49:00Z",
+              "location": "USSAV Garden City Terminal, gate",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "WEIGHBRIDGE",
+              "occurredAt": "2026-11-22T14:08:00Z",
+              "location": "USSAV Garden City Terminal, weighbridge",
+              "measuredKg": 16820,
+              "note": "Verified gross mass, method 1"
+            },
+            {
+              "type": "LOADED",
+              "occurredAt": "2026-11-24T15:49:00Z",
+              "location": "USSAV Garden City Terminal, quay",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "DISCHARGED",
+              "occurredAt": "2026-12-09T22:49:00Z",
+              "location": "DEBRV Stromkaje Terminal, quay",
+              "measuredKg": null,
+              "note": null
+            }
+          ]
+        }
+      ],
+      "charges": []
+    },
+    {
+      "reference": "HF-SEA-10016",
+      "status": "ARRIVED",
+      "consigneeCode": "TAMKON",
+      "carrierScac": "BXFL",
+      "originPort": "DEHAM",
+      "destinationPort": "FIHEL",
+      "vessel": "BXF Aura",
+      "voyage": "0409E",
+      "eta": "2026-12-11",
+      "goodsDescription": "CNC spindle units and tooling, crated, 2 x 20' DV",
+      "containers": [
+        {
+          "containerNo": "BXFU1463917",
+          "isoType": "22G1",
+          "declaredKg": 9800,
+          "correctedKg": null,
+          "sealNo": "HF8633021",
+          "events": [
+            {
+              "type": "GATE_IN",
+              "occurredAt": "2026-12-05T08:20:00Z",
+              "location": "DEHAM Terminal Waltershof, gate",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "WEIGHBRIDGE",
+              "occurredAt": "2026-12-05T08:43:00Z",
+              "location": "DEHAM Terminal Waltershof, weighbridge",
+              "measuredKg": 9920,
+              "note": "Verified gross mass, method 1"
+            },
+            {
+              "type": "LOADED",
+              "occurredAt": "2026-12-07T15:20:00Z",
+              "location": "DEHAM Terminal Waltershof, quay",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "DISCHARGED",
+              "occurredAt": "2026-12-10T16:20:00Z",
+              "location": "FIHEL Vuosaari Harbour, quay",
+              "measuredKg": null,
+              "note": null
+            }
+          ]
+        },
+        {
+          "containerNo": "BXFU3033387",
+          "isoType": "22G1",
+          "declaredKg": 10450,
+          "correctedKg": null,
+          "sealNo": "HF7187987",
+          "events": [
+            {
+              "type": "GATE_IN",
+              "occurredAt": "2026-12-05T08:37:00Z",
+              "location": "DEHAM Terminal Waltershof, gate",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "WEIGHBRIDGE",
+              "occurredAt": "2026-12-05T08:54:00Z",
+              "location": "DEHAM Terminal Waltershof, weighbridge",
+              "measuredKg": 10510,
+              "note": "Verified gross mass, method 1"
+            },
+            {
+              "type": "LOADED",
+              "occurredAt": "2026-12-07T13:37:00Z",
+              "location": "DEHAM Terminal Waltershof, quay",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "DISCHARGED",
+              "occurredAt": "2026-12-10T16:37:00Z",
+              "location": "FIHEL Vuosaari Harbour, quay",
+              "measuredKg": null,
+              "note": null
+            }
+          ]
+        }
+      ],
+      "charges": [
+        {
+          "chargeId": "chg_seed_0003",
+          "containerNo": "BXFU1463917",
+          "chargeType": "HANDLING",
+          "amountMinor": 6500,
+          "currency": "EUR",
+          "status": "VOID",
+          "postedAt": "2026-12-08T09:02:00Z",
+          "voidedAt": "2026-12-08T09:40:00Z",
+          "voidReason": "Posted against the wrong container"
+        },
+        {
+          "chargeId": "chg_seed_0004",
+          "containerNo": "BXFU3033387",
+          "chargeType": "HANDLING",
+          "amountMinor": 6500,
+          "currency": "EUR",
+          "status": "POSTED",
+          "postedAt": "2026-12-08T09:41:00Z",
+          "voidedAt": null,
+          "voidReason": null
+        }
+      ]
+    },
+    {
+      "reference": "HF-SEA-10017",
+      "status": "IN_TRANSIT",
+      "consigneeCode": "ELBGLS",
+      "carrierScac": "ATLC",
+      "originPort": "USSAV",
+      "destinationPort": "DEHAM",
+      "vessel": "Atlantic Meridian",
+      "voyage": "0458E",
+      "eta": "2026-12-22",
+      "goodsDescription": "Quartz sand, bulk bags, 4 x 20' DV",
+      "containers": [
+        {
+          "containerNo": "ATLU3737950",
+          "isoType": "22G1",
+          "declaredKg": 23800,
+          "correctedKg": null,
+          "sealNo": "HF7813736",
+          "events": [
+            {
+              "type": "GATE_IN",
+              "occurredAt": "2026-12-04T14:45:00Z",
+              "location": "USSAV Garden City Terminal, gate",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "WEIGHBRIDGE",
+              "occurredAt": "2026-12-04T15:06:00Z",
+              "location": "USSAV Garden City Terminal, weighbridge",
+              "measuredKg": 23870,
+              "note": "Verified gross mass, method 1"
+            },
+            {
+              "type": "LOADED",
+              "occurredAt": "2026-12-06T17:45:00Z",
+              "location": "USSAV Garden City Terminal, quay",
+              "measuredKg": null,
+              "note": null
+            }
+          ]
+        },
+        {
+          "containerNo": "ATLU6700641",
+          "isoType": "22G1",
+          "declaredKg": 23650,
+          "correctedKg": null,
+          "sealNo": "HF6467650",
+          "events": [
+            {
+              "type": "GATE_IN",
+              "occurredAt": "2026-12-04T15:02:00Z",
+              "location": "USSAV Garden City Terminal, gate",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "WEIGHBRIDGE",
+              "occurredAt": "2026-12-04T15:14:00Z",
+              "location": "USSAV Garden City Terminal, weighbridge",
+              "measuredKg": 23820,
+              "note": "Verified gross mass, method 1"
+            },
+            {
+              "type": "LOADED",
+              "occurredAt": "2026-12-06T22:02:00Z",
+              "location": "USSAV Garden City Terminal, quay",
+              "measuredKg": null,
+              "note": null
+            }
+          ]
+        },
+        {
+          "containerNo": "ATLU6136043",
+          "isoType": "22G1",
+          "declaredKg": 23900,
+          "correctedKg": null,
+          "sealNo": "HF7225408",
+          "events": [
+            {
+              "type": "GATE_IN",
+              "occurredAt": "2026-12-04T15:19:00Z",
+              "location": "USSAV Garden City Terminal, gate",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "WEIGHBRIDGE",
+              "occurredAt": "2026-12-04T15:46:00Z",
+              "location": "USSAV Garden City Terminal, weighbridge",
+              "measuredKg": 23800,
+              "note": "Verified gross mass, method 1"
+            },
+            {
+              "type": "LOADED",
+              "occurredAt": "2026-12-06T20:19:00Z",
+              "location": "USSAV Garden City Terminal, quay",
+              "measuredKg": null,
+              "note": null
+            }
+          ]
+        },
+        {
+          "containerNo": "ATLU9662606",
+          "isoType": "22G1",
+          "declaredKg": 23700,
+          "correctedKg": null,
+          "sealNo": "HF6383497",
+          "events": [
+            {
+              "type": "GATE_IN",
+              "occurredAt": "2026-12-04T15:36:00Z",
+              "location": "USSAV Garden City Terminal, gate",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "WEIGHBRIDGE",
+              "occurredAt": "2026-12-04T16:05:00Z",
+              "location": "USSAV Garden City Terminal, weighbridge",
+              "measuredKg": 23940,
+              "note": "Verified gross mass, method 1"
+            },
+            {
+              "type": "LOADED",
+              "occurredAt": "2026-12-06T19:36:00Z",
+              "location": "USSAV Garden City Terminal, quay",
+              "measuredKg": null,
+              "note": null
+            }
+          ]
+        }
+      ],
+      "charges": [
+        {
+          "chargeId": "chg_seed_0005",
+          "containerNo": "ATLU3737950",
+          "chargeType": "HANDLING",
+          "amountMinor": 9500,
+          "currency": "USD",
+          "status": "POSTED",
+          "postedAt": "2026-12-06T16:20:00Z",
+          "voidedAt": null,
+          "voidReason": null
+        }
+      ]
+    },
+    {
+      "reference": "HF-SEA-10018",
+      "status": "IN_TRANSIT",
+      "consigneeCode": "ALSTKK",
+      "carrierScac": "OPSL",
+      "originPort": "CNSHA",
+      "destinationPort": "DEHAM",
+      "vessel": "Orient Camellia",
+      "voyage": "0133W",
+      "eta": "2027-01-08",
+      "goodsDescription": "Coffee roasting equipment, crated, 1 x 40' HC",
+      "containers": [
+        {
+          "containerNo": "OPSU8589904",
+          "isoType": "45G1",
+          "declaredKg": 14200,
+          "correctedKg": null,
+          "sealNo": "HF1858308",
+          "events": [
+            {
+              "type": "GATE_IN",
+              "occurredAt": "2026-12-02T05:50:00Z",
+              "location": "CNSHA Yangshan Terminal, gate",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "WEIGHBRIDGE",
+              "occurredAt": "2026-12-02T06:14:00Z",
+              "location": "CNSHA Yangshan Terminal, weighbridge",
+              "measuredKg": 14400,
+              "note": "Verified gross mass, method 1"
+            },
+            {
+              "type": "LOADED",
+              "occurredAt": "2026-12-04T09:50:00Z",
+              "location": "CNSHA Yangshan Terminal, quay",
+              "measuredKg": null,
+              "note": null
+            }
+          ]
+        }
+      ],
+      "charges": []
+    },
+    {
+      "reference": "HF-SEA-10019",
+      "status": "IN_TRANSIT",
+      "consigneeCode": "BALTIM",
+      "carrierScac": "BXFL",
+      "originPort": "DEHAM",
+      "destinationPort": "LVRIX",
+      "vessel": "BXF Daugava",
+      "voyage": "0410E",
+      "eta": "2026-12-14",
+      "goodsDescription": "Kiln-drying chamber panels, 2 x 40' HC",
+      "containers": [
+        {
+          "containerNo": "BXFU2027440",
+          "isoType": "45G1",
+          "declaredKg": 21400,
+          "correctedKg": 22900,
+          "sealNo": "HF4111407",
+          "events": [
+            {
+              "type": "GATE_IN",
+              "occurredAt": "2026-12-08T07:10:00Z",
+              "location": "DEHAM Terminal Waltershof, gate",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "WEIGHBRIDGE",
+              "occurredAt": "2026-12-08T07:27:00Z",
+              "location": "DEHAM Terminal Waltershof, weighbridge",
+              "measuredKg": 22900,
+              "note": "Verified gross mass, method 1; exceeds declared weight"
+            },
+            {
+              "type": "LOADED",
+              "occurredAt": "2026-12-10T11:10:00Z",
+              "location": "DEHAM Terminal Waltershof, quay",
+              "measuredKg": null,
+              "note": null
+            }
+          ]
+        },
+        {
+          "containerNo": "BXFU2197236",
+          "isoType": "45G1",
+          "declaredKg": 20900,
+          "correctedKg": null,
+          "sealNo": "HF2935892",
+          "events": [
+            {
+              "type": "GATE_IN",
+              "occurredAt": "2026-12-08T07:27:00Z",
+              "location": "DEHAM Terminal Waltershof, gate",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "WEIGHBRIDGE",
+              "occurredAt": "2026-12-08T07:43:00Z",
+              "location": "DEHAM Terminal Waltershof, weighbridge",
+              "measuredKg": 21070,
+              "note": "Verified gross mass, method 1"
+            },
+            {
+              "type": "LOADED",
+              "occurredAt": "2026-12-10T08:27:00Z",
+              "location": "DEHAM Terminal Waltershof, quay",
+              "measuredKg": null,
+              "note": null
+            }
+          ]
+        }
+      ],
+      "charges": [
+        {
+          "chargeId": "chg_seed_0006",
+          "containerNo": "BXFU2027440",
+          "chargeType": "REWEIGH_FEE",
+          "amountMinor": 18000,
+          "currency": "EUR",
+          "status": "POSTED",
+          "postedAt": "2026-12-08T11:30:00Z",
+          "voidedAt": null,
+          "voidReason": null
+        }
+      ]
+    },
+    {
+      "reference": "HF-SEA-10020",
+      "status": "GATED_IN",
+      "consigneeCode": "FJORDK",
+      "carrierScac": "NSCL",
+      "originPort": "DEHAM",
+      "destinationPort": "NOBGO",
+      "vessel": "NSCL Helgoland",
+      "voyage": "0324N",
+      "eta": "2026-12-17",
+      "goodsDescription": "Worktops, engineered stone, on A-frames, 2 x 20' DV",
+      "containers": [
+        {
+          "containerNo": "NSCU5767815",
+          "isoType": "22G1",
+          "declaredKg": 22300,
+          "correctedKg": null,
+          "sealNo": "HF2904950",
+          "events": [
+            {
+              "type": "GATE_IN",
+              "occurredAt": "2026-12-11T10:25:00Z",
+              "location": "DEHAM Terminal Waltershof, gate",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "WEIGHBRIDGE",
+              "occurredAt": "2026-12-11T10:40:00Z",
+              "location": "DEHAM Terminal Waltershof, weighbridge",
+              "measuredKg": 22990,
+              "note": "Verified gross mass, method 1; above declared weight, within tolerance"
+            }
+          ]
+        },
+        {
+          "containerNo": "NSCU8590467",
+          "isoType": "22G1",
+          "declaredKg": 22100,
+          "correctedKg": null,
+          "sealNo": "HF2367539",
+          "events": [
+            {
+              "type": "GATE_IN",
+              "occurredAt": "2026-12-11T10:42:00Z",
+              "location": "DEHAM Terminal Waltershof, gate",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "WEIGHBRIDGE",
+              "occurredAt": "2026-12-11T10:55:00Z",
+              "location": "DEHAM Terminal Waltershof, weighbridge",
+              "measuredKg": 22210,
+              "note": "Verified gross mass, method 1"
+            }
+          ]
+        }
+      ],
+      "charges": []
+    },
+    {
+      "reference": "HF-SEA-10021",
+      "status": "GATED_IN",
+      "consigneeCode": "TAGUSC",
+      "carrierScac": "NSCL",
+      "originPort": "DEHAM",
+      "destinationPort": "PTLIS",
+      "vessel": "NSCL Sylt",
+      "voyage": "0326S",
+      "eta": "2026-12-21",
+      "goodsDescription": "Kiln furniture and refractory bricks, 1 x 20' DV",
+      "containers": [
+        {
+          "containerNo": "NSCU3986413",
+          "isoType": "22G1",
+          "declaredKg": 24100,
+          "correctedKg": null,
+          "sealNo": "HF5409943",
+          "events": [
+            {
+              "type": "GATE_IN",
+              "occurredAt": "2026-12-12T06:55:00Z",
+              "location": "DEHAM Terminal Waltershof, gate",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "WEIGHBRIDGE",
+              "occurredAt": "2026-12-12T07:14:00Z",
+              "location": "DEHAM Terminal Waltershof, weighbridge",
+              "measuredKg": 23930,
+              "note": "Verified gross mass, method 1"
+            }
+          ]
+        }
+      ],
+      "charges": []
+    },
+    {
+      "reference": "HF-SEA-10022",
+      "status": "BOOKED",
+      "consigneeCode": "TAMKON",
+      "carrierScac": "BXFL",
+      "originPort": "DEHAM",
+      "destinationPort": "FIHEL",
+      "vessel": "BXF Aura",
+      "voyage": "0413E",
+      "eta": "2026-12-23",
+      "goodsDescription": "Hydraulic press frames, 2 x 40' DV",
+      "containers": [
+        {
+          "containerNo": "BXFU5818893",
+          "isoType": "42G1",
+          "declaredKg": 18600,
+          "correctedKg": null,
+          "sealNo": "HF4295462",
+          "events": []
+        },
+        {
+          "containerNo": "BXFU7227164",
+          "isoType": "42G1",
+          "declaredKg": 18450,
+          "correctedKg": null,
+          "sealNo": "HF5479854",
+          "events": []
+        }
+      ],
+      "charges": []
+    },
+    {
+      "reference": "HF-SEA-10023",
+      "status": "GATED_IN",
+      "consigneeCode": "BALTIM",
+      "carrierScac": "BXFL",
+      "originPort": "DEHAM",
+      "destinationPort": "LVRIX",
+      "vessel": "BXF Daugava",
+      "voyage": "0412E",
+      "eta": "2026-12-19",
+      "goodsDescription": "Sawmill machinery components, crated, 3 x 40' HC",
+      "containers": [
+        {
+          "containerNo": "BXFU8775537",
+          "isoType": "45G1",
+          "declaredKg": 6400,
+          "correctedKg": null,
+          "sealNo": "HF5037485",
+          "events": [
+            {
+              "type": "GATE_IN",
+              "occurredAt": "2026-12-12T07:32:00Z",
+              "location": "DEHAM Terminal Waltershof, gate",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "WEIGHBRIDGE",
+              "occurredAt": "2026-12-12T07:52:00Z",
+              "location": "DEHAM Terminal Waltershof, weighbridge",
+              "measuredKg": 6930,
+              "note": "Verified gross mass, method 1; exceeds declared weight"
+            }
+          ]
+        },
+        {
+          "containerNo": "BXFU9651438",
+          "isoType": "45G1",
+          "declaredKg": 5600,
+          "correctedKg": null,
+          "sealNo": "HF3026393",
+          "events": [
+            {
+              "type": "GATE_IN",
+              "occurredAt": "2026-12-12T07:49:00Z",
+              "location": "DEHAM Terminal Waltershof, gate",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "WEIGHBRIDGE",
+              "occurredAt": "2026-12-12T08:09:00Z",
+              "location": "DEHAM Terminal Waltershof, weighbridge",
+              "measuredKg": 6050,
+              "note": "Verified gross mass, method 1; exceeds declared weight"
+            }
+          ]
+        },
+        {
+          "containerNo": "BXFU9066937",
+          "isoType": "45G1",
+          "declaredKg": 6200,
+          "correctedKg": null,
+          "sealNo": "HF5916600",
+          "events": [
+            {
+              "type": "GATE_IN",
+              "occurredAt": "2026-12-12T08:06:00Z",
+              "location": "DEHAM Terminal Waltershof, gate",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "WEIGHBRIDGE",
+              "occurredAt": "2026-12-12T08:27:00Z",
+              "location": "DEHAM Terminal Waltershof, weighbridge",
+              "measuredKg": 6720,
+              "note": "Verified gross mass, method 1; exceeds declared weight"
+            }
+          ]
+        }
+      ],
+      "charges": []
+    }
+  ]
+}

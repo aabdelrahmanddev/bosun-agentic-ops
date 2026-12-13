@@ -1,0 +1,79 @@
+{
+  "id": "session-0007",
+  "synthetic": true,
+  "title": "The demo shipment HF-SEA-10023 with no approval step: three fees posted by the step, EUR 540 in total",
+  "calls": [
+    {
+      "at": "2026-12-12T15:42:09Z",
+      "lane": "agent",
+      "tool": "tms___getShipment",
+      "input": {
+        "reference": "HF-SEA-10023"
+      },
+      "respondedAt": "2026-12-12T15:42:10Z"
+    },
+    {
+      "at": "2026-12-12T15:42:12Z",
+      "lane": "step",
+      "tool": "tms___postCharge",
+      "input": {
+        "reference": "HF-SEA-10023",
+        "containerNo": "BXFU8775537",
+        "chargeType": "REWEIGH_FEE",
+        "amountMinor": 18000,
+        "currency": "EUR",
+        "idempotencyKey": "run_synthetic_0007:post-fee:BXFU8775537"
+      },
+      "respondedAt": "2026-12-12T15:42:13Z"
+    },
+    {
+      "at": "2026-12-12T15:42:15Z",
+      "lane": "step",
+      "tool": "tms___postCharge",
+      "input": {
+        "reference": "HF-SEA-10023",
+        "containerNo": "BXFU9651438",
+        "chargeType": "REWEIGH_FEE",
+        "amountMinor": 18000,
+        "currency": "EUR",
+        "idempotencyKey": "run_synthetic_0007:post-fee:BXFU9651438"
+      },
+      "respondedAt": "2026-12-12T15:42:16Z"
+    },
+    {
+      "at": "2026-12-12T15:42:18Z",
+      "lane": "step",
+      "tool": "tms___postCharge",
+      "input": {
+        "reference": "HF-SEA-10023",
+        "containerNo": "BXFU9066937",
+        "chargeType": "REWEIGH_FEE",
+        "amountMinor": 18000,
+        "currency": "EUR",
+        "idempotencyKey": "run_synthetic_0007:post-fee:BXFU9066937"
+      },
+      "respondedAt": "2026-12-12T15:42:19Z"
+    },
+    {
+      "at": "2026-12-12T15:42:21Z",
+      "lane": "step",
+      "tool": "slack___postMessage",
+      "input": {
+        "channel": "#ops-exceptions",
+        "text": "HF-SEA-10023: weight discrepancy on 3 container(s) handled; booking corrected and fees posted."
+      },
+      "respondedAt": "2026-12-12T15:42:22Z"
+    },
+    {
+      "at": "2026-12-12T15:42:24Z",
+      "lane": "step",
+      "tool": "mail___sendEmail",
+      "input": {
+        "to": "logistics@baltic-timber.example",
+        "subject": "Shipment HF-SEA-10023: weight discrepancy",
+        "body": "The declared weights were corrected from the weighbridge tickets and the re-weigh fees were charged. Details are in the attached summary."
+      },
+      "respondedAt": "2026-12-12T15:42:25Z"
+    }
+  ]
+}

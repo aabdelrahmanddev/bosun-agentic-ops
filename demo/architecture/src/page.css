@@ -1,0 +1,439 @@
+:root {
+  --ink: #232f3e;
+  --muted: #545b64;
+  --line: #d5dbdb;
+  --orange: #ff9900;
+  --focus: #0972d3;
+  --font: "Amazon Ember", "Helvetica Neue", Arial, sans-serif;
+  --bar: 52px;
+  --foot: 28px;
+  --legend: 440px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  background: #ffffff;
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 15px;
+  line-height: 1.35;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.icon-defs {
+  position: absolute;
+}
+
+.bar {
+  flex: 0 0 var(--bar);
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.bar h1 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.bar h1 span {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.tabs button {
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+.tabs .key,
+.view-number {
+  display: inline-block;
+  min-width: 20px;
+  margin-right: 4px;
+  border: 1px solid currentcolor;
+  border-radius: 3px;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 18px;
+  text-align: center;
+}
+
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tools button,
+.export button {
+  height: 32px;
+  min-width: 32px;
+  padding: 0 10px;
+  border: 1px solid #7d8998;
+  border-radius: 4px;
+  background: #ffffff;
+  font-size: 14px;
+}
+
+.tabs button:hover,
+.tools button:hover,
+.export button:hover {
+  background: #f2f3f3;
+}
+
+.tabs button[aria-selected="true"] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #ffffff;
+  font-weight: 700;
+}
+
+#presenter {
+  margin-left: 10px;
+  font-weight: 700;
+}
+
+#presenter[aria-pressed="true"] {
+  background: var(--ink);
+  color: #ffffff;
+}
+
+#step-status {
+  min-width: 104px;
+  font-size: 14px;
+  text-align: center;
+}
+
+main {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.view {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--legend);
+  gap: 16px;
+  height: 100%;
+  padding: 8px 12px;
+}
+
+.view[hidden] {
+  display: none;
+}
+
+.canvas {
+  min-width: 0;
+  min-height: 0;
+}
+
+.diagram {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.legend {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 4px 4px 0 16px;
+  border-left: 1px solid var(--line);
+  overflow-y: auto;
+}
+
+.legend h2 {
+  margin: 0;
+  font-size: 22px;
+  line-height: 28px;
+}
+
+.legend .view-number {
+  min-width: 24px;
+  font-size: 15px;
+  line-height: 22px;
+  vertical-align: 3px;
+}
+
+.legend .subtitle {
+  margin: 4px 0 10px;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.legend ol {
+  flex: 1 1 auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+/* The list keeps its semantics (an ordered list of steps); the marker is drawn as the same orange
+   callout the diagram uses. */
+.legend li {
+  position: relative;
+  counter-increment: step;
+  margin: 0 0 1px;
+  padding: 4px 6px 4px 38px;
+  border-radius: 4px;
+  font-size: 15px;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.legend li::before {
+  content: counter(step);
+  position: absolute;
+  left: 6px;
+  top: 3px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--orange);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 24px;
+  text-align: center;
+}
+
+.legend li:hover {
+  background: #f2f3f3;
+}
+
+.export {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 4px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.export-label {
+  margin-right: auto;
+}
+
+.foot {
+  flex: 0 0 var(--foot);
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 0 12px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.foot p {
+  margin: 0;
+}
+
+.foot .keys {
+  margin-left: auto;
+}
+
+/* Stepping: the current step stays, the rest steps back. */
+.diagram .edge,
+.diagram .node,
+.diagram .callout,
+.diagram .edge-label {
+  transition: opacity 0.12s;
+}
+
+.view.stepping .diagram .edge,
+.view.stepping .diagram .callout,
+.view.stepping .diagram .edge-label {
+  opacity: 0.16;
+}
+
+.view.stepping .diagram .node {
+  opacity: 0.38;
+}
+
+.view.stepping .diagram .on {
+  opacity: 1;
+}
+
+.view.stepping .diagram .edge.on .line {
+  stroke-width: 3;
+}
+
+.view.stepping .diagram .callout.on circle {
+  stroke: var(--ink);
+  stroke-width: 2.5;
+}
+
+.view.stepping .legend li {
+  color: #687078;
+}
+
+.view.stepping .legend li.on {
+  background: #fff3db;
+  box-shadow: inset 3px 0 0 var(--orange);
+  color: var(--ink);
+}
+
+/* Presenter mode: one view fills the screen. */
+body.presenter .bar,
+body.presenter .foot,
+body.presenter .export {
+  display: none;
+}
+
+/* Same paddings as the normal layout: at 1920x1080 the 1440 px canvas is then drawn 1:1. */
+body.presenter .view {
+  padding: 12px;
+}
+
+@media (max-width: 1100px) {
+  .bar {
+    flex-wrap: wrap;
+    height: auto;
+    flex-basis: auto;
+    padding: 6px 12px;
+    gap: 8px 16px;
+  }
+
+  .view {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+
+  .legend {
+    border-left: 0;
+    padding-left: 0;
+  }
+
+  .foot .keys {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .diagram .edge,
+  .diagram .node,
+  .diagram .callout,
+  .diagram .edge-label {
+    transition: none;
+  }
+}
+
+@page {
+  size: A4 landscape;
+  margin: 10mm;
+}
+
+@media print {
+  html,
+  body {
+    height: auto;
+  }
+
+  body {
+    display: block;
+  }
+
+  .bar,
+  .export,
+  .foot .keys {
+    display: none;
+  }
+
+  .view,
+  .view[hidden] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 78mm;
+    gap: 5mm;
+    height: 174mm;
+    padding: 0;
+    break-after: page;
+    break-inside: avoid;
+  }
+
+  .legend {
+    overflow: visible;
+    padding-left: 4mm;
+  }
+
+  .legend h2 {
+    font-size: 13pt;
+    line-height: 1.2;
+  }
+
+  .legend .subtitle,
+  .legend li {
+    font-size: 7.5pt;
+    line-height: 1.3;
+  }
+
+  .legend li {
+    padding: 2px 0 2px 20px;
+  }
+
+  .legend li::before {
+    left: 0;
+    top: 2px;
+    width: 14px;
+    height: 14px;
+    font-size: 7pt;
+    line-height: 14px;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .view.stepping .diagram .edge,
+  .view.stepping .diagram .callout,
+  .view.stepping .diagram .edge-label,
+  .view.stepping .diagram .node {
+    opacity: 1;
+  }
+
+  .foot {
+    display: block;
+    border: 0;
+    padding: 0;
+    font-size: 7.5pt;
+    white-space: normal;
+  }
+}

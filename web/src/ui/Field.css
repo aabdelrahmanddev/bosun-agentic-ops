@@ -1,0 +1,75 @@
+.field {
+  display: grid;
+  gap: var(--s-1);
+}
+
+.field__label {
+  font: var(--text-small-strong);
+}
+
+.field__hint {
+  font: var(--text-small);
+  color: var(--ink-soft);
+}
+
+.field__control {
+  width: 100%;
+  min-height: var(--target);
+  padding: var(--s-2) var(--s-3);
+  border: var(--hair) solid var(--line-strong);
+  border-radius: var(--r-1);
+  background: var(--surface);
+  color: var(--ink);
+  transition: border-color var(--t-fast);
+}
+
+.field__control::placeholder {
+  color: var(--ink-faint);
+}
+
+.field__control:hover {
+  border-color: var(--accent);
+}
+
+.field__control[aria-invalid="true"] {
+  border-color: var(--deny);
+}
+
+.field__control--area {
+  min-height: var(--field-min);
+  resize: vertical;
+}
+
+.field__error {
+  font: var(--text-small);
+  color: var(--deny);
+}
+
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-3);
+  min-height: var(--target);
+  padding: var(--s-2) 0;
+}
+
+.check__box {
+  width: var(--mark);
+  height: var(--mark);
+  margin: var(--s-1) 0 0;
+  accent-color: var(--accent);
+}
+
+.check__label {
+  display: grid;
+  gap: var(--s-1);
+}
+
+.check__detail {
+  font: var(--text-small);
+  color: var(--ink-soft);
+}
+
+.field__control--code {
+  font: var(--text-code);
+}

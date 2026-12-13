@@ -1,0 +1,131 @@
+.flow {
+  overflow-x: auto;
+  padding-block: var(--s-4) var(--s-2);
+}
+
+.flow__grid {
+  display: grid;
+  grid-auto-rows: auto;
+  min-width: calc(var(--column) * 0.8);
+}
+
+/* The other outcome of a rule: a dashed bracket over the steps it passes by. */
+.flow__skip {
+  grid-row: 1;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  height: var(--s-6);
+  margin-block-end: calc(var(--s-1) * -1);
+  border: var(--rule) dashed var(--line-strong);
+  border-block-end: 0;
+  border-start-start-radius: var(--r-2);
+  border-start-end-radius: var(--r-2);
+}
+
+.flow__skip-label {
+  padding-inline: var(--s-2);
+  background: var(--paper);
+  font: var(--text-small);
+  color: var(--ink-soft);
+  translate: 0 -50%;
+}
+
+/* The line passes behind the shapes, at the height of their middle. */
+.flow__track {
+  align-self: start;
+  margin-block-start: calc((var(--target) - var(--rule)) / 2);
+  border-block-start: var(--rule) solid var(--ink);
+}
+
+.flow__cell {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  padding-inline: var(--s-1);
+}
+
+.flow__step,
+.flow__end {
+  display: grid;
+  justify-items: center;
+  gap: var(--s-1);
+  width: 100%;
+  padding: 0 0 var(--s-2);
+  border: 0;
+  border-radius: var(--r-1);
+  background: none;
+  color: var(--ink);
+  text-align: center;
+}
+
+.flow__step {
+  cursor: pointer;
+}
+
+.flow__shape {
+  width: var(--target);
+  height: var(--target);
+  padding: var(--s-2);
+  background: var(--paper);
+  fill: var(--paper);
+  stroke: var(--ink);
+  stroke-width: var(--rule);
+  stroke-linejoin: round;
+  transition:
+    fill var(--t-fast),
+    stroke var(--t-fast);
+}
+
+.flow__shape--end {
+  fill: var(--ink);
+}
+
+.flow__step:hover .flow__shape {
+  stroke: var(--accent);
+}
+
+.flow__step[aria-pressed="true"] .flow__shape {
+  fill: var(--accent-wash);
+  stroke: var(--accent);
+}
+
+.flow__id {
+  font: var(--text-small-strong);
+  overflow-wrap: anywhere;
+}
+
+.flow__step[aria-pressed="true"] .flow__id {
+  color: var(--accent);
+}
+
+.flow__kind {
+  font: var(--text-caption);
+  letter-spacing: var(--caption-tracking);
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.flow__detail,
+.flow__note {
+  font: var(--text-small);
+  color: var(--ink-soft);
+  overflow-wrap: break-word;
+}
+
+.flow__note {
+  color: var(--ink-faint);
+}
+
+.flow__issue {
+  font: var(--text-small-strong);
+}
+
+.flow__issue--error {
+  color: var(--deny);
+}
+
+.flow__issue--warning {
+  color: var(--warn);
+}

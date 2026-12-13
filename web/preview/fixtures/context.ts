@@ -1,0 +1,342 @@
+import {
+  ConnectionSchema,
+  ContextAnswerSchema,
+  type ContextQueryRequest,
+  OntologyElementSchema,
+  OntologyVersionSchema,
+} from '@bosun/contracts';
+import { connectionId, DAY, HOUR, hash, iso, TMS_CONNECTION, USERS } from './base.ts';
+
+export function connections(now: number) {
+  const base = { tenantId: 'hanse', environment: 'test', createdAt: iso(now - 2 * DAY) };
+  return [
+    {
+      ...base,
+      connectionId: TMS_CONNECTION,
+      type: 'tool_target',
+      displayName: 'Transport management system',
+      target: 'tms',
+      auth: 'oauth_client_credentials',
+      hasCredential: true,
+      status: 'connected',
+      tools: [
+        'tms___getShipment',
+        'tms___listContainerEvents',
+        'tms___findChange',
+        'tms___createException',
+        'tms___correctWeight',
+        'tms___postCharge',
+        'tms___voidCharge',
+        'tms___cancelShipment',
+      ],
+    },
+    {
+      ...base,
+      connectionId: connectionId(2),
+      type: 'tool_target',
+      displayName: 'E-mail',
+      target: 'mail',
+      auth: 'aws_iam',
+      hasCredential: false,
+      status: 'connected',
+      tools: ['mail___sendEmail'],
+    },
+    {
+      ...base,
+      connectionId: connectionId(5),
+      type: 'tool_target',
+      displayName: 'Slack',
+      target: 'slack',
+      auth: 'oauth_consent',
+      hasCredential: true,
+      status: 'connected',
+      tools: ['slack___postMessage'],
+    },
+    {
+      ...base,
+      connectionId: connectionId(3),
+      type: 'document_source',
+      displayName: 'Procedures and contracts',
+      auth: 'aws_iam',
+      hasCredential: false,
+      status: 'connected',
+      tools: [],
+      lastSyncAt: iso(now - 2 * HOUR),
+    },
+    {
+      ...base,
+      connectionId: connectionId(4),
+      type: 'structured_source',
+      displayName: 'TMS tables',
+      auth: 'aws_iam',
+      hasCredential: false,
+      status: 'connected',
+      tools: [],
+      lastSyncAt: iso(now - 35 * 60_000),
+    },
+  ].map((connection) => ConnectionSchema.parse(connection));
+}
+
+const CONNECTOR_KINDS: Record<string, { type: string; auth: string; tools: string[] }> = {
+  slack: { type: 'tool_target', auth: 'oauth_consent', tools: ['slack___postMessage'] },
+  tms: { type: 'tool_target', auth: 'oauth_client_credentials', tools: ['tms___getShipment'] },
+  mail: { type: 'tool_target', auth: 'oauth_consent', tools: ['mail___sendEmail'] },
+  documents: { type: 'document_source', auth: 'oauth_consent', tools: [] },
+};
+
+/** A connection made in the preview: it waits for consent, then is connected. */
+export function newConnection(
+  createdAt: number,
+  id: ReturnType<typeof connectionId>,
+  connector: string,
+  displayName: string,
+  connected: boolean,
+) {
+  const kind = CONNECTOR_KINDS[connector] ?? CONNECTOR_KINDS.documents;
+  return ConnectionSchema.parse({
+    connectionId: id,
+    tenantId: 'hanse',
+    environment: 'test',
+    type: kind?.type,
+    displayName,
+    ...(kind?.type === 'tool_target' ? { target: connector } : {}),
+    auth: kind?.auth,
+    hasCredential: connected,
+    status: connected ? 'connected' : 'pending',
+    tools: connected ? (kind?.tools ?? []) : [],
+    ...(connected && kind?.type !== 'tool_target' ? { lastSyncAt: iso(createdAt) } : {}),
+    createdAt: iso(createdAt),
+  });
+}
+
+const PACK_DOC = 'Freight-forwarding pack, core ontology';
+const core = (sentence: string) => ({
+  layer: 'core',
+  provenance: { document: PACK_DOC, sentence },
+  review: { state: 'approved' },
+});
+
+export function ontologyElements(now: number) {
+  const reviewed = { state: 'approved', reviewedBy: USERS.carla, reviewedAt: iso(now - DAY) };
+  return [
+    {
+      ...core('A shipment is one booking of goods moved for a consignee.'),
+      kind: 'entity',
+      iri: 'ont:Shipment',
+      label: 'Shipment',
+      description: 'One booking, with its containers, charges and parties.',
+    },
+    {
+      ...core('A container is a unit of a shipment, identified by an ISO 6346 number.'),
+      kind: 'entity',
+      iri: 'ont:Container',
+      label: 'Container',
+      description: 'A unit of a shipment with a declared weight.',
+    },
+    {
+      ...core('The consignee is the party the goods are delivered to.'),
+      kind: 'entity',
+      iri: 'ont:Consignee',
+      label: 'Consignee',
+    },
+    {
+      ...core('A carrier manifest lists the containers a carrier has loaded, with their weights.'),
+      kind: 'entity',
+      iri: 'ont:Manifest',
+      label: 'Carrier manifest',
+    },
+    {
+      ...core('A weighbridge reading is a measured gross weight of one container.'),
+      kind: 'entity',
+      iri: 'ont:WeighbridgeReading',
+      label: 'Weighbridge reading',
+    },
+    {
+      ...core('A re-weigh fee is charged when a container had to be weighed again.'),
+      kind: 'entity',
+      iri: 'ont:ReweighFee',
+      label: 'Re-weigh fee',
+    },
+    {
+      ...core('Each container belongs to exactly one shipment.'),
+      kind: 'relationship',
+      iri: 'ont:belongsToShipment',
+      label: 'belongs to',
+      from: 'ont:Container',
+      to: 'ont:Shipment',
+    },
+    {
+      ...core('A shipment is consigned to one consignee.'),
+      kind: 'relationship',
+      iri: 'ont:consignedTo',
+      label: 'is consigned to',
+      from: 'ont:Shipment',
+      to: 'ont:Consignee',
+    },
+    {
+      ...core('A manifest declares the gross weight of each container it lists.'),
+      kind: 'relationship',
+      iri: 'ont:declares',
+      label: 'declares',
+      from: 'ont:Manifest',
+      to: 'ont:Container',
+    },
+    {
+      ...core('A weighbridge reading measures one container.'),
+      kind: 'relationship',
+      iri: 'ont:measures',
+      label: 'measures',
+      from: 'ont:WeighbridgeReading',
+      to: 'ont:Container',
+    },
+    {
+      ...core(
+        'A declared weight is a discrepancy when it deviates from the measured weight by more than 5 %.',
+      ),
+      kind: 'rule',
+      iri: 'ont:WeightToleranceRule',
+      label: 'Weight tolerance',
+      statement:
+        'A declared container weight is a discrepancy when it deviates from the measured weight by more than 5 %.',
+      appliesTo: ['ont:Container'],
+      parameters: { tolerancePct: 5 },
+    },
+    {
+      ...core('The re-weigh fee is charged once per container per shipment.'),
+      kind: 'rule',
+      iri: 'ont:ReweighFeeRule',
+      label: 'Re-weigh fee',
+      statement:
+        'A re-weigh fee is charged once per container per shipment when the weight discrepancy exceeds the tolerance.',
+      appliesTo: ['ont:ReweighFee', 'ont:Container'],
+      parameters: { feeAmountMinor: 18000, feeCurrency: 'EUR', chargeType: 'REWEIGH_FEE' },
+    },
+    {
+      kind: 'rule',
+      iri: 'hf:BalticTimberTerms',
+      label: 'Baltic Timber: fee waiver below 2 %',
+      layer: 'extension',
+      statement: 'For consignee Baltic Timber, no re-weigh fee is charged when the deviation is below 2 %.',
+      appliesTo: ['ont:Consignee', 'ont:ReweighFee'],
+      parameters: { waiverBelowPct: 2 },
+      provenance: {
+        document: 'customer-terms-baltic-timber.md, section 4.2',
+        sentence: 'Hanse Freight waives the re-weigh fee for Baltic Timber where the deviation is below 2 %.',
+      },
+      review: reviewed,
+    },
+    {
+      kind: 'relationship',
+      iri: 'hf:subjectToReweighFee',
+      label: 'is subject to',
+      layer: 'extension',
+      description:
+        'The re-weigh fee recorded against a container whose measured weight deviates from its declared weight.',
+      from: 'ont:Container',
+      to: 'ont:ReweighFee',
+      provenance: {
+        document: 'reweigh-fee-policy-v2.md, section 3.2',
+        sentence:
+          'A container whose measured weight deviates from its declared weight by more than 5 % is subject to the re-weigh fee, and the fee is recorded against that container on the shipment.',
+      },
+      review: { state: 'proposed' },
+    },
+    {
+      kind: 'rule',
+      iri: 'hf:ReweighFeePolicyRule',
+      label: 'Re-weigh fee (Hanse policy 2.0)',
+      layer: 'extension',
+      description: "Hanse's statement of the re-weigh fee, drafted from version 2.0 of its policy.",
+      statement:
+        'A re-weigh fee of EUR 180 is charged per container when the measured weight deviates from the declared weight by more than 5 %.',
+      appliesTo: ['ont:ReweighFee'],
+      parameters: { thresholdPct: 5, feeAmountMinor: 18000, feeCurrency: 'EUR' },
+      provenance: {
+        document: 'reweigh-fee-policy-v2.md, section 3.1',
+        sentence:
+          'Hanse Freight charges a re-weigh fee of EUR 180 per container when the measured weight deviates from the declared weight by more than 5 %.',
+      },
+      review: { state: 'proposed' },
+    },
+  ].map((element) => OntologyElementSchema.parse(element));
+}
+
+export function ontologyVersion(
+  now: number,
+  version: number,
+  uploaded: { test: boolean; prod: boolean },
+  count: number,
+) {
+  return OntologyVersionSchema.parse({
+    tenantId: 'hanse',
+    ref: `hf-ontology@${version}`,
+    version,
+    coreVersion: 1,
+    turtleHash: hash(`ontology-${version}`),
+    approvedBy: USERS.carla,
+    approvedAt: iso(now - (13 - version) * DAY),
+    uploadedAt: {
+      ...(uploaded.test ? { test: iso(now - (13 - version) * DAY + HOUR) } : {}),
+      ...(uploaded.prod ? { prod: iso(now - (13 - version) * DAY + 5 * HOUR) } : {}),
+    },
+    elementCount: count,
+  });
+}
+
+/** The same question answered for two personas: the junior persona is not shown the commercial terms. */
+export function contextAnswer(now: number, request: ContextQueryRequest, ownPersona: string) {
+  const persona = request.persona ?? ownPersona;
+  const full = persona === 'ops-lead';
+  const shared = [
+    {
+      iri: 'ont:WeightToleranceRule',
+      source: 'carrier-manifest-discrepancy-procedure.md, section 4.1',
+      excerpt:
+        'A deviation of more than 5 % between the declared and the measured gross weight is a discrepancy.',
+    },
+    {
+      iri: 'ont:ReweighFeeRule',
+      source: 'fee-schedule-2026.md, item A-07',
+      excerpt: 'Re-weigh fee: EUR 180 per container, once per container per shipment.',
+    },
+  ];
+  return ContextAnswerSchema.parse({
+    answer: full
+      ? 'A deviation of more than 5 % is a weight discrepancy. The booking is corrected to the measured weight and a re-weigh fee of €180 is charged once per container. For Baltic Timber the fee is waived below 2 %, and charges on one shipment above €500 in total need the operations lead.'
+      : 'A deviation of more than 5 % is a weight discrepancy. The booking is corrected to the measured weight and a re-weigh fee of €180 is charged once per container. Whether this customer has special terms is not visible to this persona.',
+    citations: full
+      ? [
+          ...shared,
+          {
+            iri: 'hf:BalticTimberTerms',
+            source: 'customer-terms-baltic-timber.md, section 4.2',
+            excerpt:
+              'Hanse Freight waives the re-weigh fee for Baltic Timber where the deviation is below 2 %.',
+          },
+        ]
+      : shared,
+    ref: {
+      query: request.question,
+      resultHash: hash(`answer-${persona}`),
+      ontologyVersion: 'hf-ontology@12',
+      asOf: iso(now - 35 * 60_000),
+      persona,
+    },
+    withheld: full ? [] : ['customer_terms.fee_waiver_pct', 'customer_terms.credit_limit_minor'],
+  });
+}
+
+/** What the sandbox TMS answers for the demo shipment. */
+export const BOOKING = {
+  reference: 'HF-SEA-10023',
+  consignee: 'Baltic Timber',
+  carrier: 'Nordic Lines',
+  status: 'IN_TRANSIT',
+  containers: [
+    { containerNo: 'MSKU1234565', declaredKg: 6100 },
+    { containerNo: 'MSKU4481208', declaredKg: 6050 },
+    { containerNo: 'TCLU7719340', declaredKg: 6050 },
+  ],
+  declaredTotalKg: 18200,
+  charges: [],
+};

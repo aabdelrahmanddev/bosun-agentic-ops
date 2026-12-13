@@ -128,3 +128,67 @@ Each entry: the decision, the alternatives, and why. Entries marked **Review** a
 - **Alternatives.** No visual check until the platform is deployed.
 - **Why.** The brief asks for every screen to be checked by screenshot. The fixtures are test data for the UI, not
   a model or platform simulator, and they are never used as demo evidence.
+
+## D-016 Container images are built in AWS CodeBuild, not on the developer's machine (2026-12-13) — Review
+
+- **Decision.** The two container images (`control-plane` for ECS on Fargate, `agent-host` for AgentCore Runtime)
+  are built by a CodeBuild project on an ARM64 build host and pushed to ECR. `make deploy` uploads the source,
+  starts the build, waits for it, and passes the image digest to the stacks.
+- **Alternatives.** CDK `DockerImageAsset`, which builds with a local Docker daemon.
+- **Why.** Docker is not installed on this machine, and AgentCore Runtime requires ARM64 images, which an Intel
+  laptop can only produce through emulation. A cloud build needs neither, gives the same image from any machine
+  and from CI, and deploying by digest makes a rollback exact. Cost: a few cents per build.
+
+## D-017 Official AWS icons are vendored unmodified; the web font is self-hosted (2026-12-13)
+
+- **Decision.** The architecture page uses SVG files copied unchanged from the AWS Architecture Icons package of
+  31 July 2026, kept in `demo/architecture/icons/` with a notice of their source. AWS Context and AWS Greenlight
+  have no icon in that release and are drawn with the official "Artificial Intelligence" category icon and a
+  label. The web app's one type family, Source Sans 3 (SIL Open Font License), is bundled from
+  `@fontsource-variable/source-sans-3`.
+- **Alternatives.** Hot-linking icons or fonts from a CDN; drawing our own service marks.
+- **Why.** Both the page and the app must work offline in a presentation. The package ships no licence file, so
+  the notice records the source page and its terms of use instead. A hook blocks edits to the icon folder.
+
+## D-018 Choices made while writing the shared contracts (2026-12-13)
+
+The design left these open; `libs/contracts` settles them, and every package follows.
+
+- **A sixth risk class, `write`.** The design lists read, low, monetary, destructive and external. A change to
+  the system of record that is none of these (a weight correction, a void) needs a class that is not
+  agent-callable; calling it `low` would have let an agent do it.
+- **Step idempotency.** `mode` says how the target makes a retry safe (`native` key, `lookup` by reference,
+  `none`); an optional `key` list scopes the key to business fields instead of run and step.
+- **`onDeny` is a tagged object** (`approval`, `escalate`, `fail`) so a malformed one reports an exact path.
+- **Agent definitions live inside the Workflow Spec** and are referenced as `name@version`.
+- **The connection is part of the action hash**, carried in the signed run context, so an approval cannot be
+  replayed against another connection.
+- **The executor signs run contexts itself** with a KMS key, so running executions survive a control-plane
+  outage (§5.3). The interceptor and the agent host hold only the public key.
+- **One interceptor function per tenant environment**, with tenant and environment set by the deployer as
+  function configuration, never read from a request.
+- **Lane scopes** are `bosun-gateway/lane.agent`, `.step` and `.approved` on a resource server; a token must
+  carry exactly one.
+- **Approval requests reach the control plane on a queue**, carrying references and hashes, not the payload.
+- **Length limits** (tenant id 20, workflow name 40, persona 24) keep derived AWS names inside their limits.
+- **Unverified:** the name alphabets of AgentCore gateways, policy engines and runtimes are from memory. The
+  first `cdk deploy` confirms them.
+
+## D-019 What the policy pack settles, and what only AgentCore can confirm (2026-12-13) — Review
+
+- **Decision.** The freight pack (25 policies) is plain Cedar for per-call rules and Dogwood for the cumulative
+  fee limit, tested with the official evaluators. The cumulative rule is the design's exact rule: the sum of
+  `amountMinor` over the step lane's `postCharge` calls of the session, including the current call, may not
+  exceed the selected limit. It needed no arithmetic, because `formerly` includes the current request. The
+  default variant is the tightest (EUR 250 per run); the demo selects EUR 500. The bounded ceiling check runs on
+  the tenant's own policies only: with the baseline `forbid` policies included it would hide a violation.
+- **Alternatives.** A count limit (equivalent only while the fee is fixed); keeping every durable limit in the
+  interceptor and none in policy.
+- **Why.** The sum is what the written procedure says, and it evaluates locally. The interceptor's durable
+  counter still enforces the same limit across sessions (TD-07), so a difference in AgentCore's behaviour
+  degrades to one layer, not to none.
+- **Not confirmed until it runs on AgentCore.** The two example policies in the AWS documentation do not
+  validate against the Dogwood package's default event schema, so the pack is validated against an override that
+  declares `eventResource`. Whether AgentCore's response events carry the request input, whether history is kept
+  per principal or per session, whether denied requests stay in history, and how the limit of three temporal
+  operators is counted are all undocumented. `docs/VERIFICATION.md` lists them as the first checks after deploy.

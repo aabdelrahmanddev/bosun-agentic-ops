@@ -1,0 +1,33 @@
+.toasts {
+  position: fixed;
+  inset-block-end: var(--s-5);
+  inset-inline-end: var(--s-5);
+  z-index: 20;
+  display: grid;
+  gap: var(--s-2);
+  max-width: var(--reading);
+}
+
+.toast {
+  padding: var(--s-3) var(--s-4);
+  border: var(--hair) solid var(--line-strong);
+  border-inline-start: var(--s-1) solid var(--accent);
+  border-radius: var(--r-1);
+  background: var(--surface);
+  animation: toast-arrive var(--t-step) var(--ease) both;
+}
+
+.toast--allow {
+  border-inline-start-color: var(--allow);
+}
+
+.toast--deny {
+  border-inline-start-color: var(--deny);
+}
+
+@keyframes toast-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(var(--rise));
+  }
+}

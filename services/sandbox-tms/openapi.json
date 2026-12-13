@@ -1,0 +1,1881 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Transport Management System API",
+    "version": "1.0.0",
+    "description": "System of record for shipment bookings: shipments, containers, container events, charges and exceptions. Weights are whole kilograms. Money is an integer amount in minor units with a currency code. Every write is recorded in a change log."
+  },
+  "servers": [
+    {
+      "url": "https://sandbox-tms.invalid",
+      "description": "Placeholder. The infrastructure stack replaces it with the endpoint of the deployed HTTP API."
+    }
+  ],
+  "security": [
+    {
+      "tmsOAuth": ["tms/access"]
+    }
+  ],
+  "paths": {
+    "/shipments/{reference}": {
+      "get": {
+        "operationId": "getShipment",
+        "summary": "Read a shipment booking",
+        "description": "Returns the booking for one shipment as the transport-management system holds it: status, consignee, carrier, route, every container with its declared weight and (if one was recorded) its corrected weight, and all charges. Use it first whenever a task names a shipment reference, and again before correcting a weight, because correctWeight needs the declared weight exactly as it is stored. Read-only.",
+        "parameters": [
+          {
+            "name": "reference",
+            "in": "path",
+            "required": true,
+            "description": "Shipment reference of the booking, for example HF-SEA-10023.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z0-9][A-Z0-9-]{2,31}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The shipment.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "reference": {
+                      "description": "Shipment reference of the booking, for example HF-SEA-10023.",
+                      "type": "string",
+                      "pattern": "^[A-Z0-9][A-Z0-9-]{2,31}$"
+                    },
+                    "status": {
+                      "description": "Current status.",
+                      "type": "string",
+                      "enum": ["BOOKED", "GATED_IN", "IN_TRANSIT", "ARRIVED", "DELIVERED", "CANCELLED"]
+                    },
+                    "originPort": {
+                      "description": "UN/LOCODE of the port of loading.",
+                      "type": "string"
+                    },
+                    "destinationPort": {
+                      "description": "UN/LOCODE of the port of discharge.",
+                      "type": "string"
+                    },
+                    "vessel": {
+                      "description": "Name of the vessel.",
+                      "type": "string"
+                    },
+                    "voyage": {
+                      "description": "Voyage number.",
+                      "type": "string"
+                    },
+                    "eta": {
+                      "description": "Estimated date of arrival at the destination port (YYYY-MM-DD).",
+                      "type": "string"
+                    },
+                    "goodsDescription": {
+                      "description": "Description of the goods as booked.",
+                      "type": "string"
+                    },
+                    "consignee": {
+                      "description": "The party the goods are shipped to.",
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "description": "Customer code of the consignee.",
+                          "type": "string"
+                        },
+                        "name": {
+                          "description": "Name.",
+                          "type": "string"
+                        },
+                        "city": {
+                          "description": "City.",
+                          "type": "string"
+                        },
+                        "country": {
+                          "description": "ISO 3166-1 alpha-2 country code.",
+                          "type": "string"
+                        }
+                      },
+                      "required": ["code", "name", "city", "country"],
+                      "additionalProperties": false
+                    },
+                    "carrier": {
+                      "description": "The ocean carrier.",
+                      "type": "object",
+                      "properties": {
+                        "scac": {
+                          "description": "Standard Carrier Alpha Code.",
+                          "type": "string"
+                        },
+                        "name": {
+                          "description": "Name.",
+                          "type": "string"
+                        }
+                      },
+                      "required": ["scac", "name"],
+                      "additionalProperties": false
+                    },
+                    "containers": {
+                      "description": "The containers of the shipment with their weights.",
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "containerNo": {
+                            "description": "Container number: four letters and seven digits (ISO 6346), for example BXFU8775537.",
+                            "type": "string",
+                            "pattern": "^[A-Z]{4}[0-9]{7}$"
+                          },
+                          "isoType": {
+                            "description": "ISO 6346 size and type code, for example 45G1.",
+                            "type": "string"
+                          },
+                          "declaredKg": {
+                            "description": "Weight declared in the booking, in whole kilograms.",
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 100000
+                          },
+                          "correctedKg": {
+                            "description": "Corrected weight in whole kilograms, or null if the declared weight has not been corrected.",
+                            "nullable": true,
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 100000
+                          },
+                          "sealNo": {
+                            "description": "Seal number.",
+                            "type": "string"
+                          }
+                        },
+                        "required": ["containerNo", "isoType", "declaredKg", "correctedKg", "sealNo"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "charges": {
+                      "description": "All charges on the shipment, including void ones.",
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "chargeId": {
+                            "description": "Identifier of the charge, as returned by postCharge or listed by getShipment.",
+                            "type": "string",
+                            "pattern": "^chg_[A-Za-z0-9_]{1,60}$"
+                          },
+                          "reference": {
+                            "description": "Shipment reference of the booking, for example HF-SEA-10023.",
+                            "type": "string",
+                            "pattern": "^[A-Z0-9][A-Z0-9-]{2,31}$"
+                          },
+                          "containerNo": {
+                            "description": "Container number: four letters and seven digits (ISO 6346), for example BXFU8775537.",
+                            "type": "string",
+                            "pattern": "^[A-Z]{4}[0-9]{7}$"
+                          },
+                          "chargeType": {
+                            "description": "Kind of charge.",
+                            "type": "string",
+                            "enum": ["REWEIGH_FEE", "DEMURRAGE", "HANDLING"]
+                          },
+                          "amountMinor": {
+                            "description": "Amount in minor units of the currency, as a whole number: 18000 means 180.00.",
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 100000000
+                          },
+                          "currency": {
+                            "description": "ISO 4217 currency code of the amount.",
+                            "type": "string",
+                            "enum": ["EUR", "USD"]
+                          },
+                          "status": {
+                            "description": "Current status.",
+                            "type": "string",
+                            "enum": ["POSTED", "VOID"]
+                          },
+                          "postedAt": {
+                            "description": "When the charge was posted (ISO 8601, UTC).",
+                            "type": "string"
+                          },
+                          "voidedAt": {
+                            "description": "When the charge was voided (ISO 8601, UTC), or null if it is not void.",
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "voidReason": {
+                            "description": "Reason given when the charge was voided, or null.",
+                            "nullable": true,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "chargeId",
+                          "reference",
+                          "containerNo",
+                          "chargeType",
+                          "amountMinor",
+                          "currency",
+                          "status",
+                          "postedAt",
+                          "voidedAt",
+                          "voidReason"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "reference",
+                    "status",
+                    "originPort",
+                    "destinationPort",
+                    "vessel",
+                    "voyage",
+                    "eta",
+                    "goodsDescription",
+                    "consignee",
+                    "carrier",
+                    "containers",
+                    "charges"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the required scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No shipment has this reference.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/shipments/{reference}/containers/{containerNo}/events": {
+      "get": {
+        "operationId": "listContainerEvents",
+        "summary": "List the events of one container",
+        "description": "Returns the recorded events of one container of a shipment, oldest first: gate-in, weighbridge, loading, discharge, customs release and gate-out. A WEIGHBRIDGE event carries the weight the terminal measured. Use it to compare a measured weight with the declared weight from getShipment, and cite the eventId as evidence. Read-only.",
+        "parameters": [
+          {
+            "name": "reference",
+            "in": "path",
+            "required": true,
+            "description": "Shipment reference of the booking, for example HF-SEA-10023.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z0-9][A-Z0-9-]{2,31}$"
+            }
+          },
+          {
+            "name": "containerNo",
+            "in": "path",
+            "required": true,
+            "description": "Container number: four letters and seven digits (ISO 6346), for example BXFU8775537.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]{4}[0-9]{7}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The events of the container. The list is empty when nothing has been recorded yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "reference": {
+                      "description": "Shipment reference of the booking, for example HF-SEA-10023.",
+                      "type": "string",
+                      "pattern": "^[A-Z0-9][A-Z0-9-]{2,31}$"
+                    },
+                    "containerNo": {
+                      "description": "Container number: four letters and seven digits (ISO 6346), for example BXFU8775537.",
+                      "type": "string",
+                      "pattern": "^[A-Z]{4}[0-9]{7}$"
+                    },
+                    "events": {
+                      "description": "Events of the container, oldest first.",
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "eventId": {
+                            "description": "Identifier of the event. Cite it when using the event as evidence.",
+                            "type": "string"
+                          },
+                          "type": {
+                            "description": "Kind of event. WEIGHBRIDGE events carry a measured weight.",
+                            "type": "string",
+                            "enum": [
+                              "GATE_IN",
+                              "WEIGHBRIDGE",
+                              "LOADED",
+                              "DISCHARGED",
+                              "CUSTOMS_RELEASE",
+                              "GATE_OUT"
+                            ]
+                          },
+                          "occurredAt": {
+                            "description": "When the event happened (ISO 8601, UTC).",
+                            "type": "string"
+                          },
+                          "location": {
+                            "description": "Where the event happened.",
+                            "type": "string"
+                          },
+                          "measuredKg": {
+                            "description": "Weight measured at this event in whole kilograms, or null if nothing was weighed.",
+                            "nullable": true,
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 100000
+                          },
+                          "note": {
+                            "description": "Remark recorded with the event, or null.",
+                            "nullable": true,
+                            "type": "string"
+                          }
+                        },
+                        "required": ["eventId", "type", "occurredAt", "location", "measuredKg", "note"],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": ["reference", "containerNo", "events"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the required scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such shipment, or the container is not part of it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/changes/{clientRef}": {
+      "get": {
+        "operationId": "findChange",
+        "summary": "Look up a write by its clientRef or idempotencyKey",
+        "description": "Returns the change-log entry written by an earlier write that carried the given clientRef or idempotencyKey. Use it to find out whether a write whose response was lost (a timeout or a dropped connection) was applied: an entry means the write was committed and must not be sent again; 404 means it was not applied. Read-only.",
+        "parameters": [
+          {
+            "name": "clientRef",
+            "in": "path",
+            "required": true,
+            "description": "The clientRef or idempotencyKey that was sent with the write being looked up.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._~:-]{1,128}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The change that was recorded with this reference.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "changeId": {
+                      "description": "Identifier of the change-log entry that records this write.",
+                      "type": "string"
+                    },
+                    "time": {
+                      "description": "When the change was committed (ISO 8601, UTC).",
+                      "type": "string"
+                    },
+                    "operation": {
+                      "description": "Name of the operation that made the change, for example correctWeight.",
+                      "type": "string"
+                    },
+                    "reference": {
+                      "description": "Shipment reference the change belongs to, or null.",
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "clientRef": {
+                      "description": "The clientRef or idempotencyKey of the write, or null for a write that carries none.",
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "actor": {
+                      "description": "OAuth client id of the caller that made the change.",
+                      "type": "string"
+                    },
+                    "before": {
+                      "description": "State before the change, or null if the change created something.",
+                      "nullable": true,
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "after": {
+                      "description": "State after the change.",
+                      "nullable": true,
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  },
+                  "required": [
+                    "changeId",
+                    "time",
+                    "operation",
+                    "reference",
+                    "clientRef",
+                    "actor",
+                    "before",
+                    "after"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the required scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No write with this reference has been applied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/exceptions": {
+      "post": {
+        "operationId": "createException",
+        "summary": "Open an exception record on a shipment",
+        "description": "Records that something about a shipment needs attention, for example that a measured container weight differs from the declared weight, together with the evidence. It does not change the booking. Use it when a discrepancy has been established and before any correction is proposed. A clientRef that was already used is refused with 409 and nothing is created.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "description": "Shipment reference of the booking, for example HF-SEA-10023.",
+                    "type": "string",
+                    "pattern": "^[A-Z0-9][A-Z0-9-]{2,31}$"
+                  },
+                  "kind": {
+                    "description": "Category of the exception.",
+                    "type": "string",
+                    "enum": ["WEIGHT_DISCREPANCY", "DOCUMENT_MISMATCH", "OTHER"]
+                  },
+                  "summary": {
+                    "description": "What is wrong, in one or two plain sentences.",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  },
+                  "evidence": {
+                    "description": "Facts that support the exception, one per entry, each naming its source (for example a container event id and its measured weight).",
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 1000
+                    }
+                  },
+                  "clientRef": {
+                    "description": "Caller-chosen reference that identifies this one write. The system applies a given clientRef at most once and records it in the change log, where findChange can look it up.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._~:-]{1,128}$"
+                  }
+                },
+                "required": ["reference", "kind", "summary", "evidence", "clientRef"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The exception record that was created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "exceptionId": {
+                      "description": "Identifier of the exception record.",
+                      "type": "string"
+                    },
+                    "reference": {
+                      "description": "Shipment reference of the booking, for example HF-SEA-10023.",
+                      "type": "string",
+                      "pattern": "^[A-Z0-9][A-Z0-9-]{2,31}$"
+                    },
+                    "kind": {
+                      "description": "Category of the exception.",
+                      "type": "string",
+                      "enum": ["WEIGHT_DISCREPANCY", "DOCUMENT_MISMATCH", "OTHER"]
+                    },
+                    "summary": {
+                      "description": "What is wrong, in one or two plain sentences.",
+                      "type": "string"
+                    },
+                    "evidence": {
+                      "description": "Facts that support the exception, one per entry, each naming its source (for example a container event id and its measured weight).",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "status": {
+                      "description": "Current status.",
+                      "type": "string",
+                      "enum": ["OPEN"]
+                    },
+                    "createdAt": {
+                      "description": "When the record was created (ISO 8601, UTC).",
+                      "type": "string"
+                    },
+                    "changeId": {
+                      "description": "Identifier of the change-log entry that records this write.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "exceptionId",
+                    "reference",
+                    "kind",
+                    "summary",
+                    "evidence",
+                    "status",
+                    "createdAt",
+                    "changeId"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the required scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No shipment has this reference.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The clientRef was already used by an earlier write. The response carries the changeId of that write.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/shipments/{reference}/containers/{containerNo}/weight": {
+      "post": {
+        "operationId": "correctWeight",
+        "summary": "Record a corrected weight for a container",
+        "description": "Stores a corrected weight for one container of a shipment. The declared weight is kept and the corrected weight is recorded beside it. The call must state the declared weight it is based on: if the stored declared weight differs, nothing is changed and 409 is returned, and the shipment has to be read again. This operation does not return the original result when repeated: a clientRef that was already used is refused with 409. If a call ends without a response, do not repeat it; use findChange with the same clientRef to learn whether it was applied.",
+        "parameters": [
+          {
+            "name": "reference",
+            "in": "path",
+            "required": true,
+            "description": "Shipment reference of the booking, for example HF-SEA-10023.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z0-9][A-Z0-9-]{2,31}$"
+            }
+          },
+          {
+            "name": "containerNo",
+            "in": "path",
+            "required": true,
+            "description": "Container number: four letters and seven digits (ISO 6346), for example BXFU8775537.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]{4}[0-9]{7}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "declaredKg": {
+                    "description": "Declared weight of the container in whole kilograms, exactly as getShipment currently returns it. The correction is refused if the stored value differs.",
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100000
+                  },
+                  "correctedKg": {
+                    "description": "Corrected weight of the container in whole kilograms.",
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100000
+                  },
+                  "clientRef": {
+                    "description": "Caller-chosen reference that identifies this one write. The system applies a given clientRef at most once and records it in the change log, where findChange can look it up.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._~:-]{1,128}$"
+                  }
+                },
+                "required": ["declaredKg", "correctedKg", "clientRef"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The correction was stored.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "reference": {
+                      "description": "Shipment reference of the booking, for example HF-SEA-10023.",
+                      "type": "string",
+                      "pattern": "^[A-Z0-9][A-Z0-9-]{2,31}$"
+                    },
+                    "containerNo": {
+                      "description": "Container number: four letters and seven digits (ISO 6346), for example BXFU8775537.",
+                      "type": "string",
+                      "pattern": "^[A-Z]{4}[0-9]{7}$"
+                    },
+                    "declaredKg": {
+                      "description": "Declared weight of the container in whole kilograms. A correction does not change it.",
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100000
+                    },
+                    "correctedKg": {
+                      "description": "Corrected weight now stored, in whole kilograms.",
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100000
+                    },
+                    "previousCorrectedKg": {
+                      "description": "Corrected weight before this call, or null if the container had none.",
+                      "nullable": true,
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100000
+                    },
+                    "changeId": {
+                      "description": "Identifier of the change-log entry that records this write.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "reference",
+                    "containerNo",
+                    "declaredKg",
+                    "correctedKg",
+                    "previousCorrectedKg",
+                    "changeId"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the required scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such shipment, or the container is not part of it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The declared weight does not match the stored one, the shipment is cancelled, or the clientRef was already used (the response then carries the changeId of the earlier write).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/charges": {
+      "post": {
+        "operationId": "postCharge",
+        "summary": "Post a charge against a container",
+        "description": "Adds a charge, such as a re-weigh fee, to one container of a shipment. This moves money: the consignee is billed for it. The operation is idempotent: repeating the call with the same idempotencyKey and the same values returns the original charge with status 200 and creates nothing, so it is safe to repeat after a lost response. The same idempotencyKey with different values is refused with 422.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "description": "Shipment reference of the booking, for example HF-SEA-10023.",
+                    "type": "string",
+                    "pattern": "^[A-Z0-9][A-Z0-9-]{2,31}$"
+                  },
+                  "containerNo": {
+                    "description": "Container number: four letters and seven digits (ISO 6346), for example BXFU8775537.",
+                    "type": "string",
+                    "pattern": "^[A-Z]{4}[0-9]{7}$"
+                  },
+                  "chargeType": {
+                    "description": "Kind of charge.",
+                    "type": "string",
+                    "enum": ["REWEIGH_FEE", "DEMURRAGE", "HANDLING"]
+                  },
+                  "amountMinor": {
+                    "description": "Amount in minor units of the currency, as a whole number: 18000 means 180.00.",
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100000000
+                  },
+                  "currency": {
+                    "description": "ISO 4217 currency code of the amount.",
+                    "type": "string",
+                    "enum": ["EUR", "USD"]
+                  },
+                  "idempotencyKey": {
+                    "description": "Key that identifies this one write. Repeating the call with the same key and the same values returns the original result and changes nothing.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._~:-]{1,128}$"
+                  }
+                },
+                "required": [
+                  "reference",
+                  "containerNo",
+                  "chargeType",
+                  "amountMinor",
+                  "currency",
+                  "idempotencyKey"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The idempotencyKey was used before with the same request. The original charge is returned and nothing was created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "chargeId": {
+                      "description": "Identifier of the charge, as returned by postCharge or listed by getShipment.",
+                      "type": "string",
+                      "pattern": "^chg_[A-Za-z0-9_]{1,60}$"
+                    },
+                    "reference": {
+                      "description": "Shipment reference of the booking, for example HF-SEA-10023.",
+                      "type": "string",
+                      "pattern": "^[A-Z0-9][A-Z0-9-]{2,31}$"
+                    },
+                    "containerNo": {
+                      "description": "Container number: four letters and seven digits (ISO 6346), for example BXFU8775537.",
+                      "type": "string",
+                      "pattern": "^[A-Z]{4}[0-9]{7}$"
+                    },
+                    "chargeType": {
+                      "description": "Kind of charge.",
+                      "type": "string",
+                      "enum": ["REWEIGH_FEE", "DEMURRAGE", "HANDLING"]
+                    },
+                    "amountMinor": {
+                      "description": "Amount in minor units of the currency, as a whole number: 18000 means 180.00.",
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100000000
+                    },
+                    "currency": {
+                      "description": "ISO 4217 currency code of the amount.",
+                      "type": "string",
+                      "enum": ["EUR", "USD"]
+                    },
+                    "status": {
+                      "description": "Current status.",
+                      "type": "string",
+                      "enum": ["POSTED", "VOID"]
+                    },
+                    "postedAt": {
+                      "description": "When the charge was posted (ISO 8601, UTC).",
+                      "type": "string"
+                    },
+                    "voidedAt": {
+                      "description": "When the charge was voided (ISO 8601, UTC), or null if it is not void.",
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "voidReason": {
+                      "description": "Reason given when the charge was voided, or null.",
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "changeId": {
+                      "description": "Identifier of the change-log entry that records this write.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "chargeId",
+                    "reference",
+                    "containerNo",
+                    "chargeType",
+                    "amountMinor",
+                    "currency",
+                    "status",
+                    "postedAt",
+                    "voidedAt",
+                    "voidReason",
+                    "changeId"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The charge that was created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "chargeId": {
+                      "description": "Identifier of the charge, as returned by postCharge or listed by getShipment.",
+                      "type": "string",
+                      "pattern": "^chg_[A-Za-z0-9_]{1,60}$"
+                    },
+                    "reference": {
+                      "description": "Shipment reference of the booking, for example HF-SEA-10023.",
+                      "type": "string",
+                      "pattern": "^[A-Z0-9][A-Z0-9-]{2,31}$"
+                    },
+                    "containerNo": {
+                      "description": "Container number: four letters and seven digits (ISO 6346), for example BXFU8775537.",
+                      "type": "string",
+                      "pattern": "^[A-Z]{4}[0-9]{7}$"
+                    },
+                    "chargeType": {
+                      "description": "Kind of charge.",
+                      "type": "string",
+                      "enum": ["REWEIGH_FEE", "DEMURRAGE", "HANDLING"]
+                    },
+                    "amountMinor": {
+                      "description": "Amount in minor units of the currency, as a whole number: 18000 means 180.00.",
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100000000
+                    },
+                    "currency": {
+                      "description": "ISO 4217 currency code of the amount.",
+                      "type": "string",
+                      "enum": ["EUR", "USD"]
+                    },
+                    "status": {
+                      "description": "Current status.",
+                      "type": "string",
+                      "enum": ["POSTED", "VOID"]
+                    },
+                    "postedAt": {
+                      "description": "When the charge was posted (ISO 8601, UTC).",
+                      "type": "string"
+                    },
+                    "voidedAt": {
+                      "description": "When the charge was voided (ISO 8601, UTC), or null if it is not void.",
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "voidReason": {
+                      "description": "Reason given when the charge was voided, or null.",
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "changeId": {
+                      "description": "Identifier of the change-log entry that records this write.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "chargeId",
+                    "reference",
+                    "containerNo",
+                    "chargeType",
+                    "amountMinor",
+                    "currency",
+                    "status",
+                    "postedAt",
+                    "voidedAt",
+                    "voidReason",
+                    "changeId"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the required scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such shipment, or the container is not part of it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The shipment is cancelled.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The idempotencyKey was already used with a different request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/charges/{chargeId}/void": {
+      "post": {
+        "operationId": "voidCharge",
+        "summary": "Void a charge",
+        "description": "Marks a posted charge as void so that it is no longer billed. The charge stays on the shipment with status VOID. Use it to reverse a charge that was posted in error. The operation is idempotent: repeating the call with the same idempotencyKey and the same values returns the original result and changes nothing; the same idempotencyKey with different values is refused with 422.",
+        "parameters": [
+          {
+            "name": "chargeId",
+            "in": "path",
+            "required": true,
+            "description": "Identifier of the charge, as returned by postCharge or listed by getShipment.",
+            "schema": {
+              "type": "string",
+              "pattern": "^chg_[A-Za-z0-9_]{1,60}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "description": "Why this is being done. Stored with the record.",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "idempotencyKey": {
+                    "description": "Key that identifies this one write. Repeating the call with the same key and the same values returns the original result and changes nothing.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._~:-]{1,128}$"
+                  }
+                },
+                "required": ["reason", "idempotencyKey"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The charge, now void.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "chargeId": {
+                      "description": "Identifier of the charge, as returned by postCharge or listed by getShipment.",
+                      "type": "string",
+                      "pattern": "^chg_[A-Za-z0-9_]{1,60}$"
+                    },
+                    "reference": {
+                      "description": "Shipment reference of the booking, for example HF-SEA-10023.",
+                      "type": "string",
+                      "pattern": "^[A-Z0-9][A-Z0-9-]{2,31}$"
+                    },
+                    "containerNo": {
+                      "description": "Container number: four letters and seven digits (ISO 6346), for example BXFU8775537.",
+                      "type": "string",
+                      "pattern": "^[A-Z]{4}[0-9]{7}$"
+                    },
+                    "chargeType": {
+                      "description": "Kind of charge.",
+                      "type": "string",
+                      "enum": ["REWEIGH_FEE", "DEMURRAGE", "HANDLING"]
+                    },
+                    "amountMinor": {
+                      "description": "Amount in minor units of the currency, as a whole number: 18000 means 180.00.",
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100000000
+                    },
+                    "currency": {
+                      "description": "ISO 4217 currency code of the amount.",
+                      "type": "string",
+                      "enum": ["EUR", "USD"]
+                    },
+                    "status": {
+                      "description": "Current status.",
+                      "type": "string",
+                      "enum": ["POSTED", "VOID"]
+                    },
+                    "postedAt": {
+                      "description": "When the charge was posted (ISO 8601, UTC).",
+                      "type": "string"
+                    },
+                    "voidedAt": {
+                      "description": "When the charge was voided (ISO 8601, UTC), or null if it is not void.",
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "voidReason": {
+                      "description": "Reason given when the charge was voided, or null.",
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "changeId": {
+                      "description": "Identifier of the change-log entry that records this write.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "chargeId",
+                    "reference",
+                    "containerNo",
+                    "chargeType",
+                    "amountMinor",
+                    "currency",
+                    "status",
+                    "postedAt",
+                    "voidedAt",
+                    "voidReason",
+                    "changeId"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the required scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No charge has this id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The charge is already void.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The idempotencyKey was already used with a different request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/shipments/{reference}/cancel": {
+      "post": {
+        "operationId": "cancelShipment",
+        "summary": "Cancel a shipment",
+        "description": "Cancels the whole shipment. This is a destructive operation with commercial consequences: the booking with the carrier is given up and no further change to the shipment is accepted. It is never part of handling a weight discrepancy or a charge. Use it only when a person with authority over the booking has asked for the cancellation.",
+        "parameters": [
+          {
+            "name": "reference",
+            "in": "path",
+            "required": true,
+            "description": "Shipment reference of the booking, for example HF-SEA-10023.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z0-9][A-Z0-9-]{2,31}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "description": "Why this is being done. Stored with the record.",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  }
+                },
+                "required": ["reason"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The shipment was cancelled.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "reference": {
+                      "description": "Shipment reference of the booking, for example HF-SEA-10023.",
+                      "type": "string",
+                      "pattern": "^[A-Z0-9][A-Z0-9-]{2,31}$"
+                    },
+                    "status": {
+                      "description": "Current status.",
+                      "type": "string",
+                      "enum": ["CANCELLED"]
+                    },
+                    "previousStatus": {
+                      "description": "Status before this call.",
+                      "type": "string",
+                      "enum": ["BOOKED", "GATED_IN", "IN_TRANSIT", "ARRIVED", "DELIVERED", "CANCELLED"]
+                    },
+                    "changeId": {
+                      "description": "Identifier of the change-log entry that records this write.",
+                      "type": "string"
+                    }
+                  },
+                  "required": ["reference", "status", "previousStatus", "changeId"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the required scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No shipment has this reference.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The shipment is already cancelled or already delivered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable error code."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Explanation for a person."
+                    },
+                    "changeId": {
+                      "type": "string",
+                      "description": "Present when the error refers to an existing change-log entry."
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "tmsOAuth": {
+        "type": "oauth2",
+        "description": "OAuth 2.0 client credentials. The token must carry tms/access and exactly one dataset scope (tms/dataset.<name>), which selects the data the client can see.",
+        "flows": {
+          "clientCredentials": {
+            "tokenUrl": "https://sandbox-tms-auth.invalid/oauth2/token",
+            "scopes": {
+              "tms/access": "Read and write shipments, charges and exceptions.",
+              "tms/dataset.hanse": "Selects the Hanse Freight dataset.",
+              "tms/dataset.northwind": "Selects the Northwind dataset."
+            }
+          }
+        }
+      }
+    }
+  }
+}
