@@ -87,6 +87,67 @@ describe('buildLog', () => {
     expect(decision?.type === 'decision' && decision.rule).toBeUndefined();
   });
 
+  it('names the rule of a denial from the event itself while its record has not arrived', async () => {
+    const { events, sources } = await parkedRun();
+    const blocked = buildLog(events, { ...sources, decisions: [] }).find(
+      (item) => item.type === 'decision' && item.effect === 'blocked',
+    );
+    if (blocked?.type !== 'decision') {
+      throw new Error('The scripted run has no denial.');
+    }
+    // The event names the pack variant; its policy record gives the plain sentence.
+    expect(blocked.rule).toBe(
+      'Fees in one run may total up to €500 without approval. Beyond that, a person with the approver role decides.',
+    );
+    expect(blocked.policy?.kind).toBe('variant');
+    expect(blocked.reason).toBe(
+      'Fees in this run would total €540.00; the limit without approval is €500.00.',
+    );
+  });
+
+  it('says what an interceptor check refused when it determined a denial', async () => {
+    const { events, sources } = await parkedRun();
+    const relabelled = events.map((event) =>
+      event.type === 'tool.called' && event.decision === 'denied'
+        ? { ...event, determiningPolicies: ['interceptor:approval.missing'] }
+        : event,
+    );
+    const blocked = buildLog(relabelled, { ...sources, decisions: [] }).find(
+      (item) => item.type === 'decision' && item.effect === 'blocked',
+    );
+    expect(blocked?.type === 'decision' && blocked.rule).toBe('This call needs a person’s approval first.');
+    expect(blocked?.type === 'decision' && blocked.policy).toBeUndefined();
+  });
+
+  it('pairs each record with its own call by sequence number, whatever order the records come in', async () => {
+    const { events, sources } = await parkedRun();
+    const fees = events.filter(
+      (event) =>
+        event.type === 'tool.called' && event.tool === 'tms___postCharge' && event.decision === 'allowed',
+    );
+    const [firstFee, secondFee] = fees;
+    if (firstFee === undefined || secondFee === undefined) {
+      throw new Error('The scripted run has fewer than two allowed fees.');
+    }
+    // Same time, reversed order, and a reason each: only the sequence number tells them apart.
+    const records = sources.decisions
+      .map((record) =>
+        record.seq === firstFee.seq
+          ? { ...record, reason: 'first fee', decidedAt: firstFee.time }
+          : record.seq === secondFee.seq
+            ? { ...record, reason: 'second fee', decidedAt: firstFee.time }
+            : record,
+      )
+      .reverse();
+    const items = buildLog(events, { ...sources, decisions: records });
+    const reasonAt = (seq: number) => {
+      const item = items.find((candidate) => candidate.seq === seq);
+      return item?.type === 'decision' ? item.reason : undefined;
+    };
+    expect(reasonAt(firstFee.seq)).toBe('first fee');
+    expect(reasonAt(secondFee.seq)).toBe('second fee');
+  });
+
   it('marks the approval as waiting until a later event decides it', async () => {
     const { workspace, approval, load, events, sources } = await parkedRun();
     const waiting = buildLog(events, sources).find((item) => item.type === 'approval');

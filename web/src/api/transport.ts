@@ -1,8 +1,8 @@
-import { type HttpMethod, PlatformError, type RouteName } from '@bosun/contracts';
+import { type AnyRouteName, type HttpMethod, PlatformError } from '@bosun/contracts';
 
 /** One call of the API, after the client has validated and placed its parts. */
 export interface TransportRequest {
-  route: RouteName;
+  route: AnyRouteName;
   method: HttpMethod;
   /** The path with its parameters filled in: `/api/runs/run_01…/events`. */
   path: string;

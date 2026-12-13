@@ -8,6 +8,7 @@ import type { PlatformClient } from '../lib/platform.ts';
 import { audience, describeEvent, fail, field, line, money, ok, section, usd, warn } from '../lib/print.ts';
 import { sampleManifest } from '../lib/reference-workflow.ts';
 import { RunFacts, sandboxOutcome } from '../lib/run-facts.ts';
+import { describeReset } from '../lib/sandbox.ts';
 import {
   FEE_TOOL,
   OVERWEIGHT_CONTAINERS,
@@ -147,10 +148,7 @@ export async function liveRunStage(context: DemoContext): Promise<StageResult> {
 
   section('The sandbox TMS: reset, and one fault armed');
   const reset = await sandbox.reset(signal);
-  field(
-    'Reset',
-    `dataset ${reset.dataset}: ${reset.shipments} shipments, ${reset.containers} containers, ${reset.charges} charges`,
-  );
+  field('Reset', describeReset(reset));
   audience('The presenter turns on "commit, then drop the response" for the next weight correction.');
   const faults = await sandbox.armFault(WEIGHT_OPERATION, 1, signal);
   for (const fault of faults.filter((entry) => entry.armed)) {
@@ -280,7 +278,7 @@ export async function liveRunStage(context: DemoContext): Promise<StageResult> {
   ]);
   const tms = sandboxOutcome(shipment, changes, recovered?.idempotencyKey);
   context.state.sandbox = tms;
-  field('Re-weigh fees in the TMS', `${tms.postedFees} posted`);
+  field('Re-weigh fees in the TMS', `${tms.postedFees} posted in this rehearsal`);
   field('Weight changes per container', JSON.stringify(tms.correctionsPerContainer));
   field(
     'Faulted correction',

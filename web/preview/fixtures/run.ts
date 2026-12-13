@@ -1,8 +1,14 @@
 import {
   ApprovalDecisionSchema,
+  ApprovalEvidenceSchema,
   type ApprovalId,
   ApprovalRequestSchema,
   AuditVerificationSchema,
+  type OperatorDecision,
+  OperatorDecisionSchema,
+  type OperatorRequest,
+  type OperatorRequestId,
+  OperatorRequestSchema,
   PolicyDecisionRecordSchema,
   RunCostSchema,
   type RunEvent,
@@ -27,6 +33,20 @@ import {
 } from './base.ts';
 import { POLICY } from './policies.ts';
 
+export type OperatorChoice = OperatorDecision['decision'];
+
+/**
+ * A run whose first weight correction cannot be settled: the TMS drops its response and the lookup times out
+ * too, so the platform cannot establish whether the change was made and parks the run for an operator (§6.3).
+ */
+export interface OperatorPark {
+  requestId: OperatorRequestId;
+  /** An earlier request for the same park, replaced when a later attempt of the task sent a new token. */
+  supersededId?: OperatorRequestId;
+  /** The operator's answer. Until there is one, the run stays parked. */
+  decision?: { value: OperatorChoice; at: number; by: UserId; reason: string };
+}
+
 /** One run of the demo's stage 7, replayed on a clock. */
 export interface ScriptedRun {
   runId: RunId;
@@ -36,14 +56,24 @@ export interface ScriptedRun {
   /** Milliseconds between two events. */
   tick: number;
   /** The approver's decision on the third fee. Until there is one, the run stays parked. */
-  decision?: { verdict: 'approve' | 'reject'; at: number; by: UserId; reason: string };
+  decision?: { verdict: 'approve' | 'reject'; at: number; by: UserId; reason?: string | undefined };
   /** Set when an operator stopped the run: nothing later in the script happens. */
   cancelled?: { at: number; by: UserId; reason: string };
+  /** Set when the run parks for an operator after its approval, instead of settling the write by itself. */
+  operator?: OperatorPark;
 }
 
 type Draft = { type: RunEvent['type'] } & Record<string, unknown>;
 
 const feeKey = (container: string) => `biz:${hash(`fee-${container}`).slice(0, 24)}`;
+
+const euros = (minor: number) => `€${(minor / 100).toFixed(2)}`;
+
+/** The pack variant whose limit the scripted run meets: the €500 run limit, by its engine name (the pack id). */
+export const RUN_LIMIT_VARIANT = 'variant_run_fee_limit_50000';
+
+/** What the enforcement point says it refused, in plain language, on the third fee. Never the tool input. */
+const THIRD_FEE_READING = `Fees in this run would total ${euros(3 * FEE_MINOR)}; the limit without approval is ${euros(RUN_LIMIT_MINOR)}.`;
 const weightKey = (container: string) => `biz:${hash(`weight-${container}`).slice(0, 24)}`;
 
 const step = (stepId: string, itemKey?: string) => (itemKey === undefined ? { stepId } : { stepId, itemKey });
@@ -157,7 +187,14 @@ function beforeDecision(run: ScriptedRun): Draft[] {
       'post-fees',
       'tms___postCharge',
       'step',
-      { decision: 'denied', outcome: 'not_called', idempotencyKey: feeKey(third), latencyMs: 41 },
+      {
+        decision: 'denied',
+        determiningPolicies: [RUN_LIMIT_VARIANT],
+        reading: THIRD_FEE_READING,
+        outcome: 'not_called',
+        idempotencyKey: feeKey(third),
+        latencyMs: 41,
+      },
       third,
     ),
     {
@@ -172,9 +209,9 @@ function beforeDecision(run: ScriptedRun): Draft[] {
   ];
 }
 
-/** After an approval: the third fee in the approved lane, a lost response reconciled from the ledger, the end. */
-function afterApproval(run: ScriptedRun, by: UserId): Draft[] {
-  const [first, second, third] = CONTAINERS;
+/** The third fee in the approved lane, once a person approved it. */
+function approvedThirdFee(run: ScriptedRun, by: UserId): Draft[] {
+  const third = CONTAINERS[2];
   return [
     {
       type: 'approval.decided',
@@ -192,8 +229,14 @@ function afterApproval(run: ScriptedRun, by: UserId): Draft[] {
       third,
     ),
     completed('post-fees', third, 'approved'),
+  ];
+}
+
+/** The first weight correction: the sandbox TMS committed the change and dropped its response. */
+function lostWeightResponse(): Draft[] {
+  const first = CONTAINERS[0];
+  return [
     started('correct-weight', 'tool', first),
-    // The sandbox TMS committed the change and dropped its response: the outcome is not known.
     tool(
       'correct-weight',
       'tms___correctWeight',
@@ -211,15 +254,13 @@ function afterApproval(run: ScriptedRun, by: UserId): Draft[] {
           'The TMS did not answer in time. The ledger entry is reserved, so the write is looked up, not repeated.',
       },
     },
-    tool('correct-weight', 'tms___findChange', 'step', { latencyMs: 148 }, first),
-    tool(
-      'correct-weight',
-      'tms___correctWeight',
-      'step',
-      { outcome: 'replayed', idempotencyKey: weightKey(first), ledgerState: 'COMMITTED', latencyMs: 12 },
-      first,
-    ),
-    completed('correct-weight', first),
+  ];
+}
+
+/** Everything after the first weight correction settled: the other two, the check, the notices, the end. */
+function remainingSteps(run: ScriptedRun): Draft[] {
+  const [, second, third] = CONTAINERS;
+  return [
     ...[second, third].flatMap((container) => [
       started('correct-weight', 'tool', container),
       tool(
@@ -244,6 +285,106 @@ function afterApproval(run: ScriptedRun, by: UserId): Draft[] {
   ];
 }
 
+/** The fees already posted, voided newest first, as a failed run compensates them. */
+function voidFees(containers: readonly string[]): Draft[] {
+  return containers.flatMap((container) => [
+    {
+      type: 'compensation.started' as const,
+      ...step('post-fees', container),
+      tool: 'tms___voidCharge',
+      idempotencyKey: `comp:${feeKey(container)}`,
+    },
+    {
+      type: 'compensation.completed' as const,
+      ...step('post-fees', container),
+      tool: 'tms___voidCharge',
+      outcome: 'succeeded',
+    },
+  ]);
+}
+
+/** After an approval: the third fee in the approved lane, a lost response reconciled from the ledger, the end. */
+function afterApproval(run: ScriptedRun, by: UserId): Draft[] {
+  const first = CONTAINERS[0];
+  return [
+    ...approvedThirdFee(run, by),
+    ...lostWeightResponse(),
+    tool('correct-weight', 'tms___findChange', 'step', { latencyMs: 148 }, first),
+    tool(
+      'correct-weight',
+      'tms___correctWeight',
+      'step',
+      { outcome: 'replayed', idempotencyKey: weightKey(first), ledgerState: 'COMMITTED', latencyMs: 12 },
+      first,
+    ),
+    completed('correct-weight', first),
+    ...remainingSteps(run),
+  ];
+}
+
+/** After an approval, on a run that parks: the lookup times out as well, so nobody can say whether it landed. */
+function untilOperatorPark(run: ScriptedRun, by: UserId): Draft[] {
+  return [
+    ...approvedThirdFee(run, by),
+    ...lostWeightResponse(),
+    tool(
+      'correct-weight',
+      'tms___findChange',
+      'step',
+      { outcome: 'unknown', latencyMs: 10_000 },
+      CONTAINERS[0],
+    ),
+    { type: 'run.parked', reason: 'operator', stepId: 'correct-weight' },
+  ];
+}
+
+/** What the run does once an operator answered: the three branches of the compiled state machine. */
+function afterOperator(run: ScriptedRun, choice: OperatorChoice): Draft[] {
+  const [first, second, third] = CONTAINERS;
+  const resumed: Draft = { type: 'run.resumed', stepId: 'correct-weight' };
+  switch (choice) {
+    case 'retry':
+      return [
+        resumed,
+        tool(
+          'correct-weight',
+          'tms___correctWeight',
+          'step',
+          { idempotencyKey: weightKey(first), ledgerState: 'COMMITTED', latencyMs: 251 },
+          first,
+        ),
+        completed('correct-weight', first),
+        ...remainingSteps(run),
+      ];
+    case 'continue':
+      return [resumed, completed('correct-weight', first), ...remainingSteps(run)];
+    case 'abandon':
+      return [
+        resumed,
+        {
+          type: 'step.failed',
+          ...step('correct-weight', first),
+          attempt: 2,
+          error: {
+            code: 'tool_outcome_unknown',
+            message:
+              'An operator abandoned the run: whether the weight was corrected could not be established.',
+          },
+        },
+        ...voidFees([third, second, first]),
+        {
+          type: 'run.failed',
+          error: {
+            code: 'tool_outcome_unknown',
+            message: 'An operator abandoned the run. The three fees already posted were voided.',
+          },
+          stepId: 'correct-weight',
+          costMicroUsd: 58_700,
+        },
+      ];
+  }
+}
+
 /** After a rejection: the two fees already posted are voided and the run fails. */
 function afterRejection(run: ScriptedRun, by: UserId): Draft[] {
   const [first, second, third] = CONTAINERS;
@@ -262,20 +403,7 @@ function afterRejection(run: ScriptedRun, by: UserId): Draft[] {
       attempt: 1,
       error: { code: 'policy_denied', message: 'The third fee was not approved.' },
     },
-    ...[second, first].flatMap((container) => [
-      {
-        type: 'compensation.started' as const,
-        ...step('post-fees', container),
-        tool: 'tms___voidCharge',
-        idempotencyKey: `comp:${feeKey(container)}`,
-      },
-      {
-        type: 'compensation.completed' as const,
-        ...step('post-fees', container),
-        tool: 'tms___voidCharge',
-        outcome: 'succeeded',
-      },
-    ]),
+    ...voidFees([second, first]),
     {
       type: 'run.failed',
       error: {
@@ -288,22 +416,35 @@ function afterRejection(run: ScriptedRun, by: UserId): Draft[] {
   ];
 }
 
-/** Every event of the run, with its time. Events after the park exist only once there is a decision. */
+/** The parts of the script and when each may start: a part after a park waits for the decision that ends it. */
+function segments(run: ScriptedRun): { drafts: Draft[]; from: number }[] {
+  const parts = [{ drafts: beforeDecision(run), from: run.startedAt }];
+  const { decision, operator } = run;
+  if (decision === undefined) {
+    return parts;
+  }
+  if (decision.verdict === 'reject') {
+    return [...parts, { drafts: afterRejection(run, decision.by), from: decision.at }];
+  }
+  if (operator === undefined) {
+    return [...parts, { drafts: afterApproval(run, decision.by), from: decision.at }];
+  }
+  const parked = [...parts, { drafts: untilOperatorPark(run, decision.by), from: decision.at }];
+  return operator.decision === undefined
+    ? parked
+    : [...parked, { drafts: afterOperator(run, operator.decision.value), from: operator.decision.at }];
+}
+
+/** Every event of the run, with its time. Events after a park exist only once there is a decision. */
 export function scriptEvents(run: ScriptedRun): RunEvent[] {
-  const before = beforeDecision(run).map((draft, index) => ({
-    draft,
-    time: run.startedAt + index * run.tick,
-  }));
-  const { decision } = run;
-  const after =
-    decision === undefined
-      ? []
-      : (decision.verdict === 'approve'
-          ? afterApproval(run, decision.by)
-          : afterRejection(run, decision.by)
-        ).map((draft, index) => ({ draft, time: decision.at + index * run.tick }));
+  const planned: { draft: Draft; time: number }[] = [];
+  for (const { drafts, from } of segments(run)) {
+    // A part never starts before the one it follows has ended.
+    const last = planned[planned.length - 1];
+    const start = last === undefined ? from : Math.max(from, last.time + run.tick);
+    planned.push(...drafts.map((draft, index) => ({ draft, time: start + index * run.tick })));
+  }
   const { cancelled } = run;
-  const planned = [...before, ...after];
   const timeline =
     cancelled === undefined
       ? planned
@@ -458,8 +599,6 @@ export function runCost(run: ScriptedRun, events: readonly RunEvent[]) {
   });
 }
 
-const euros = (minor: number) => `€${(minor / 100).toFixed(2)}`;
-
 function policyFor(tool: string, lane: string, denied: boolean) {
   if (denied) {
     return POLICY.runLimit;
@@ -500,6 +639,7 @@ export function decisionRecords(events: readonly RunEvent[]) {
           : {}),
         sessionId: event.runId,
         decidedAt: event.time,
+        seq: event.seq,
       });
     });
 }
@@ -559,11 +699,112 @@ export function approvalRequest(run: ScriptedRun, events: readonly RunEvent[]) {
           approvalId: run.approvalId,
           verdict: run.decision.verdict,
           decidedBy: run.decision.by,
-          reason: run.decision.reason,
+          ...(run.decision.reason === undefined ? {} : { reason: run.decision.reason }),
           decidedAt: iso(run.decision.at),
           ...(run.decision.verdict === 'approve' ? { tokenNonce: 'Zml4dHVyZS1ub25jZS0wMDAwMDAwMQ' } : {}),
         });
   return { approval, decision };
+}
+
+/** How long after the first park a later attempt of the operator task parked again, with a new token. */
+const REPARK_MS = 2 * 60_000;
+
+/**
+ * The operator requests of a run parked for an operator, as the registry lists them: the message without its
+ * task token, a replaced earlier request when there is one, and the decision once an operator answered.
+ */
+export function operatorRequests(
+  run: ScriptedRun,
+  events: readonly RunEvent[],
+): { request: OperatorRequest; decision?: OperatorDecision }[] {
+  const park = run.operator;
+  const parked = events.find((event) => event.type === 'run.parked' && event.reason === 'operator');
+  if (park === undefined || parked === undefined) {
+    return [];
+  }
+  const first = CONTAINERS[0];
+  const at = new Date(parked.time).getTime();
+  const fields = {
+    tenantId: 'hanse',
+    environment: 'test',
+    runId: run.runId,
+    stepId: 'correct-weight',
+    itemKey: first,
+    reason: 'outcome_unknown',
+    tool: 'tms___correctWeight',
+    idempotencyKey: weightKey(first),
+    actionHash: hash(`weight-action-${run.runId}`),
+    ledgerState: 'UNKNOWN',
+  };
+  const replaced =
+    park.supersededId === undefined
+      ? []
+      : [
+          {
+            request: OperatorRequestSchema.parse({
+              ...fields,
+              requestId: park.supersededId,
+              state: 'superseded',
+              requestedAt: iso(at),
+              createdAt: iso(at),
+            }),
+          },
+        ];
+  const askedAt = iso(park.supersededId === undefined ? at : at + REPARK_MS);
+  const { decision } = park;
+  return [
+    ...replaced,
+    {
+      request: OperatorRequestSchema.parse({
+        ...fields,
+        requestId: park.requestId,
+        state: decision === undefined ? 'open' : 'decided',
+        requestedAt: askedAt,
+        createdAt: askedAt,
+      }),
+      ...(decision === undefined
+        ? {}
+        : {
+            decision: OperatorDecisionSchema.parse({
+              requestId: park.requestId,
+              decision: decision.value,
+              decidedBy: decision.by,
+              reason: decision.reason,
+              decidedAt: iso(decision.at),
+            }),
+          }),
+    },
+  ];
+}
+
+/** The content of the evidence an approval request refers to, as `getApprovalEvidence` reads it. */
+export function approvalEvidence(run: ScriptedRun) {
+  const [first, second, third] = CONTAINERS;
+  const content: Record<string, unknown> = {
+    [`hanse/test/runs/${run.runId}/steps/validate/output.json`]: {
+      shipment: SHIPMENT,
+      tolerancePct: 5,
+      discrepancies: [
+        { containerNo: first, declaredKg: 6400, measuredKg: 7020, deviationPct: 9.7 },
+        { containerNo: second, declaredKg: 5600, measuredKg: 6110, deviationPct: 9.1 },
+        { containerNo: third, declaredKg: 6200, measuredKg: 6730, deviationPct: 8.5 },
+      ],
+    },
+    [`hanse/test/runs/${run.runId}/steps/investigate/proposal.json`]: {
+      finding: 'All three containers were weighed over their declared weight at the terminal weighbridge.',
+      proposal: `Correct the three weights and post one re-weigh fee of ${euros(FEE_MINOR)} per container.`,
+      rule: 'ont:ReweighFeeRule',
+      ontologyVersion: 'hf-ontology@12',
+    },
+  };
+  return Object.entries(content).map(([ref, value]) =>
+    ApprovalEvidenceSchema.parse({
+      ref,
+      contentType: 'application/json',
+      content: JSON.stringify(value, null, 2),
+      truncated: false,
+    }),
+  );
 }
 
 export function auditVerification(run: ScriptedRun, events: readonly RunEvent[], now: number) {

@@ -7,6 +7,7 @@ import { resolveDemoEnvironment } from '../lib/aws.ts';
 import { documentKey, liveUploadFile, loadTenantDocuments, removeDocument } from '../lib/documents.ts';
 import { stopRunningExecutions } from '../lib/executions.ts';
 import type { PlatformClient } from '../lib/platform.ts';
+import { describeReset } from '../lib/sandbox.ts';
 import { CUSTOM_POLICY_SENTENCE, feeLimitVariants, SCRIPT_ENVIRONMENT } from '../lib/script.ts';
 import { DEMO_USERS, type DemoUserKey } from '../lib/users.ts';
 import { createSandboxAdmin, signedInClients } from '../stages/context.ts';
@@ -101,7 +102,7 @@ main(async () => {
           body: {
             tool: variants.tool,
             variantId: variants.defaultVariant,
-            reportShownRef: report.verification.reportRef ?? report.variant.verificationReportRef,
+            reportShownRef: report.verification.reportRef ?? report.variant.replayReportRef,
           },
         },
         { signal, idempotent: true },
@@ -183,7 +184,7 @@ main(async () => {
   const reset = await sandbox.reset(signal);
   const armed = (await sandbox.faults(signal)).filter((fault) => fault.armed);
   console.log(
-    `  dataset ${reset.dataset} reset: ${reset.shipments} shipments, ${reset.charges} charges; ${armed.length === 0 ? 'no fault armed' : `STILL ARMED: ${armed.map((f) => f.operation).join(', ')}`}`,
+    `  reset ${describeReset(reset)}; ${armed.length === 0 ? 'no fault armed' : `STILL ARMED: ${armed.map((f) => f.operation).join(', ')}`}`,
   );
   if (armed.length > 0) problems.push('a fault is still armed after the reset');
 

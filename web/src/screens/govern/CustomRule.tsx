@@ -1,4 +1,4 @@
-import type { CustomPolicyPipeline, McpToolName, ToolDescriptor } from '@bosun/contracts';
+import type { BoundedCheck, CustomPolicyPipeline, McpToolName, ToolDescriptor } from '@bosun/contracts';
 import { type FormEvent, useEffect, useState } from 'react';
 import { useMutation, useRoute } from '../../api/hooks.ts';
 import { Button } from '../../ui/Button.tsx';
@@ -7,9 +7,10 @@ import { Drawer } from '../../ui/Drawer.tsx';
 import { Checkbox, TextArea } from '../../ui/Field.tsx';
 import { toolLabel } from '../../ui/format.ts';
 import { LogEntry, LogLine, type LogTone } from '../../ui/LogLine.tsx';
-import { ASSURANCE_MEANING, Stamp } from '../../ui/Stamp.tsx';
+import { ASSURANCE_MEANING, AssuranceStamp, Stamp } from '../../ui/Stamp.tsx';
 import { ErrorNote } from '../../ui/States.tsx';
 import { useToast } from '../../ui/Toast.tsx';
+import { REPLAY_SOURCE_WORDS, replaySource } from './plain.ts';
 
 const CHECK_WORDS = {
   never_errors: 'It can never fail to evaluate',
@@ -28,19 +29,100 @@ const FINDING_WORDS = {
 /** While the checks are still running, the pipeline is asked for again this often. */
 const PIPELINE_REFRESH_MS = 1500;
 
+const BOUNDED_WORDS = {
+  within_ceiling: "It stays inside the pack's ceiling",
+  has_property: 'It has the property you stated',
+} as const;
+
+const LANE_WORDS: Record<string, string> = {
+  agent: 'an agent',
+  step: 'a deterministic step',
+  approved: 'a step with a person’s approval',
+  none: 'a caller outside every lane',
+};
+
 function describeCall(input: Record<string, unknown>): string {
   return Object.entries(input)
     .map(([name, value]) => `${name}: ${typeof value === 'string' ? value : JSON.stringify(value)}`)
     .join(', ');
 }
 
-/** The four visible steps of the path a sentence takes before it may enforce: draft, validate, prove, replay. */
+function Holds({ holds }: { holds: boolean }) {
+  return <Stamp kind={holds ? 'allowed' : 'blocked'} label={holds ? 'Holds' : 'Fails'} />;
+}
+
+/**
+ * The bounded check that stands in for the proof while the proof job is not built: every call of a finite grid,
+ * evaluated against the pack's ceiling and the stated property. It is evidence and says so.
+ */
+function BoundedCheckResult({ check }: { check: BoundedCheck }) {
+  const { counterexample } = check;
+  return (
+    <div className="stack-tight">
+      <p className="soft">
+        Not a proof: {check.probesEvaluated.toLocaleString('en-GB')} sample calls were evaluated with the
+        official evaluator. A rule that passes carries the label “Analysed, not proven”, never a stronger one.
+      </p>
+      <ul className="plain-list">
+        {(['within_ceiling', 'has_property'] as const).map((name) => (
+          <li key={name} className="row">
+            <Holds holds={name === 'within_ceiling' ? check.withinCeiling : check.hasProperty} />
+            <span>{BOUNDED_WORDS[name]}</span>
+          </li>
+        ))}
+      </ul>
+      {counterexample === undefined ? null : (
+        <div className="note note--deny">
+          <strong>A call that breaks it</strong> ({BOUNDED_WORDS[counterexample.check].toLowerCase()}, by{' '}
+          {LANE_WORDS[counterexample.lane] ?? counterexample.lane}): {counterexample.explanation}
+          <br />
+          <span className="mono">
+            {toolLabel(counterexample.tool)} · {describeCall(counterexample.input)}
+          </span>
+          {check.counterexampleCount > 1 ? (
+            <>
+              <br />
+              <span className="small">{check.counterexampleCount - 1} more sample calls break it too.</span>
+            </>
+          ) : null}
+        </div>
+      )}
+      {check.unsupported.length === 0 ? null : (
+        <div className="note note--deny">
+          <strong>Part of the check could not run, so it blocks:</strong>
+          <ul className="bullets small">
+            {check.unsupported.map((entry) => (
+              <li key={entry}>{entry}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The four visible steps of the path a sentence takes before it may enforce: draft, validate, check, replay. */
 export function PipelineSteps({ pipeline }: { pipeline: CustomPolicyPipeline }) {
-  const { proof, replay, validationFindings: findings } = pipeline;
+  const { proof, boundedCheck, replay, replayReport, validationFindings: findings } = pipeline;
   const running = pipeline.state === 'drafted';
   const failedChecks = proof?.checks.filter((check) => check.outcome !== 'passed') ?? [];
   const validateTone: LogTone = findings.length > 0 ? 'deny' : running ? 'plain' : 'allow';
-  const proveTone: LogTone = proof === undefined ? 'warn' : failedChecks.length > 0 ? 'deny' : 'allow';
+  const boundedFailed =
+    boundedCheck !== undefined &&
+    (!boundedCheck.withinCeiling || !boundedCheck.hasProperty || boundedCheck.unsupported.length > 0);
+  const proveTone: LogTone =
+    proof !== undefined
+      ? failedChecks.length > 0
+        ? 'deny'
+        : 'allow'
+      : boundedCheck !== undefined
+        ? boundedFailed
+          ? 'deny'
+          : 'warn'
+        : running
+          ? 'plain'
+          : 'warn';
+  const replayed = replay !== undefined || replayReport !== undefined;
 
   return (
     <LogLine label="Checks on your rule">
@@ -85,11 +167,15 @@ export function PipelineSteps({ pipeline }: { pipeline: CustomPolicyPipeline }) 
       </LogEntry>
 
       <LogEntry tone={proveTone} title="3. Checked against the ceiling">
-        {proof === undefined ? (
+        {proof === undefined && boundedCheck !== undefined ? (
+          <BoundedCheckResult check={boundedCheck} />
+        ) : proof === undefined ? (
           <p className="soft">
-            {pipeline.ruleClass === 'sequence'
-              ? 'A rule across several calls is not proven. It is tested, under a verified limit that stays in force.'
-              : 'Not proven: the automatic proof is not available for this rule. It carries the label below, never a stronger one.'}
+            {running
+              ? 'Checking…'
+              : pipeline.ruleClass === 'sequence'
+                ? "A rule across several calls is not proven. It is replayed, and the pack's own limits stay in force."
+                : 'Not proven: the automatic proof is not available for this rule. It carries the label below, never a stronger one.'}
           </p>
         ) : (
           <ul className="plain-list">
@@ -121,11 +207,36 @@ export function PipelineSteps({ pipeline }: { pipeline: CustomPolicyPipeline }) 
         )}
       </LogEntry>
 
-      <LogEntry
-        tone={replay === undefined ? 'plain' : 'allow'}
-        title="4. Replayed against your recorded calls"
-      >
-        {replay === undefined ? (
+      <LogEntry tone={replayed ? 'allow' : 'plain'} title="4. Replayed against past calls">
+        {replayReport !== undefined && replay === undefined ? (
+          <>
+            <p>
+              <strong>{REPLAY_SOURCE_WORDS[replaySource(replayReport)]}</strong> (
+              {replayReport.sessionsReplayed} {replayReport.sessionsReplayed === 1 ? 'session' : 'sessions'}
+              ).{' '}
+              {replaySource(replayReport) === 'pack_fixtures'
+                ? 'Your workspace has no recorded run yet, so they show how the rule behaves, not how your runs did.'
+                : ''}{' '}
+              {countWords(replayReport.changes.filter((change) => change.change === 'newly_denied').length)}{' '}
+              would now be blocked,{' '}
+              {countWords(
+                replayReport.changes.filter((change) => change.change === 'newly_allowed').length,
+              ).toLowerCase()}{' '}
+              would now be allowed.
+            </p>
+            {replayReport.changes.length === 0 ? null : (
+              <ul className="bullets small">
+                {replayReport.changes.map((change) => (
+                  <li key={`${change.sessionId}-${change.callIndex}`}>
+                    {change.change === 'newly_denied' ? 'Would now be blocked' : 'Would now be allowed'}:{' '}
+                    {toolLabel(change.tool)}, call {change.callIndex + 1} of{' '}
+                    <span className="mono">{change.sessionId}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        ) : replay === undefined ? (
           <p className="soft">
             {pipeline.state === 'blocked' ? 'Not replayed: an earlier check stopped it.' : 'Replaying…'}
           </p>
@@ -153,6 +264,11 @@ export function PipelineSteps({ pipeline }: { pipeline: CustomPolicyPipeline }) 
   );
 }
 
+/** "No past call", "1 past call", "3 past calls". */
+function countWords(count: number): string {
+  return count === 0 ? 'No past call' : count === 1 ? '1 past call' : `${count} past calls`;
+}
+
 export interface CustomRuleDrawerProps {
   open: boolean;
   tools: readonly ToolDescriptor[];
@@ -165,6 +281,9 @@ export function CustomRuleDrawer({ open, tools, onClose }: CustomRuleDrawerProps
   const [sentence, setSentence] = useState('');
   const [chosen, setChosen] = useState<readonly McpToolName[]>([]);
   const [pipelineId, setPipelineId] = useState<string>();
+  const [draftedBy, setDraftedBy] = useState<string>();
+  const [policyRead, setPolicyRead] = useState(false);
+  const [propertyRead, setPropertyRead] = useState(false);
   const draft = useMutation('draftCustomPolicy');
   const confirm = useMutation('confirmCustomPolicy', ['listPolicies', 'getCustomPolicy']);
   const fetched = useRoute('getCustomPolicy', pipelineId === undefined ? null : { params: { pipelineId } });
@@ -177,9 +296,17 @@ export function CustomRuleDrawer({ open, tools, onClose }: CustomRuleDrawerProps
   );
   const writable = tools.filter((tool) => tool.risk !== 'read');
 
+  const forget = () => {
+    setPipelineId(undefined);
+    setDraftedBy(undefined);
+    setPolicyRead(false);
+    setPropertyRead(false);
+  };
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `forget` only resets this drawer's own state.
   useEffect(() => {
     if (!open) {
-      setPipelineId(undefined);
+      forget();
     }
   }, [open]);
 
@@ -188,16 +315,22 @@ export function CustomRuleDrawer({ open, tools, onClose }: CustomRuleDrawerProps
     const started = await draft.run({ body: { sentence: sentence.trim(), tools: [...chosen] } });
     if (started !== undefined) {
       setPipelineId(started.pipeline.pipelineId);
+      setDraftedBy(started.modelId);
     }
   };
 
-  const enforce = async () => {
-    if (pipelineId === undefined) {
+  const confirmReadings = async () => {
+    if (pipelineId === undefined || !policyRead || !propertyRead) {
       return;
     }
-    const done = await confirm.run({ params: { pipelineId } });
+    const done = await confirm.run({
+      params: { pipelineId },
+      body: { policyReadingConfirmed: policyRead, propertyReadingConfirmed: propertyRead },
+    });
     if (done !== undefined) {
-      notify('Your rule is enforcing on test.', 'allow');
+      notify(
+        'Your rule is logging on test: it records what it would block and blocks nothing yet. Enforce it from its card once you have checked what it logged.',
+      );
       setSentence('');
       setChosen([]);
       onClose();
@@ -207,7 +340,7 @@ export function CustomRuleDrawer({ open, tools, onClose }: CustomRuleDrawerProps
   const startOver = (
     <Button
       onClick={() => {
-        setPipelineId(undefined);
+        forget();
         draft.reset();
       }}
     >
@@ -234,8 +367,13 @@ export function CustomRuleDrawer({ open, tools, onClose }: CustomRuleDrawerProps
         ) : pipeline.state === 'awaiting_confirmation' ? (
           <>
             {startOver}
-            <Button variant="primary" busy={confirm.pending} onClick={() => void enforce()}>
-              Confirm and enforce on test
+            <Button
+              variant="primary"
+              busy={confirm.pending}
+              disabled={!policyRead || !propertyRead}
+              onClick={() => void confirmReadings()}
+            >
+              Confirm and start logging on test
             </Button>
           </>
         ) : (
@@ -289,16 +427,40 @@ export function CustomRuleDrawer({ open, tools, onClose }: CustomRuleDrawerProps
       ) : (
         <>
           <PipelineSteps pipeline={pipeline} />
+          {draftedBy === undefined ? null : (
+            <p className="small soft">
+              Drafted by the model <span className="mono">{draftedBy}</span>. Nothing it drafted enforces
+              before you confirm both readings.
+            </p>
+          )}
           {pipeline.state === 'blocked' ? (
             <p className="note note--deny">
               <strong>Refused.</strong> A check failed, so nothing was created. Change the sentence and try
               again.
             </p>
           ) : pipeline.state === 'awaiting_confirmation' ? (
-            <div className="stack-tight">
-              <p>If you confirm, the rule enforces on test at once and carries this label:</p>
+            <div className="stack">
+              <fieldset className="fieldset">
+                <legend>Do both readings say what you meant?</legend>
+                <Checkbox
+                  label="The policy reads the way I meant my sentence"
+                  detail={pipeline.draftedPolicy.reading}
+                  checked={policyRead}
+                  onChange={(event) => setPolicyRead(event.target.checked)}
+                />
+                <Checkbox
+                  label="The property reads the way I meant my sentence"
+                  detail={pipeline.draftedProperty.reading}
+                  checked={propertyRead}
+                  onChange={(event) => setPropertyRead(event.target.checked)}
+                />
+              </fieldset>
+              <p>
+                If you confirm, the rule starts on test in logging only: it records what it would block and
+                blocks nothing until you enforce it. It carries this label:
+              </p>
               <div className="row">
-                <Stamp kind={pipeline.assurance} />
+                <AssuranceStamp label={pipeline.assurance} />
                 <span className="small soft">{ASSURANCE_MEANING[pipeline.assurance]}</span>
               </div>
             </div>

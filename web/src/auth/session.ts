@@ -3,7 +3,10 @@ import type { RuntimeConfig } from './config.ts';
 
 /** What the app needs from sign-in. Production uses Amazon Cognito through OIDC; the preview has its own. */
 export interface AuthSession {
-  /** The access token to send to the API, renewed if it is about to expire. `undefined` when signed out. */
+  /**
+   * The Cognito access token to send to the API as the bearer token, renewed if it has run out. `undefined` when
+   * signed out. Never the ID token: the API verifies `token_use: access` (D-022).
+   */
   getAccessToken(): Promise<string | undefined>;
   isSignedIn(): Promise<boolean>;
   /** Leaves the app for the identity provider's sign-in page. `returnTo` is the path to come back to. */
@@ -58,6 +61,7 @@ export function createOidcSession(config: RuntimeConfig, origin: string): AuthSe
 
   return {
     async getAccessToken() {
+      // The access token, not `id_token`: it is the credential for a resource server, and the one Cognito revokes.
       return (await currentUser())?.access_token;
     },
     async isSignedIn() {

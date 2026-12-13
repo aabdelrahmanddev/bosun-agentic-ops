@@ -1,8 +1,7 @@
-import type { RouteName, RouteResponse } from '@bosun/contracts';
+import type { AnyRouteName, AnyRouteRequest, AnyRouteResponse } from '@bosun/contracts';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useServices } from '../app/services.ts';
 import type { QuerySnapshot } from './cache.ts';
-import type { CallInput } from './client.ts';
 import { isAbortError } from './transport.ts';
 
 export interface QueryState<Data> extends QuerySnapshot<Data> {
@@ -22,11 +21,11 @@ const subscribeToNothing = () => noop;
  * Reads a GET route through the cache. Pass `null` as the input while what the call depends on is not known
  * yet; the query then stays in `loading` without calling.
  */
-export function useRoute<Name extends RouteName>(
+export function useRoute<Name extends AnyRouteName>(
   name: Name,
-  input: CallInput<Name> | null,
+  input: AnyRouteRequest<Name> | null,
   options: QueryOptions = {},
-): QueryState<RouteResponse<Name>> {
+): QueryState<AnyRouteResponse<Name>> {
   const { cache } = useServices();
   const key = input === null ? null : JSON.stringify(input);
   // The key says whether the input changed; the object itself is new on every render.
@@ -40,7 +39,7 @@ export function useRoute<Name extends RouteName>(
     },
     [cache, name, key],
   );
-  const getSnapshot = useCallback((): QuerySnapshot<RouteResponse<Name>> => {
+  const getSnapshot = useCallback((): QuerySnapshot<AnyRouteResponse<Name>> => {
     const current = latest.current;
     return key === null || current === null ? IDLE : cache.snapshot(name, key, current);
   }, [cache, name, key]);
@@ -66,18 +65,18 @@ export function useRoute<Name extends RouteName>(
   return useMemo(() => ({ ...snapshot, refetch }), [snapshot, refetch]);
 }
 
-export interface MutationState<Name extends RouteName> {
+export interface MutationState<Name extends AnyRouteName> {
   /** Makes the call. Resolves to the response, or to `undefined` when it failed (the error is in `error`). */
-  run: (input: CallInput<Name>) => Promise<RouteResponse<Name> | undefined>;
+  run: (input: AnyRouteRequest<Name>) => Promise<AnyRouteResponse<Name> | undefined>;
   pending: boolean;
   error: unknown;
   reset: () => void;
 }
 
 /** A call that changes something. On success the named routes are fetched again wherever they are shown. */
-export function useMutation<Name extends RouteName>(
+export function useMutation<Name extends AnyRouteName>(
   name: Name,
-  invalidates: readonly RouteName[] = [],
+  invalidates: readonly AnyRouteName[] = [],
 ): MutationState<Name> {
   const { api, cache } = useServices();
   const [pending, setPending] = useState(false);
@@ -93,11 +92,11 @@ export function useMutation<Name extends RouteName>(
   stale.current = invalidates;
 
   const run = useCallback(
-    async (input: CallInput<Name>) => {
+    async (input: AnyRouteRequest<Name>) => {
       setPending(true);
       setError(undefined);
       try {
-        const args: [CallInput<Name>] = [input];
+        const args: [AnyRouteRequest<Name>] = [input];
         const response = await api.call(name, ...args);
         cache.invalidate(stale.current);
         return response;

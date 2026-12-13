@@ -1,7 +1,7 @@
-import { DEMO_TOOL_CATALOGUE, type RouteResponse } from '@bosun/contracts';
+import { type AnyRouteResponse, DEMO_TOOL_CATALOGUE } from '@bosun/contracts';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { ApprovalDecision, DEFAULT_APPROVE_REASON } from '../src/screens/approvals/ApprovalScreen.tsx';
+import { ApprovalDecision } from '../src/screens/approvals/ApprovalScreen.tsx';
 import { fixtureWorkspace, startParkedRun } from './fixtureClock.ts';
 import { recordingTransport, renderWithServices } from './harness.tsx';
 
@@ -14,7 +14,7 @@ async function pendingRequest() {
   const detail = await workspace.api.call('getApproval', { params: { approvalId: approval.approvalId } });
   const me = await workspace.api.call('me');
   const { membership } = me;
-  const answer: RouteResponse<'decideApproval'> = {
+  const answer: AnyRouteResponse<'decideApproval'> = {
     approval: { ...approval, state: 'approved' },
     decision: {
       approvalId: approval.approvalId,
@@ -24,7 +24,14 @@ async function pendingRequest() {
       decidedAt: '2026-12-13T09:05:00.000Z',
     },
   };
-  const { transport, requests } = recordingTransport({ decideApproval: answer, me });
+  const { evidence } = await workspace.api.call('getApprovalEvidence', {
+    params: { approvalId: approval.approvalId },
+  });
+  const { transport, requests } = recordingTransport({
+    decideApproval: answer,
+    me,
+    getApprovalEvidence: { evidence },
+  });
   // The screen also asks who is signed in, to put a name to the decision. Only decisions are counted here.
   return { detail, transport, sent: () => requests.filter((request) => request.route === 'decideApproval') };
 }
@@ -91,14 +98,30 @@ describe('the approval screen', () => {
     expect(sent()[0]?.body).toEqual({ verdict: 'approve', reason: 'Three containers, three fees.' });
   });
 
-  it('records the stated default when a person approves without writing a reason', async () => {
+  it('approves without a reason, and writes none for the approver', async () => {
     const { detail, transport, sent } = await pendingRequest();
     renderWithServices(<ApprovalDecision detail={detail} limitMinor={100_000} tool={tool} />, transport);
 
-    expect(screen.getByText(new RegExp(DEFAULT_APPROVE_REASON.replace('.', '\\.')))).toBeTruthy();
+    expect(screen.getByText(/Optional when you approve/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
     await waitFor(() => expect(sent()).toHaveLength(1));
-    expect(sent()[0]?.body).toEqual({ verdict: 'approve', reason: DEFAULT_APPROVE_REASON });
+    // The contract's default: an empty reason means none.
+    expect(sent()[0]?.body).toEqual({ verdict: 'approve', reason: '' });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('shows the evidence the request rests on when the approver opens it', async () => {
+    const { detail, transport } = await pendingRequest();
+    renderWithServices(<ApprovalDecision detail={detail} limitMinor={100_000} tool={tool} />, transport);
+
+    const summary = screen.getByText('2 records this request rests on');
+    const details = summary.closest('details');
+    if (details === null) {
+      throw new Error('The evidence is not in a disclosure.');
+    }
+    details.open = true;
+    fireEvent(details, new Event('toggle'));
+    expect(await screen.findByText(/terminal weighbridge/)).toBeTruthy();
   });
 
   it('warns when the amount is above the approver’s limit', async () => {
@@ -127,8 +150,10 @@ describe('the approval screen', () => {
 
   it('shows the decision instead of the buttons once the request is decided', async () => {
     const workspace = fixtureWorkspace();
+    // Yesterday's completed run: its approver wrote a reason.
+    const { runs } = await workspace.api.call('listRuns', { query: { status: 'completed' } });
     const { approvals } = await workspace.api.call('listApprovals', { query: { state: 'approved' } });
-    const approvalId = approvals[0]?.approvalId;
+    const approvalId = approvals.find((approval) => approval.runId === runs[0]?.runId)?.approvalId;
     if (approvalId === undefined) {
       throw new Error('The fixtures hold no decided approval.');
     }

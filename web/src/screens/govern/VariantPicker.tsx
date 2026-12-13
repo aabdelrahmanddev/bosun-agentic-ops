@@ -1,45 +1,181 @@
-import type { PolicyVariant, VariantSelection } from '@bosun/contracts';
+import type { PolicyVariant, VariantReport, VariantSelection } from '@bosun/contracts';
 import { useState } from 'react';
-import { useMutation } from '../../api/hooks.ts';
+import { useMutation, useRoute } from '../../api/hooks.ts';
 import { usePersonName } from '../../app/people.ts';
 import { Button } from '../../ui/Button.tsx';
 import { Card } from '../../ui/Card.tsx';
 import { CodeBlock } from '../../ui/CodeBlock.tsx';
 import { Drawer } from '../../ui/Drawer.tsx';
 import { formatDateTime, toolLabel } from '../../ui/format.ts';
-import { ASSURANCE_MEANING, Stamp } from '../../ui/Stamp.tsx';
-import { ErrorNote } from '../../ui/States.tsx';
+import { ASSURANCE_MEANING, AssuranceStamp, Stamp } from '../../ui/Stamp.tsx';
+import { Async, ErrorNote, Skeleton } from '../../ui/States.tsx';
 import { useToast } from '../../ui/Toast.tsx';
+import { REPLAY_SOURCE_WORDS, replaySource } from './plain.ts';
 
 export interface VariantPickerProps {
   variants: readonly PolicyVariant[];
   selections: readonly VariantSelection[];
 }
 
-/**
- * The limits a pack offers for a sensitive tool. Each was verified once, by the pack's engineers; choosing
- * one means reading what was proven and confirming. It enforces on test at once.
- */
-export function VariantPicker({ variants, selections }: VariantPickerProps) {
-  const notify = useToast();
-  const personName = usePersonName();
-  const [reviewing, setReviewing] = useState<PolicyVariant>();
-  const select = useMutation('selectPolicyVariant', ['listPolicyVariants', 'listPolicies']);
-  const tools = [...new Set(variants.map((variant) => variant.tool))];
+const VERIFICATION_WORDS: Record<VariantReport['verification']['status'], string> = {
+  not_run: 'Not verified: verification has not run on this pack.',
+  verified: 'Verified.',
+  failed: 'Verification ran and did not prove this pack.',
+};
 
-  const confirm = async (variant: PolicyVariant) => {
+/**
+ * The report a person reads before choosing: which verification report exists, else the variant report itself
+ * (its route), so that the selection records what was actually on screen.
+ */
+export function reportShownRef(variant: PolicyVariant, report: VariantReport): string {
+  return report.verification.reportRef ?? variant.replayReportRef;
+}
+
+/** What was established for a variant: the verification run, and the replay over recorded or sample sessions. */
+function ReportBody({ report }: { report: VariantReport }) {
+  const { verification, replay } = report;
+  const source = replaySource(replay);
+  return (
+    <div className="stack">
+      <div className="stack-tight">
+        <h3 className="caption">Verification ({verification.tool})</h3>
+        <p className={verification.status === 'verified' ? undefined : 'note note--warn'}>
+          <strong>{VERIFICATION_WORDS[verification.status]}</strong> {verification.note}
+        </p>
+        {verification.reportRef === undefined ? null : (
+          <p className="small soft">
+            Report: <span className="mono">{verification.reportRef}</span>
+          </p>
+        )}
+      </div>
+      <div className="stack-tight">
+        <h3 className="caption">How it would have decided past sessions</h3>
+        <p>
+          <strong>{REPLAY_SOURCE_WORDS[source]}</strong> ({replay.sessions.length}{' '}
+          {replay.sessions.length === 1 ? 'session' : 'sessions'}).{' '}
+          {source === 'pack_fixtures'
+            ? 'Your workspace has no recorded run yet, so they show how the limit behaves, not how your runs did.'
+            : ''}
+        </p>
+        <ul className="plain-list">
+          {replay.sessions.map((session) => (
+            <li key={session.sessionId} className="row-spread">
+              <span>
+                {session.title}
+                <span className="small soft">
+                  {' '}
+                  · {session.calls} {session.calls === 1 ? 'call' : 'calls'} ·{' '}
+                  {session.firstDenial === null
+                    ? 'every call allowed'
+                    : `blocked from call ${session.firstDenial + 1}`}
+                </span>
+              </span>
+              {session.synthetic ? <Stamp kind="neutral" label="Sample" /> : null}
+            </li>
+          ))}
+        </ul>
+        <p className="small soft">Report generated {formatDateTime(report.generatedAt)}.</p>
+      </div>
+    </div>
+  );
+}
+
+function ReviewDrawer({
+  variant,
+  chosen,
+  onClose,
+}: {
+  variant: PolicyVariant;
+  chosen: boolean;
+  onClose: () => void;
+}) {
+  const notify = useToast();
+  const report = useRoute('getVariantReport', { params: { variantId: variant.variantId } });
+  const select = useMutation('selectPolicyVariant', ['listPolicyVariants', 'listPolicies']);
+
+  const confirm = async () => {
+    if (report.data === undefined) {
+      return;
+    }
     const done = await select.run({
       body: {
         tool: variant.tool,
         variantId: variant.variantId,
-        reportShownRef: variant.verificationReportRef,
+        reportShownRef: reportShownRef(variant, report.data),
       },
     });
     if (done !== undefined) {
-      setReviewing(undefined);
-      notify(`“${variant.title}” is enforcing on test.`, 'allow');
+      onClose();
+      notify(
+        `“${variant.title}” is selected. It enforces on test now; prod takes it when a version is next promoted there.`,
+        'allow',
+      );
     }
   };
+
+  return (
+    <Drawer
+      open
+      title={variant.title}
+      onClose={onClose}
+      footer={
+        chosen ? undefined : (
+          <Button
+            variant="primary"
+            busy={select.pending}
+            disabled={report.data === undefined}
+            onClick={() => void confirm()}
+          >
+            Select this limit
+          </Button>
+        )
+      }
+    >
+      <p className="statement">{variant.summary}</p>
+      <div className="stack-tight">
+        <h3 className="caption">What was established</h3>
+        <p>{variant.proofStatement}</p>
+        <div className="row">
+          <AssuranceStamp label={variant.assurance} />
+          <span className="small soft">{ASSURANCE_MEANING[variant.assurance]}</span>
+        </div>
+      </div>
+      <Async query={report} what="The variant's report" skeleton={<Skeleton lines={4} />}>
+        {(data) => <ReportBody report={data} />}
+      </Async>
+      <dl className="facts">
+        <div>
+          <dt>Pack</dt>
+          <dd>
+            {variant.pack.name} v{variant.pack.version}
+          </dd>
+        </div>
+      </dl>
+      <p className="note">
+        Your choice enforces on test at once, and only on test. Prod takes it when a workflow version is next
+        promoted to prod. Whatever you select, the platform's baseline still caps this tool.
+      </p>
+      <p className="small soft">
+        The run limit the gateway's ledger counts is compiled into each workflow version, so on test a version
+        that is already running keeps counting its old run limit until the next version is compiled and
+        promoted.
+      </p>
+      <CodeBlock label={`Policy text (${variant.language})`} code={variant.text} />
+      {select.error === undefined ? null : (
+        <ErrorNote what="The variant could not be selected." error={select.error} />
+      )}
+    </Drawer>
+  );
+}
+
+/**
+ * The limits a pack offers for a sensitive tool. Each carries the label its checks earned, shown as it is:
+ * choosing one means reading what was established, and how the limit would have decided past sessions.
+ */
+export function VariantPicker({ variants, selections }: VariantPickerProps) {
+  const personName = usePersonName(selections.map((selection) => selection.selectedBy));
+  const [reviewing, setReviewing] = useState<PolicyVariant>();
+  const tools = [...new Set(variants.map((variant) => variant.tool))];
 
   return (
     <>
@@ -59,7 +195,7 @@ export function VariantPicker({ variants, selections }: VariantPickerProps) {
                       level={3}
                       tone={isChosen ? 'accent' : 'plain'}
                       title={variant.title}
-                      aside={<Stamp kind="verified" title={ASSURANCE_MEANING.verified} />}
+                      aside={<AssuranceStamp label={variant.assurance} />}
                     >
                       <p>{variant.summary}</p>
                       {isChosen && chosen !== undefined ? (
@@ -70,7 +206,7 @@ export function VariantPicker({ variants, selections }: VariantPickerProps) {
                       ) : null}
                       <div>
                         <Button onClick={() => setReviewing(variant)}>
-                          {isChosen ? 'See what was proven' : 'Review and select'}
+                          {isChosen ? 'See what was established' : 'Review and select'}
                         </Button>
                       </div>
                     </Card>
@@ -82,52 +218,12 @@ export function VariantPicker({ variants, selections }: VariantPickerProps) {
       })}
 
       {reviewing === undefined ? null : (
-        <Drawer
-          open
-          title={reviewing.title}
+        <ReviewDrawer
+          key={reviewing.variantId}
+          variant={reviewing}
+          chosen={selections.some((selection) => selection.variantId === reviewing.variantId)}
           onClose={() => setReviewing(undefined)}
-          footer={
-            selections.some((selection) => selection.variantId === reviewing.variantId) ? undefined : (
-              <Button variant="primary" busy={select.pending} onClick={() => void confirm(reviewing)}>
-                Select and enforce on test
-              </Button>
-            )
-          }
-        >
-          <p className="statement">{reviewing.summary}</p>
-          <div className="stack-tight">
-            <h3 className="caption">What was proven</h3>
-            <p>{reviewing.proofStatement}</p>
-            <div className="row">
-              <Stamp kind="verified" />
-              <span className="small soft">{ASSURANCE_MEANING.verified}</span>
-            </div>
-          </div>
-          <dl className="facts">
-            <div>
-              <dt>Pack</dt>
-              <dd>
-                {reviewing.pack.name} v{reviewing.pack.version}
-              </dd>
-            </div>
-            <div>
-              <dt>Verification report</dt>
-              <dd className="mono">{reviewing.verificationReportRef}</dd>
-            </div>
-            <div>
-              <dt>Replay report</dt>
-              <dd className="mono">{reviewing.replayReportRef}</dd>
-            </div>
-          </dl>
-          <p className="note">
-            Your choice is recorded with the report you were shown. Whatever you select, the platform's
-            baseline still caps this tool, and the baseline wins.
-          </p>
-          <CodeBlock label={`Policy text (${reviewing.language})`} code={reviewing.text} />
-          {select.error === undefined ? null : (
-            <ErrorNote what="The variant could not be selected." error={select.error} />
-          )}
-        </Drawer>
+        />
       )}
     </>
   );

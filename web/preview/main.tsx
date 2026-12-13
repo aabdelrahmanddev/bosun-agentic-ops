@@ -6,7 +6,6 @@ import type { AuthSession } from '../src/auth/session.ts';
 import '../src/styles/base.css';
 import '../src/screens/screens.css';
 import './preview.css';
-import { SAMPLE_MANIFEST } from './fixtures/workflow.ts';
 import { createFixtureTransport } from './fixtureTransport.ts';
 
 /**
@@ -31,9 +30,8 @@ function previewSession(): AuthSession {
 }
 
 const auth = previewSession();
-const transport = createFixtureTransport();
-const sampleRunInput = (workflow: string) =>
-  workflow === 'manifest-discrepancy' ? SAMPLE_MANIFEST : undefined;
+// Session storage keeps the connections made here across the page load of the consent round trip.
+const transport = createFixtureTransport({ storage: window.sessionStorage });
 
 applyTheme(storedTheme());
 
@@ -41,7 +39,7 @@ const container = document.getElementById('root');
 if (container !== null) {
   createRoot(container).render(
     <StrictMode>
-      <App auth={auth} transport={transport} stage="preview" sampleRunInput={sampleRunInput} />
+      <App auth={auth} transport={transport} stage="preview" />
       <p className="preview-marker">Preview data</p>
     </StrictMode>,
   );

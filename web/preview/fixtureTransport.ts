@@ -1,44 +1,60 @@
 import {
+  type AnyRouteName,
+  type AnyRouteResponse,
+  allRoutes,
   type Connection,
+  ConnectionIdSchema,
   type CustomPolicyPipeline,
   DEMO_TOOL_CATALOGUE,
+  type EnforcementMode,
+  type Environment,
+  EnvironmentSchema,
   type EvaluationResult,
   type ImprovementProposal,
   type McpToolName,
   type OntologyElement,
   type OntologyVersion,
+  OperatorRequestIdSchema,
+  PLATFORM_ROLES,
   PlatformError,
   type PolicyRecord,
-  type RouteName,
-  type RouteResponse,
   type RunEvent,
   RunIdSchema,
-  routes,
+  UserDisplaySchema,
+  type UserId,
   type Workflow,
   type WorkflowDraft,
   WorkflowSchema,
   type WorkflowVersion,
   WorkflowVersionSchema,
 } from '@bosun/contracts';
+import { z } from 'zod';
 import type { Transport, TransportRequest, TransportResponse } from '../src/api/transport.ts';
 import {
   approvalId,
   connectionId,
   DAY,
+  DISPLAY_NAMES,
   HOUR,
+  hash,
   iso,
+  MODELS,
   membership,
+  operatorRequestId,
   runId,
   tenant,
   USERS,
 } from './fixtures/base.ts';
 import {
   BOOKING,
+  CONNECTORS,
   connections,
   contextAnswer,
+  draftedIncrement,
   newConnection,
   ontologyElements,
   ontologyVersion,
+  PERSONAS,
 } from './fixtures/context.ts';
 import {
   baselinePolicies,
@@ -47,15 +63,20 @@ import {
   improvements,
   PIPELINE_MS,
   pipeline,
+  type StoredActivation,
   selection,
   variantPolicy,
+  variantReport,
   variants,
+  WEIGHT_POLICY_READING,
 } from './fixtures/policies.ts';
 import {
+  approvalEvidence,
   approvalRequest,
   auditVerification,
   decisionRecords,
   isFinal,
+  operatorRequests,
   releasedEvents,
   runCost,
   runSteps,
@@ -67,10 +88,13 @@ import {
   bundleHashOf,
   evaluation,
   releaseBundle,
+  SAMPLE_MANIFEST,
   specHashOf,
   validateDraft,
   workflowDraft,
 } from './fixtures/workflow.ts';
+
+const routes = allRoutes;
 
 export interface FixtureOptions {
   /** The clock. A test passes its own. */
@@ -79,12 +103,41 @@ export interface FixtureOptions {
   tickMs?: number;
   /** How long each answer takes, so that loading states can be seen. */
   latencyMs?: number;
+  /**
+   * Where the connections made in the preview are kept, so that they survive the page load of the consent
+   * round trip. The preview passes session storage; tests leave it out and keep everything in memory.
+   */
+  storage?: Storage;
 }
 
-type Handler<Name extends RouteName> = (
+type Handler<Name extends AnyRouteName> = (
   request: TransportRequest,
-) => RouteResponse<Name> | Promise<RouteResponse<Name>>;
-type Handlers = { [Name in RouteName]: Handler<Name> };
+) => AnyRouteResponse<Name> | Promise<AnyRouteResponse<Name>>;
+type Handlers = { [Name in AnyRouteName]: Handler<Name> };
+
+/** A connection made in the preview. Created again after consent, it is connected. */
+const MadeConnectionSchema = z.object({
+  id: ConnectionIdSchema,
+  connector: z.string().min(1),
+  environment: EnvironmentSchema,
+  name: z.string().min(1),
+  at: z.number(),
+  consented: z.boolean(),
+});
+type MadeConnection = z.infer<typeof MadeConnectionSchema>;
+
+const MADE_CONNECTIONS_KEY = 'bosun.preview.connections';
+
+function loadMadeConnections(storage: Storage | undefined): MadeConnection[] {
+  try {
+    const stored = z
+      .array(MadeConnectionSchema)
+      .safeParse(JSON.parse(storage?.getItem(MADE_CONNECTIONS_KEY) ?? '[]'));
+    return stored.success ? stored.data : [];
+  } catch {
+    return [];
+  }
+}
 
 interface StoredVersion {
   version: WorkflowVersion;
@@ -96,10 +149,11 @@ interface StoredPipeline {
   tools: readonly McpToolName[];
   createdAt: number;
   confirmed: boolean;
+  /** The soak of the confirmed policy: log-only on test first, then enforce, then prod. */
+  activations: StoredActivation[];
 }
 
-/** How long a new connection waits for the provider's consent, and an evaluation runs, in the preview. */
-const CONSENT_MS = 5000;
+/** How long an evaluation runs in the preview. */
 const EVALUATION_MS = 6000;
 
 const notFound = (what: string) =>
@@ -137,12 +191,9 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
   // --- State ---------------------------------------------------------------------------------------
 
   const baseConnections = connections(born);
-  const madeConnections: {
-    id: ReturnType<typeof connectionId>;
-    connector: string;
-    name: string;
-    at: number;
-  }[] = [];
+  const madeConnections: MadeConnection[] = loadMadeConnections(options.storage);
+  const keepConnections = () =>
+    options.storage?.setItem(MADE_CONNECTIONS_KEY, JSON.stringify(madeConnections));
 
   let elements: OntologyElement[] = ontologyElements(born);
   const approvedCount = () => elements.filter((element) => element.review.state === 'approved').length;
@@ -158,6 +209,12 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
   let selectedAt = born - DAY;
   let selectedBy: string = USERS.sam;
   const pipelines = new Map<string, StoredPipeline>();
+  const enforcement: Record<Environment, { mode: EnforcementMode; at: number; by: UserId }> = {
+    test: { mode: 'ENFORCE', at: born - 2 * DAY, by: USERS.sam },
+    prod: { mode: 'ENFORCE', at: born - 2 * DAY, by: USERS.sam },
+  };
+  let increments = 0;
+  const hooks: AnyRouteResponse<'createWorkflowHook'>['hook'][] = [];
 
   const runs: ScriptedRun[] = [];
   let proposals: ImprovementProposal[] = [];
@@ -179,6 +236,43 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
   runs.push(yesterday);
   proposals = improvements(born, yesterday.runId);
 
+  /**
+   * Two days ago: the weight correction's outcome could not be established, and Ben abandoned the run after
+   * checking the TMS. Its operator request is decided.
+   */
+  runs.push({
+    runId: runId(102),
+    approvalId: approvalId(102),
+    startedAt: born - 50 * HOUR,
+    initiator: 'hook-tms-manifest',
+    tick: 4000,
+    decision: { verdict: 'approve', at: born - 50 * HOUR + 12 * 60_000, by: USERS.ben },
+    operator: {
+      requestId: operatorRequestId(1),
+      decision: {
+        value: 'abandon',
+        at: born - 49 * HOUR,
+        by: USERS.ben,
+        reason:
+          'The TMS shows no weight change for BXFU8775537 and the carrier is re-weighing it. Ending this run; the next manifest run will handle it.',
+      },
+    },
+  });
+
+  /**
+   * Three hours ago: the same lost response, still waiting for an operator. A first request for the park was
+   * replaced when a later attempt of the task parked again with a new token.
+   */
+  runs.push({
+    runId: runId(105),
+    approvalId: approvalId(105),
+    startedAt: born - 3 * HOUR,
+    initiator: 'hook-tms-manifest',
+    tick: 4000,
+    decision: { verdict: 'approve', at: born - 3 * HOUR + 8 * 60_000, by: USERS.carla },
+    operator: { supersededId: operatorRequestId(2), requestId: operatorRequestId(3) },
+  });
+
   // --- Helpers -------------------------------------------------------------------------------------
 
   const eventsOf = (run: ScriptedRun) => releasedEvents(run, now());
@@ -192,11 +286,21 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
     return run;
   };
 
+  const madeConnection = (made: MadeConnection): Connection[] => {
+    const connector = CONNECTORS.find((candidate) => candidate.connector === made.connector);
+    return connector === undefined
+      ? []
+      : [newConnection(made.at, made.id, connector, made.environment, made.name, made.consented)];
+  };
+
   const allConnections = (): Connection[] => [
-    ...baseConnections,
-    ...madeConnections.map((made) =>
-      newConnection(made.at, made.id, made.connector, made.name, now() - made.at >= CONSENT_MS),
+    ...baseConnections.filter(
+      (base) =>
+        !madeConnections.some(
+          (made) => made.environment === base.environment && made.connector === base.target,
+        ),
     ),
+    ...madeConnections.flatMap(madeConnection),
   ];
 
   const storedVersion = (request: TransportRequest): StoredVersion => {
@@ -250,12 +354,18 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
     return pipeline(stored.sentence, stored.tools, stored.createdAt, now(), stored.confirmed);
   };
 
+  const customOf = (stored: StoredPipeline) =>
+    customPolicy(
+      stored.createdAt + PIPELINE_MS,
+      stored.sentence,
+      CUSTOM_POLICY_TEXT,
+      WEIGHT_POLICY_READING,
+      stored.tools,
+      stored.activations,
+    );
+
   const policies = (): PolicyRecord[] => [
-    ...[...pipelines.values()]
-      .filter((stored) => stored.confirmed)
-      .map((stored) =>
-        customPolicy(stored.createdAt + PIPELINE_MS, stored.sentence, CUSTOM_POLICY_TEXT, stored.tools),
-      ),
+    ...[...pipelines.values()].filter((stored) => stored.confirmed).map(customOf),
     variantPolicy(selectedAt, selectedVariant),
     ...baselinePolicies(born),
   ];
@@ -264,6 +374,46 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
     (evaluations.get(ref) ?? []).map((entry) =>
       evaluation(ref, entry.startedAt, now() - entry.startedAt >= EVALUATION_MS ? 'passed' : 'running'),
     );
+
+  /** Only operators and owners see or answer operator requests, as the control plane checks it. */
+  const requireOperator = () => {
+    const deciders: readonly string[] = [PLATFORM_ROLES.owner, PLATFORM_ROLES.operator];
+    if (!membership.roles.some((role) => deciders.includes(role))) {
+      throw new PlatformError(
+        'forbidden',
+        'Only an operator or an owner of the tenant handles operator requests.',
+      );
+    }
+  };
+
+  const operatorEntries = () =>
+    runs.flatMap((run) => {
+      const events = eventsOf(run);
+      const runStatus = runSummary(run, events).status;
+      return operatorRequests(run, events).map((entry) => ({ ...entry, run, runStatus }));
+    });
+
+  const operatorEntry = (request: TransportRequest) => {
+    const id = OperatorRequestIdSchema.parse(request.params.requestId);
+    const found = operatorEntries().find((entry) => entry.request.requestId === id);
+    if (found === undefined) {
+      throw notFound('This operator request');
+    }
+    return found;
+  };
+
+  /** Why a request cannot be decided now, as the control plane words it. */
+  const operatorRefusal = (entry: ReturnType<typeof operatorEntry>): string | undefined => {
+    if (entry.request.state === 'decided') {
+      return 'This request is already decided.';
+    }
+    if (entry.request.state === 'superseded') {
+      return 'A later request for the same step replaced this one; decide that one instead.';
+    }
+    return ['completed', 'failed', 'cancelled'].includes(entry.runStatus)
+      ? `The run is ${entry.runStatus}; there is nothing to resume.`
+      : undefined;
+  };
 
   const approvalDetail = (request: TransportRequest) => {
     const { approvalId: id } = routes.getApproval.params.parse(request.params);
@@ -313,14 +463,43 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
         ),
       };
     },
+    // As the control plane does: one connection per environment and connector, created again to update it.
+    // A connector that needs consent answers with a consent URL until it is created again after the consent.
     createConnection: (request) => {
       const body = routes.createConnection.body.parse(request.body);
-      const id = connectionId(10 + madeConnections.length);
-      madeConnections.push({ id, connector: body.connector, name: body.displayName, at: now() });
+      const connector = CONNECTORS.find((candidate) => candidate.connector === body.connector);
+      if (connector === undefined) {
+        throw new PlatformError('validation', `There is no connector "${body.connector}" in the catalogue.`);
+      }
+      const existing = madeConnections.find(
+        (made) => made.environment === body.environment && made.connector === body.connector,
+      );
+      const made: MadeConnection = existing ?? {
+        id: connectionId(10 + madeConnections.length),
+        connector: body.connector,
+        environment: body.environment,
+        name: body.displayName,
+        at: now(),
+        consented: false,
+      };
+      if (existing === undefined) {
+        madeConnections.push(made);
+      } else {
+        made.name = body.displayName;
+        made.consented = true;
+      }
+      keepConnections();
+      const [connection] = madeConnection(made);
+      if (connection === undefined) {
+        throw new PlatformError('internal', 'The preview could not make the connection.');
+      }
       return {
-        connection: newConnection(now(), id, body.connector, body.displayName, false),
-        // The real answer leads to the provider's consent page. The preview stays in the app.
-        consentUrl: `${globalThis.location.origin}/connect#consent-preview`,
+        connection,
+        // The real answer leads to the provider's consent page, which returns to the app. The preview's
+        // stand-in returns at once, with a page load, as the provider's redirect would.
+        ...(connection.status === 'pending'
+          ? { consentUrl: `${globalThis.location?.origin ?? 'http://localhost'}/connect?consent=preview` }
+          : {}),
       };
     },
     testConnection: (request) => {
@@ -330,6 +509,18 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
         : { ok: true, latencyMs: 164, result: { items: [] } };
     },
     listTools: () => ({ tools: [...DEMO_TOOL_CATALOGUE] }),
+    listConnectors: () => ({ connectors: [...CONNECTORS] }),
+    resolveUsers: (request) => {
+      const { ids } = routes.resolveUsers.query.parse(request.query);
+      return {
+        users: ids.split(',').flatMap((id) => {
+          const displayName = DISPLAY_NAMES[id.trim()];
+          return displayName === undefined
+            ? []
+            : [UserDisplaySchema.parse({ userId: id.trim(), displayName })];
+        }),
+      };
+    },
 
     listOntologyElements: (request) => {
       const { layer, state } = routes.listOntologyElements.query.parse(request.query);
@@ -389,10 +580,18 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
     },
     queryContext: (request) =>
       contextAnswer(now(), routes.queryContext.body.parse(request.body), membership.persona ?? 'ops-lead'),
+    listPersonas: () => ({ personas: [...PERSONAS] }),
+    draftOntologyIncrement: (request) => {
+      const { document } = routes.draftOntologyIncrement.body.parse(request.body);
+      const drafted = draftedIncrement(document, increments);
+      increments += 1;
+      elements = [...elements, ...drafted];
+      return { elements: drafted, modelId: MODELS.agent };
+    },
 
     draftWorkflow: () => {
       const draft = workflowDraft(1, false);
-      return { draft, issues: validateDraft(draft) };
+      return { draft, issues: validateDraft(draft), modelId: MODELS.agent };
     },
     listWorkflows: () => ({ workflows: [...workflows.values()].map((entry) => entry.workflow) }),
     createWorkflow: async (request) => {
@@ -445,6 +644,66 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
       }
       return { bundle: await releaseBundle(stored.draft, stored.version, elements) };
     },
+    getWorkflowVersionIssues: (request) => ({ issues: validateDraft(storedVersion(request).draft) }),
+    getWorkflowTrigger: (request) => {
+      const { name } = routes.getWorkflowTrigger.params.parse(request.params);
+      const { environment } = routes.getWorkflowTrigger.query.parse(request.query);
+      const entry = workflows.get(name);
+      const number =
+        (environment === undefined ? undefined : entry?.workflow.live[environment]) ??
+        entry?.workflow.latestVersion;
+      const stored = entry?.versions.find((candidate) => candidate.version.version === number);
+      if (entry === undefined || stored === undefined) {
+        throw notFound(`The workflow ${name}`);
+      }
+      const { trigger } = stored.draft.spec;
+      const schema = stored.draft.schemas?.[trigger.schema];
+      return {
+        workflow: entry.workflow.name,
+        version: stored.version.version,
+        trigger,
+        ...(schema === undefined ? {} : { schema }),
+        ...(name === 'manifest-discrepancy' ? { samplePayload: SAMPLE_MANIFEST } : {}),
+        hooks: hooks.filter((hook) => hook.workflow === name),
+      };
+    },
+    createWorkflowHook: (request) => {
+      const { name } = routes.createWorkflowHook.params.parse(request.params);
+      const { environment } = routes.createWorkflowHook.body.parse(request.body);
+      if (!workflows.has(name)) {
+        throw notFound(`The workflow ${name}`);
+      }
+      const hookId = `hk_01JF5${String(hooks.length + 1).padStart(21, '0')}`;
+      const hook = {
+        hookId,
+        workflow: name,
+        environment,
+        path: `/hooks/${hookId}`,
+        createdBy: USERS.carla,
+        createdAt: iso(now()),
+      };
+      hooks.push(routes.createWorkflowHook.response.shape.hook.parse(hook));
+      // Shown once by the real API. This one is visibly test data.
+      return { hook: hooks[hooks.length - 1] ?? hook, secret: hash(`preview-hook-secret-${hookId}`) };
+    },
+    rollbackWorkflow: (request) => {
+      const { name } = routes.rollbackWorkflow.params.parse(request.params);
+      const { environment } = routes.rollbackWorkflow.body.parse(request.body);
+      const entry = workflows.get(name);
+      const live = entry?.workflow.live[environment];
+      const previous = entry?.versions
+        .map((stored) => stored.version)
+        .filter((version) => version.version < (live ?? 0) && version.promotedAt !== undefined)
+        .sort((a, b) => b.version - a.version)[0];
+      if (entry === undefined || previous === undefined) {
+        throw new PlatformError('conflict', `No earlier version of ${name} was live in ${environment}.`);
+      }
+      entry.workflow = {
+        ...entry.workflow,
+        live: { ...entry.workflow.live, [environment]: previous.version },
+      };
+      return { workflow: entry.workflow };
+    },
     listEvaluations: (request) => ({ evaluations: evaluationsOf(storedVersion(request).version.ref) }),
     startEvaluation: (request) => {
       const { ref } = storedVersion(request).version;
@@ -474,6 +733,53 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
         policy: variantPolicy(selectedAt, selectedVariant),
       };
     },
+    getVariantReport: (request) => {
+      const { variantId } = routes.getVariantReport.params.parse(request.params);
+      if (!variants().some((variant) => variant.variantId === variantId)) {
+        throw notFound('This variant');
+      }
+      return variantReport(variantId, now());
+    },
+    getEnforcementMode: () => ({
+      // The preview's gateways always agree with the record; the who and when describe the mode they have.
+      environments: (['test', 'prod'] as const).map((environment) => ({
+        environment,
+        mode: enforcement[environment].mode,
+        recordedMode: enforcement[environment].mode,
+        updatedAt: iso(enforcement[environment].at),
+        updatedBy: enforcement[environment].by,
+      })),
+    }),
+    setEnforcementMode: (request) => {
+      const { environment, mode } = routes.setEnforcementMode.body.parse(request.body);
+      enforcement[environment] = { mode, at: now(), by: USERS.carla };
+      return { environment, mode, recordedMode: mode, updatedAt: iso(now()), updatedBy: USERS.carla };
+    },
+    setPolicyActivation: (request) => {
+      const { policyId } = routes.setPolicyActivation.params.parse(request.params);
+      const { environment, mode } = routes.setPolicyActivation.body.parse(request.body);
+      const stored = [...pipelines.values()].find(
+        (candidate) => candidate.confirmed && customOf(candidate).policyId === policyId,
+      );
+      if (stored === undefined) {
+        throw new PlatformError('conflict', 'Only custom policies are activated one by one.');
+      }
+      const on = (where: Environment) => stored.activations.find((entry) => entry.environment === where);
+      if (mode === 'ENFORCE' && on(environment) === undefined) {
+        throw new PlatformError(
+          'conflict',
+          'A policy enforces only after a log-only soak in the same environment.',
+        );
+      }
+      if (environment === 'prod' && on('test')?.mode !== 'ENFORCE') {
+        throw new PlatformError('conflict', 'A policy reaches prod only after it enforces on test.');
+      }
+      stored.activations = [
+        ...stored.activations.filter((entry) => entry.environment !== environment),
+        { environment, mode, at: now(), by: USERS.carla },
+      ];
+      return { policy: customOf(stored) };
+    },
     draftCustomPolicy: (request) => {
       const body = routes.draftCustomPolicy.body.parse(request.body);
       const createdAt = now();
@@ -482,28 +788,30 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
         tools: body.tools,
         createdAt,
         confirmed: false,
+        activations: [],
       });
-      return { pipeline: pipelineOf(`cpl-${createdAt}`) };
+      return { pipeline: pipelineOf(`cpl-${createdAt}`), modelId: MODELS.agent };
     },
     getCustomPolicy: (request) => ({
       pipeline: pipelineOf(routes.getCustomPolicy.params.parse(request.params).pipelineId),
     }),
+    // As the control plane does: both readings must be confirmed, and the policy starts log-only on test.
     confirmCustomPolicy: (request) => {
       const { pipelineId } = routes.confirmCustomPolicy.params.parse(request.params);
+      const body = routes.confirmCustomPolicy.body.parse(request.body);
       const stored = pipelines.get(pipelineId);
       if (stored === undefined || pipelineOf(pipelineId).state !== 'awaiting_confirmation') {
         throw new PlatformError('conflict', 'This rule is not waiting for a confirmation.');
       }
+      if (!body.policyReadingConfirmed || !body.propertyReadingConfirmed) {
+        throw new PlatformError(
+          'validation',
+          "Both readings, the policy's and the property's, must be confirmed.",
+        );
+      }
       stored.confirmed = true;
-      return {
-        pipeline: pipelineOf(pipelineId),
-        policy: customPolicy(
-          stored.createdAt + PIPELINE_MS,
-          stored.sentence,
-          CUSTOM_POLICY_TEXT,
-          stored.tools,
-        ),
-      };
+      stored.activations = [{ environment: 'test', mode: 'LOG_ONLY', at: now(), by: USERS.carla }];
+      return { pipeline: pipelineOf(pipelineId), policy: customOf(stored) };
     },
     listDecisions: (request) => {
       const query = routes.listDecisions.query.parse(request.query);
@@ -606,13 +914,60 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
       if (approval.state !== 'pending' || run.cancelled !== undefined) {
         throw new PlatformError('conflict', 'This request has already been decided.');
       }
-      run.decision = { verdict: body.verdict, at: now(), by: USERS.carla, reason: body.reason };
+      const reason = body.reason.trim();
+      run.decision = {
+        verdict: body.verdict,
+        at: now(),
+        by: USERS.carla,
+        ...(reason === '' ? {} : { reason }),
+      };
       const decided = approvalRequest(run, eventsOf(run));
       if (decided?.decision === undefined) {
         throw new PlatformError('internal', 'The preview could not record the decision.');
       }
       return { approval: decided.approval, decision: decided.decision };
     },
+
+    listOperatorRequests: (request) => {
+      requireOperator();
+      const { state } = routes.listOperatorRequests.query.parse(request.query);
+      const requests = operatorEntries()
+        .filter((entry) => state === undefined || entry.request.state === state)
+        .sort((a, b) => b.request.requestedAt.localeCompare(a.request.requestedAt))
+        .map((entry) => ({ ...entry.request, runStatus: entry.runStatus }));
+      return { requests };
+    },
+    getOperatorRequest: (request) => {
+      requireOperator();
+      const entry = operatorEntry(request);
+      const refusal = operatorRefusal(entry);
+      return {
+        request: entry.request,
+        runStatus: entry.runStatus,
+        ...(entry.decision === undefined ? {} : { decision: entry.decision }),
+        canDecide: refusal === undefined,
+        ...(refusal === undefined ? {} : { cannotDecideReason: refusal }),
+      };
+    },
+    decideOperatorRequest: (request) => {
+      requireOperator();
+      const entry = operatorEntry(request);
+      const body = routes.decideOperatorRequest.body.parse(request.body);
+      const refusal = operatorRefusal(entry);
+      const park = entry.run.operator;
+      if (refusal !== undefined || park === undefined) {
+        throw new PlatformError('conflict', refusal ?? 'This run is not parked for an operator.');
+      }
+      park.decision = { value: body.decision, at: now(), by: USERS.carla, reason: body.reason };
+      const decided = operatorRequests(entry.run, eventsOf(entry.run)).find(
+        (candidate) => candidate.request.requestId === entry.request.requestId,
+      );
+      if (decided?.decision === undefined) {
+        throw new PlatformError('internal', 'The decision could not be read back.');
+      }
+      return { request: decided.request, decision: decided.decision };
+    },
+    getApprovalEvidence: (request) => ({ evidence: approvalEvidence(approvalDetail(request).run) }),
 
     getRunTrace: (request) => {
       const run = findRun(request);
@@ -640,6 +995,21 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
       };
       proposals = proposals.map((candidate) => (candidate.proposalId === proposalId ? proposal : candidate));
       return { proposal };
+    },
+    proposeImprovements: (request) => {
+      const run = findRun(request);
+      if (!isFinal(eventsOf(run))) {
+        throw new PlatformError('conflict', 'Suggestions are drawn from a run that has ended.');
+      }
+      const known = new Set(proposals.map((proposal) => proposal.proposalId));
+      const drawn = improvements(now(), run.runId).map((proposal) => ({
+        ...proposal,
+        proposalId: known.has(proposal.proposalId)
+          ? `${proposal.proposalId}-${run.runId.slice(-4)}`
+          : proposal.proposalId,
+      }));
+      proposals = [...drawn, ...proposals];
+      return { proposals: drawn, modelId: MODELS.agent };
     },
   };
 

@@ -1,12 +1,16 @@
 import {
   CustomPolicyPipelineSchema,
+  type EnforcementMode,
+  type Environment,
   ImprovementProposalSchema,
   type McpToolName,
   PolicyRecordSchema,
   PolicyVariantSchema,
+  type UserId,
+  VariantReportSchema,
   VariantSelectionSchema,
 } from '@bosun/contracts';
-import { DAY, hash, iso, policyId, runId, USERS } from './base.ts';
+import { DAY, FEE_MINOR, hash, iso, policyId, runId, USERS } from './base.ts';
 
 const PACK = { name: 'freight-forwarding', version: 1 };
 const GATEWAY = 'arn:aws:bedrock-agentcore:us-east-1:111122223333:gateway/hanse-test';
@@ -60,10 +64,56 @@ export function variants() {
       text: runLimitText(limit),
       assurance: 'tested',
       parameters: { perRunMinor: limit, currency: 'EUR' },
-      verificationReportRef: `packs/freight-forwarding/1/reports/verification/variant_run_fee_limit_${limit}.json`,
-      replayReportRef: `packs/freight-forwarding/1/reports/replay/variant_run_fee_limit_${limit}.json`,
+      verificationReportRef: 'freight-forwarding@1/reports/verification.json',
+      replayReportRef: `/api/policies/variants/variant_run_fee_limit_${limit}/report`,
     }),
   );
+}
+
+/** The pack's synthetic sessions a variant is replayed over while the tenant has no recorded session. */
+const SYNTHETIC_SESSIONS = [
+  { sessionId: 'synthetic-three-containers', title: 'Three containers over their declared weight', fees: 3 },
+  { sessionId: 'synthetic-runaway-fees', title: 'An agent posting the same fee again and again', fees: 10 },
+];
+
+/**
+ * What `getVariantReport` answers in the preview: Greenlight has not run on the pack (docs/BLOCKED.md B-03),
+ * and the variant is replayed over the pack's synthetic sessions, labelled as such.
+ */
+export function variantReport(variantId: string, now: number) {
+  const variant = variants().find((candidate) => candidate.variantId === variantId);
+  const limit = variant?.parameters.perRunMinor;
+  const perRun = typeof limit === 'number' ? limit : 50_000;
+  return VariantReportSchema.parse({
+    variant,
+    verification: {
+      status: 'not_run',
+      tool: 'AWS Greenlight',
+      note: 'Greenlight has not run on this pack yet: preview access is not confirmed. The variants are tested with the official evaluator, not verified.',
+    },
+    replay: {
+      synthetic: true,
+      source: 'pack_fixtures',
+      sessions: SYNTHETIC_SESSIONS.map((session) => {
+        const outcomes = Array.from({ length: session.fees }, (_unused, index) => ({
+          index,
+          tool: 'tms___postCharge',
+          decision: (index + 1) * FEE_MINOR > perRun ? 'deny' : 'allow',
+          determiningPolicies: (index + 1) * FEE_MINOR > perRun ? [variantId] : ['permit_post_charge_step'],
+        }));
+        const firstDenial = outcomes.findIndex((outcome) => outcome.decision === 'deny');
+        return {
+          sessionId: session.sessionId,
+          title: session.title,
+          synthetic: true,
+          calls: session.fees,
+          firstDenial: firstDenial < 0 ? null : firstDenial,
+          outcomes,
+        };
+      }),
+    },
+    generatedAt: iso(now),
+  });
 }
 
 export function selection(selectedAt: number, variantId: string, selectedBy: string) {
@@ -74,7 +124,7 @@ export function selection(selectedAt: number, variantId: string, selectedBy: str
     pack: PACK,
     selectedBy,
     selectedAt: iso(selectedAt),
-    reportShownRef: `packs/freight-forwarding/1/reports/verification/${variantId}.json`,
+    reportShownRef: `/api/policies/variants/${variantId}/report`,
   });
 }
 
@@ -96,6 +146,7 @@ function record(
     text,
     textHash: hash(title),
     tools,
+    reading: title,
     provenance: { source: 'platform', pack: PACK },
     status: 'active',
     activations: [
@@ -200,22 +251,36 @@ export function baselinePolicies(now: number) {
   ];
 }
 
-export function customPolicy(now: number, sentence: string, text: string, tools: readonly McpToolName[]) {
+/** Where a confirmed custom policy is on the engines: the soak goes log-only, then enforce, test before prod. */
+export interface StoredActivation {
+  environment: Environment;
+  mode: EnforcementMode;
+  at: number;
+  by: UserId;
+}
+
+export function customPolicy(
+  now: number,
+  sentence: string,
+  text: string,
+  reading: string,
+  tools: readonly McpToolName[],
+  activations: readonly StoredActivation[],
+) {
   return record(now, POLICY.custom, sentence, [...tools], text, {
     kind: 'custom',
     assurance: 'analysed',
-    provenance: { source: 'tenant', sentence, replayReportRef: 'hanse/policies/custom/replay-1.json' },
+    reading,
+    provenance: { source: 'tenant', sentence },
     createdAt: iso(now),
-    updatedAt: iso(now),
-    activations: [
-      {
-        environment: 'test',
-        mode: 'ENFORCE',
-        enginePolicyId: 'engine-custom-1',
-        activatedAt: iso(now),
-        activatedBy: USERS.carla,
-      },
-    ],
+    updatedAt: iso(Math.max(now, ...activations.map((activation) => activation.at))),
+    activations: activations.map((activation) => ({
+      environment: activation.environment,
+      mode: activation.mode,
+      enginePolicyId: `engine-custom-${activation.environment}`,
+      activatedAt: iso(activation.at),
+      activatedBy: activation.by,
+    })),
   });
 }
 
@@ -230,10 +295,14 @@ ${head('tms___correctWeight')}
 /** How long the checks of a drafted rule appear to take in the preview. */
 export const PIPELINE_MS = 2600;
 
+export const WEIGHT_POLICY_READING =
+  'A weight correction that makes the weight lower than the declared weight is blocked, unless a person approved that exact correction.';
+
 /**
- * One pass of a sentence through the custom-policy path. A sentence that asks for more than the pack's
- * ceiling (it names €5,000) is refused with the call that breaks it; any other is ready to confirm,
- * labelled "analysed" because the proof job is not built (D-010).
+ * One pass of a sentence through the custom-policy path, as the control plane runs it while the proof job is
+ * not built (docs/BLOCKED.md B-04): a bounded check over a probe grid, which is evidence and not a proof, then a
+ * replay. A sentence that asks for more than the pack's ceiling (it names €5,000) is refused with the call that
+ * breaks it; any other is ready to confirm, labelled "analysed" (D-010, D-019).
  */
 export function pipeline(
   sentence: string,
@@ -272,18 +341,21 @@ export function pipeline(
       state: settled ? 'blocked' : 'drafted',
       ...(settled
         ? {
-            proof: {
-              checks: [
-                {
-                  check: 'within_ceiling',
-                  outcome: 'failed',
-                  counterexample: {
-                    input: { chargeType: 'REWEIGH_FEE', amountMinor: 300000, currency: 'EUR', lane: 'step' },
-                    explanation:
-                      "This €3,000 fee would be allowed without approval, and the pack's ceiling for a fee without approval is €1,000.",
-                  },
-                },
-              ],
+            boundedCheck: {
+              proven: false,
+              withinCeiling: false,
+              hasProperty: true,
+              probesEvaluated: 1152,
+              counterexampleCount: 96,
+              counterexample: {
+                check: 'within_ceiling',
+                tool: 'tms___postCharge',
+                lane: 'step',
+                input: { chargeType: 'REWEIGH_FEE', amountMinor: 300000, currency: 'EUR' },
+                explanation:
+                  "This €3,000 fee would be allowed without approval, and the pack's ceiling for a fee without approval is €1,000.",
+              },
+              unsupported: [],
               completedAt: iso(createdAt + PIPELINE_MS),
             },
           }
@@ -295,8 +367,7 @@ export function pipeline(
     draftedPolicy: {
       language: 'cedar',
       text: WEIGHT_POLICY,
-      reading:
-        'A weight correction that makes the weight lower than the declared weight is blocked, unless a person approved that exact correction.',
+      reading: WEIGHT_POLICY_READING,
     },
     draftedProperty: {
       text: '// no request outside the approved lane with correctedKg < declaredKg is ever allowed',
@@ -305,10 +376,22 @@ export function pipeline(
     state: confirmed ? 'confirmed' : settled ? 'awaiting_confirmation' : 'drafted',
     ...(settled
       ? {
-          replay: {
+          boundedCheck: {
+            proven: false,
+            withinCeiling: true,
+            hasProperty: true,
+            probesEvaluated: 864,
+            counterexampleCount: 0,
+            unsupported: [],
+            completedAt: iso(createdAt + PIPELINE_MS),
+          },
+          replayReport: {
+            synthetic: false,
+            source: 'tenant_recordings',
             sessionsReplayed: 7,
-            newlyDenied: [{ runId: runId(104), stepId: 'correct-weight', tool: 'tms___correctWeight' }],
-            newlyAllowed: [],
+            changes: [
+              { sessionId: runId(104), callIndex: 9, tool: 'tms___correctWeight', change: 'newly_denied' },
+            ],
           },
         }
       : {}),

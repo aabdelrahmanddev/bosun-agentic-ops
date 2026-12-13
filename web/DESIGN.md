@@ -99,8 +99,21 @@ Motion explains a change of state and nothing else.
 ## Components (all in `src/ui/`, owned by us)
 
 `CourseLine`, `Button` (primary, quiet, danger), `Field`, `TextArea`, `Card`, `Stamp` (Allowed, Blocked, Waiting,
-Verified, Analysed, Tested), `LogLine` and `LogEntry`, `Drawer`, `Graph` (ontology neighbourhood), `Flow` (workflow),
-`Table`, `EmptyState`, `Skeleton`, `ErrorNote`, `Toast`, `CodeBlock`, `Money`, `Duration`.
+and the four assurance labels below), `LogLine` and `LogEntry`, `Drawer`, `Graph` (ontology neighbourhood), `Flow`
+(workflow), `Table`, `EmptyState`, `Skeleton`, `ErrorNote`, `Toast`, `CodeBlock`, `Money`, `Duration`.
+
+### Assurance labels
+
+A policy shows the label its data carries (`AssuranceStamp`), never a stronger one. Only `verified` says Verified.
+
+| Label | Stamp | Look |
+|---|---|---|
+| `verified` | Verified | Allow colour, filled, double tick |
+| `proven_per_call` | Proven per call | Allow colour, outline, single tick |
+| `analysed` | Analysed, not proven | Warning colour, filled, wave |
+| `tested` | Tested, not verified | Warning colour, dashed outline, dashed ring |
+
+The stamp's title, and the line next to it in drawers, says what the label claims (`ASSURANCE_MEANING`).
 
 ## Screens
 
@@ -109,7 +122,7 @@ Verified, Analysed, Tested), `LogLine` and `LogEntry`, `Drawer`, `Graph` (ontolo
 | Connect | Connections | Connect a system | Each system as a card: name, what flows, "credential stored: yes", last sync. Never a secret field |
 | Understand | Ontology | Approve (on the open element) | The neighbourhood of one element as a small graph; core elements locked; each rule with its source sentence. A second tab asks the context graph a question as a chosen persona |
 | Describe | Workflow | Describe the task (one text box), then Promote to test | The generated workflow drawn on a line; click a step to edit it in a drawer; JSON on demand; compile result |
-| Govern | Policies | Select a variant, or Write a rule | Policies as cards with their label (Verified, Analysed, Tested) and plain rule; replay result; the custom-rule path in four visible steps |
+| Govern | Policies | Select a variant, or Write a rule | Policies as cards with their assurance label and plain rule; the policy engine's mode per environment; each variant's report (verification status, replay over recorded or labelled synthetic sessions); the custom-rule path in four visible steps, confirmed on both readings, then log-only before enforce |
 | Run | Run log | Start a run, or Approve / Reject when one waits | The live log; decision cards; the approval as a single focused screen: what the agent wants to do, why, the risk |
 | Learn | Trace | none | Cost and latency per step, the audit chain check, improvement proposals to accept or reject |
 

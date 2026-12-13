@@ -1,4 +1,4 @@
-import type { Environment, JsonObject } from '@bosun/contracts';
+import type { Environment } from '@bosun/contracts';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { RouteCache } from '../api/cache.ts';
@@ -11,6 +11,7 @@ import { ConnectScreen } from '../screens/connect/ConnectScreen.tsx';
 import { DescribeScreen } from '../screens/describe/DescribeScreen.tsx';
 import { GovernScreen } from '../screens/govern/GovernScreen.tsx';
 import { LearnScreen } from '../screens/learn/LearnScreen.tsx';
+import { OperatorRequestScreen } from '../screens/run/OperatorRequestScreen.tsx';
 import { RunLogScreen } from '../screens/run/RunLogScreen.tsx';
 import { RunsScreen } from '../screens/run/RunsScreen.tsx';
 import { SignInScreen } from '../screens/sign-in/SignInScreen.tsx';
@@ -27,8 +28,6 @@ export interface AppProps {
   transport: Transport;
   /** `dev`, `demo`. */
   stage: string;
-  /** Sample trigger data per workflow. Only the fixture preview passes one. */
-  sampleRunInput?: (workflow: string) => JsonObject | undefined;
 }
 
 type SessionState =
@@ -52,13 +51,7 @@ function NotFound() {
   );
 }
 
-function Workspace({
-  auth,
-  transport,
-  stage,
-  sampleRunInput,
-  onSignedOut,
-}: AppProps & { onSignedOut: () => void }) {
+function Workspace({ auth, transport, stage, onSignedOut }: AppProps & { onSignedOut: () => void }) {
   const [environment, setEnvironment] = useState<Environment>('test');
   const api = useMemo(
     () => createApiClient(transport, { onUnauthenticated: onSignedOut }),
@@ -70,8 +63,8 @@ function Workspace({
   }, [auth, onSignedOut]);
 
   const services = useMemo<Services>(
-    () => ({ api, cache, auth, stage, environment, setEnvironment, signOut, sampleRunInput }),
-    [api, cache, auth, stage, environment, signOut, sampleRunInput],
+    () => ({ api, cache, auth, stage, environment, setEnvironment, signOut }),
+    [api, cache, auth, stage, environment, signOut],
   );
 
   return (
@@ -86,6 +79,7 @@ function Workspace({
           <Route path="govern" element={<GovernScreen />} />
           <Route path="run" element={<RunsScreen />} />
           <Route path="run/:runId" element={<RunLogScreen />} />
+          <Route path="run/operator/:requestId" element={<OperatorRequestScreen />} />
           <Route path="approvals" element={<ApprovalsInbox />} />
           <Route path="approvals/:approvalId" element={<ApprovalScreen />} />
           <Route path="learn" element={<LearnScreen />} />

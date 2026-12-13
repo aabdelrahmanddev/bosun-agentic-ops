@@ -1,4 +1,4 @@
-import type { RouteName } from '@bosun/contracts';
+import type { AnyRouteName } from '@bosun/contracts';
 import { render } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router';
@@ -18,7 +18,7 @@ const session: AuthSession = {
 };
 
 /** A transport that records what it is asked and answers from a table of bodies per route. */
-export function recordingTransport(answers: Partial<Record<RouteName, unknown>>) {
+export function recordingTransport(answers: Partial<Record<AnyRouteName, unknown>>) {
   const requests: TransportRequest[] = [];
   const transport: Transport = {
     request: (request) => {
@@ -45,7 +45,6 @@ export function renderWithServices(ui: ReactNode, transport: Transport, path = '
     environment: 'test',
     setEnvironment: () => undefined,
     signOut: () => undefined,
-    sampleRunInput: undefined,
   };
   return render(
     <MemoryRouter initialEntries={[path]}>

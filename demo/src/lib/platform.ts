@@ -6,7 +6,7 @@ import {
   RunEventsResponseSchema,
 } from '@bosun/contracts';
 import { z } from 'zod';
-import { deadlineSignal, errorFromResponse, httpCall, parseJson } from './http.ts';
+import { errorFromResponse, httpCall, parseJson } from './http.ts';
 import { retryIdempotent } from './retry.ts';
 
 /**
@@ -72,6 +72,14 @@ export class StreamIdleError extends Error {
   constructor(idleMs: number) {
     super(`The event stream sent nothing for ${Math.round(idleMs / 1000)} s.`);
     this.name = 'StreamIdleError';
+  }
+}
+
+/** The server did not send the stream's response headers in time. */
+export class StreamConnectTimeoutError extends Error {
+  constructor(timeoutMs: number) {
+    super(`The event stream did not answer within ${Math.round(timeoutMs / 1000)} s.`);
+    this.name = 'StreamConnectTimeoutError';
   }
 }
 
@@ -207,7 +215,9 @@ export class PlatformClient {
   /**
    * Follows a run's events as a server-sent event stream from sequence `after`, calling `onBatch` for each
    * batch, until the server closes the stream. Throws `StreamUnavailableError` when the server offers no
-   * stream, a `PlatformError` when it refuses, and `StreamIdleError` when the connection goes silent.
+   * stream, a `PlatformError` when it refuses, `StreamConnectTimeoutError` when the response headers do not
+   * come within 30 s and `StreamIdleError` when the open stream sends nothing, not even a heartbeat, for 90 s.
+   * Nothing bounds how long a stream that keeps talking stays open: a run takes minutes.
    */
   async streamRunEvents(
     runId: string,
@@ -216,12 +226,15 @@ export class PlatformClient {
     signal: AbortSignal,
   ): Promise<void> {
     const request = buildRequest('listRunEvents', { params: { runId }, query: { after } });
+    // The signal given to fetch also governs the body, so each time-out is a controller whose timer can be
+    // stopped. A deadline signal there (AbortSignal.timeout) would cut the stream off mid-run when it fired.
+    const connect = new AbortController();
     const idle = new AbortController();
-    const linked = AbortSignal.any([signal, idle.signal]);
-    let timer = setTimeout(() => idle.abort(), STREAM_IDLE_MS);
+    const connectTimer = setTimeout(() => connect.abort(), DEFAULT_TIMEOUT_MS);
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
     const touch = () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => idle.abort(), STREAM_IDLE_MS);
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => idle.abort(), STREAM_IDLE_MS);
     };
     try {
       const token = await this.options.token();
@@ -229,9 +242,11 @@ export class PlatformClient {
       const response = await doFetch(`${this.options.baseUrl}${request.path}${request.search}`, {
         method: 'GET',
         headers: { accept: 'text/event-stream', authorization: `Bearer ${token}` },
-        // The connection itself has a deadline for its headers; the body is watched by the idle timer.
-        signal: AbortSignal.any([linked, deadlineSignal(DEFAULT_TIMEOUT_MS)]),
+        signal: AbortSignal.any([signal, connect.signal, idle.signal]),
       });
+      // The headers are in: from here on only silence ends the stream.
+      clearTimeout(connectTimer);
+      touch();
       const type = (response.headers.get('content-type') ?? '').toLowerCase();
       if (response.status === 401 || response.status === 403 || response.status === 404) {
         throw errorFromResponse(response.status, parseJson(await response.text()));
@@ -247,10 +262,12 @@ export class PlatformClient {
         parse(chunk.value);
       }
     } catch (error) {
-      if (idle.signal.aborted && !signal.aborted) throw new StreamIdleError(STREAM_IDLE_MS);
+      if (!signal.aborted && connect.signal.aborted) throw new StreamConnectTimeoutError(DEFAULT_TIMEOUT_MS);
+      if (!signal.aborted && idle.signal.aborted) throw new StreamIdleError(STREAM_IDLE_MS);
       throw error;
     } finally {
-      clearTimeout(timer);
+      clearTimeout(connectTimer);
+      clearTimeout(idleTimer);
     }
   }
 

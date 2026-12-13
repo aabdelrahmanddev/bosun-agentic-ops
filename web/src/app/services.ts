@@ -1,4 +1,4 @@
-import type { Environment, JsonObject } from '@bosun/contracts';
+import type { Environment } from '@bosun/contracts';
 import { createContext, useContext } from 'react';
 import type { RouteCache } from '../api/cache.ts';
 import type { ApiClient } from '../api/client.ts';
@@ -15,11 +15,6 @@ export interface Services {
   setEnvironment: (environment: Environment) => void;
   /** Ends the session and shows the sign-in screen. */
   signOut: () => void;
-  /**
-   * Sample trigger data for a workflow, offered when a run is started by hand. The API has no route for it
-   * yet, so only the fixture preview supplies one; without it the person pastes the data.
-   */
-  sampleRunInput: ((workflow: string) => JsonObject | undefined) | undefined;
 }
 
 export const ServicesContext = createContext<Services | undefined>(undefined);

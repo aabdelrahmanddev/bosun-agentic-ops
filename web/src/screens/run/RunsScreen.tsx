@@ -1,7 +1,7 @@
-import { JsonObjectSchema, type RouteResponse } from '@bosun/contracts';
+import { type AnyRouteResponse, JsonObjectSchema } from '@bosun/contracts';
 import { type FormEvent, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { useMutation, useRoute } from '../../api/hooks.ts';
+import { type QueryState, useMutation, useRoute } from '../../api/hooks.ts';
 import { usePersonName } from '../../app/people.ts';
 import { useServices } from '../../app/services.ts';
 import { Button } from '../../ui/Button.tsx';
@@ -12,22 +12,43 @@ import { Page } from '../../ui/Page.tsx';
 import { Stamp } from '../../ui/Stamp.tsx';
 import { Async, EmptyState, ErrorNote, Skeleton } from '../../ui/States.tsx';
 import { Table } from '../../ui/Table.tsx';
+import { OperatorRequests } from './OperatorRequests.tsx';
 import { STATUS_STAMP } from './RunLogScreen.tsx';
 
 /** Runs started by a trigger appear by themselves: the list is asked for again this often. */
 const LIST_REFRESH_MS = 5000;
 
-type Workflows = RouteResponse<'listWorkflows'>['workflows'];
+type Workflows = AnyRouteResponse<'listWorkflows'>['workflows'];
+
+/** What the hint under the input says, from what the trigger offers. */
+function inputHint(trigger: QueryState<AnyRouteResponse<'getWorkflowTrigger'>>, edited: boolean): string {
+  const checked = "It is checked against the trigger's schema.";
+  if (trigger.status === 'error') {
+    return `The trigger's sample could not be loaded: paste the data the trigger receives, as JSON. ${checked}`;
+  }
+  if (trigger.data === undefined) {
+    return "Reading the trigger's sample…";
+  }
+  if (trigger.data.samplePayload === undefined) {
+    return `The data the workflow's trigger receives, as JSON. ${checked}`;
+  }
+  return edited
+    ? `Your data, as JSON. ${checked}`
+    : `A sample built from the trigger's schema. Change it as you like: ${checked.charAt(0).toLowerCase()}${checked.slice(1)}`;
+}
 
 function StartDrawer({ workflows, onClose }: { workflows: Workflows; onClose: () => void }) {
-  const { environment, sampleRunInput } = useServices();
+  const { environment } = useServices();
   const navigate = useNavigate();
   const [workflow, setWorkflow] = useState(workflows[0]?.name ?? '');
-  const sampleOf = (name: string) => {
-    const sample = sampleRunInput?.(name);
-    return sample === undefined ? '' : JSON.stringify(sample, null, 2);
-  };
-  const [input, setInput] = useState(() => sampleOf(workflow));
+  const trigger = useRoute(
+    'getWorkflowTrigger',
+    workflow === '' ? null : { params: { name: workflow }, query: { environment } },
+  );
+  const payload = trigger.data?.workflow === workflow ? trigger.data.samplePayload : undefined;
+  // The sample stands in the field until the person types; then what they typed is kept.
+  const [typed, setTyped] = useState<string>();
+  const input = typed ?? (payload === undefined ? '' : JSON.stringify(payload, null, 2));
   const [inputError, setInputError] = useState<string>();
   const start = useMutation('startRun', ['listRuns']);
 
@@ -70,7 +91,7 @@ function StartDrawer({ workflows, onClose }: { workflows: Workflows; onClose: ()
           value={workflow}
           onChange={(event) => {
             setWorkflow(event.target.value);
-            setInput(sampleOf(event.target.value));
+            setTyped(undefined);
           }}
         >
           {workflows.map((candidate) => (
@@ -81,14 +102,14 @@ function StartDrawer({ workflows, onClose }: { workflows: Workflows; onClose: ()
         </Select>
         <TextArea
           label="What the trigger would send"
-          hint="The same data the workflow's trigger receives, as JSON. It is checked against the trigger's schema."
+          hint={inputHint(trigger, typed !== undefined)}
           rows={14}
           code
           value={input}
           error={inputError}
           required
           spellCheck={false}
-          onChange={(event) => setInput(event.target.value)}
+          onChange={(event) => setTyped(event.target.value)}
         />
         {start.error === undefined ? null : (
           <ErrorNote what="The run could not be started." error={start.error} />
@@ -100,9 +121,9 @@ function StartDrawer({ workflows, onClose }: { workflows: Workflows; onClose: ()
 
 export function RunsScreen() {
   const { environment } = useServices();
-  const personName = usePersonName();
   const [starting, setStarting] = useState(false);
   const runs = useRoute('listRuns', { query: { environment, limit: 20 } }, { refetchMs: LIST_REFRESH_MS });
+  const personName = usePersonName(runs.data?.runs.map((run) => run.initiator) ?? []);
   const workflows = useRoute('listWorkflows', {});
   const runnable = (workflows.data?.workflows ?? []).filter(
     (workflow) => workflow.live[environment] !== undefined,
@@ -127,6 +148,8 @@ export function RunsScreen() {
           trigger.
         </EmptyState>
       ) : null}
+
+      <OperatorRequests />
 
       <Async query={runs} what="The runs" skeleton={<Skeleton lines={5} />}>
         {(data) =>

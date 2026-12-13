@@ -11,7 +11,7 @@ import { executionArnOf, tenantStateMachinePrefix } from '../src/lib/executions.
 import { loadReferenceWorkflow, sampleManifest } from '../src/lib/reference-workflow.ts';
 import { SEED_COMMAND, seedOverrides } from '../src/lib/registry-seed.ts';
 import { RunFacts, sandboxOutcome } from '../src/lib/run-facts.ts';
-import type { ChangeEntry, Shipment } from '../src/lib/sandbox.ts';
+import { type ChangeEntry, describeReset, type Shipment } from '../src/lib/sandbox.ts';
 import {
   APPROVAL_EXPIRY,
   addOncePerContainer,
@@ -245,31 +245,92 @@ describe('run facts', () => {
     };
   }
 
+  type Charge = Shipment['charges'][number];
+  const containerFor = (suffix: string) => `BXFU000000${suffix === 'A' ? 1 : suffix === 'B' ? 2 : 3}`;
+  const fee = (chargeId: string, suffix: string, status = 'POSTED', chargeType = 'REWEIGH_FEE'): Charge => ({
+    chargeId,
+    containerNo: containerFor(suffix),
+    chargeType,
+    amountMinor: 18_000,
+    currency: 'EUR',
+    status,
+  });
+
+  /** The change-log entry of a `postCharge`: its `after` is the charge it created, as the TMS records it. */
+  function posted(time: string, charge: Charge, clientRef: string): ChangeEntry {
+    return {
+      changeId: `chg-${time}`,
+      time,
+      operation: 'postCharge',
+      reference: SHIPMENT,
+      clientRef,
+      actor: 'gateway',
+      before: null,
+      after: { ...charge, status: 'POSTED' },
+    };
+  }
+
   const shipment: Shipment = {
     reference: SHIPMENT,
     status: 'IN_TRANSIT',
     containers: [],
-    charges: ['A', 'B', 'C'].map((suffix) => ({
-      chargeId: `chg_${suffix}`,
-      containerNo: `BXFU000000${suffix === 'A' ? 1 : suffix === 'B' ? 2 : 3}`,
-      chargeType: 'REWEIGH_FEE',
-      amountMinor: 18_000,
-      currency: 'EUR',
-      status: 'POSTED',
-    })),
+    charges: ['A', 'B', 'C'].map((suffix) => fee(`chg_${suffix}`, suffix)),
   };
 
   it('reads from the TMS that three fees posted and the faulted correction landed once', () => {
     const changes = [
       change('2026-12-13T10:01:00Z', 'correctWeight', 'BXFU0000001', 'ref-1'),
       change('2026-12-13T10:01:30Z', 'correctWeight', 'BXFU0000002', 'ref-2'),
-      change('2026-12-13T10:02:00Z', 'postCharge', 'BXFU0000001', 'ref-3'),
+      ...shipment.charges.map((charge, index) =>
+        posted(`2026-12-13T10:02:0${index}Z`, charge, `fee-${index}`),
+      ),
     ];
     const outcome = sandboxOutcome(shipment, changes, 'not-in-the-log');
     expect(outcome.postedFees).toBe(3);
     expect(outcome.weightCorrections).toBe(2);
     expect(outcome.faultedCorrection).toEqual({ containerNo: 'BXFU0000001', entries: 1 });
     expect(outcome.correctionsPerContainer).toEqual({ BXFU0000001: 1, BXFU0000002: 1 });
+  });
+
+  it('counts only the fees this rehearsal posted that are still posted, on rehearsal 1 and on rehearsal 3', () => {
+    const thisRehearsal = ['A', 'B', 'C'].map((suffix) => fee(`chg_r3_${suffix}`, suffix));
+    const changes = thisRehearsal.map((charge, index) =>
+      posted(`2026-12-13T12:02:0${index}Z`, charge, `fee-${index}`),
+    );
+    // Rehearsal 1: the shipment carries only this rehearsal's fees.
+    expect(sandboxOutcome({ ...shipment, charges: thisRehearsal }, changes, undefined).postedFees).toBe(3);
+
+    // Rehearsal 3: two earlier rehearsals' fees, voided by the resets, stay on the shipment.
+    const earlier = ['r1', 'r2'].flatMap((rehearsal) =>
+      ['A', 'B', 'C'].map((suffix) => fee(`chg_${rehearsal}_${suffix}`, suffix, 'VOID')),
+    );
+    // A fee still POSTED that no postCharge since the reset created (left by a TMS that did not void on reset).
+    const leftOver = fee('chg_r2_left', 'A');
+    // This rehearsal's fee that the saga voided, and a charge of another type it posted: neither is a fee posted.
+    const compensated = fee('chg_r3_comp', 'A', 'VOID');
+    const handling = fee('chg_r3_handling', 'B', 'POSTED', 'HANDLING');
+    const charges = [...earlier, leftOver, ...thisRehearsal, compensated, handling];
+    const log = [
+      ...changes,
+      posted('2026-12-13T12:03:00Z', compensated, 'fee-comp'),
+      posted('2026-12-13T12:04:00Z', handling, 'handling'),
+    ];
+    expect(sandboxOutcome({ ...shipment, charges }, log, undefined).postedFees).toBe(3);
+  });
+
+  it('says how many charges a reset voided, when the TMS reports it', () => {
+    const reset = {
+      dataset: 'hanse',
+      shipments: 12,
+      containers: 25,
+      events: 70,
+      charges: 6,
+      changeId: 'log_1',
+    };
+    expect(describeReset({ ...reset, voidedCharges: 3 })).toBe(
+      'dataset hanse: 12 shipments, 25 containers, 6 seed charges; 3 charge(s) posted since the last reset voided, not deleted',
+    );
+    expect(describeReset(reset)).toBe('dataset hanse: 12 shipments, 25 containers, 6 seed charges');
   });
 
   it('shows a blind repeat of the faulted correction as two changes', () => {

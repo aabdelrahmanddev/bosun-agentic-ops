@@ -1,5 +1,5 @@
-import type { Connection, RouteResponse, ToolDescriptor } from '@bosun/contracts';
-import { type FormEvent, useState } from 'react';
+import type { AnyRouteResponse, Connection, Connector, ToolDescriptor } from '@bosun/contracts';
+import { type FormEvent, useEffect, useState } from 'react';
 import { useMutation, useRoute } from '../../api/hooks.ts';
 import { useServices } from '../../app/services.ts';
 import { Button } from '../../ui/Button.tsx';
@@ -11,7 +11,15 @@ import { formatDateTime, formatDurationMs, toolLabel } from '../../ui/format.ts'
 import { Page } from '../../ui/Page.tsx';
 import { Stamp } from '../../ui/Stamp.tsx';
 import { Async, EmptyState, ErrorNote, Skeleton } from '../../ui/States.tsx';
-import { AUTH_WORDS, CONNECTORS, TYPE_FLOWS } from './catalogue.ts';
+import { useToast } from '../../ui/Toast.tsx';
+import {
+  ACCESS_STEP,
+  AUTH_WORDS,
+  type PendingConsent,
+  rememberConsent,
+  TYPE_FLOWS,
+  takePendingConsent,
+} from './catalogue.ts';
 
 /** While a connection waits for consent or its first sync, the list is refreshed this often. */
 const PENDING_REFRESH_MS = 3000;
@@ -27,12 +35,32 @@ function StatusStamp({ status }: { status: Connection['status'] }) {
   );
 }
 
+/** The catalogue entry a connection was made from: a tool target by its gateway target, a source by its type. */
+function connectorOf(connection: Connection, connectors: readonly Connector[]): Connector | undefined {
+  return connectors.find((connector) =>
+    connection.type === 'tool_target'
+      ? connector.target !== undefined && connector.target === connection.target
+      : connector.type === connection.type,
+  );
+}
+
+/** "14 documents", "1 table"; a count that was not reported is "not measured", never zero. */
+function counted(count: number | undefined, one: string, many: string): string {
+  if (count === undefined) {
+    return 'Not measured';
+  }
+  return `${count.toLocaleString('en-GB')} ${count === 1 ? one : many}`;
+}
+
 function ConnectionCard({
   connection,
   onTest,
+  onResume,
 }: {
   connection: Connection;
   onTest: (() => void) | undefined;
+  /** Sends the person to the provider again, for a connection still waiting for consent. */
+  onResume: (() => void) | undefined;
 }) {
   return (
     <Card title={connection.displayName} aside={<StatusStamp status={connection.status} />}>
@@ -56,6 +84,16 @@ function ConnectionCard({
           </div>
         ) : (
           <div>
+            <dt>{connection.type === 'document_source' ? 'Documents indexed' : 'Tables catalogued'}</dt>
+            <dd>
+              {connection.type === 'document_source'
+                ? counted(connection.documentCount, 'document', 'documents')
+                : counted(connection.objectCount, 'table', 'tables')}
+            </dd>
+          </div>
+        )}
+        {connection.type === 'tool_target' && connection.lastSyncAt === undefined ? null : (
+          <div>
             <dt>Last sync</dt>
             <dd>
               {connection.lastSyncAt === undefined ? 'Not synced yet' : formatDateTime(connection.lastSyncAt)}
@@ -63,6 +101,14 @@ function ConnectionCard({
           </div>
         )}
       </dl>
+      {onResume === undefined ? null : (
+        <p className="small soft">
+          Access has not been approved at the provider yet.{' '}
+          <button type="button" className="btn btn--link" onClick={onResume}>
+            Approve access
+          </button>
+        </p>
+      )}
       {onTest === undefined ? null : (
         <div>
           <Button onClick={onTest}>Test with a read</Button>
@@ -72,32 +118,59 @@ function ConnectionCard({
   );
 }
 
-function ConnectDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { environment } = useServices();
-  const [connectorId, setConnectorId] = useState(CONNECTORS[0]?.id ?? '');
-  const [name, setName] = useState('');
+/** Creates (or creates again) a connection and, when the provider must consent, leaves for its page. */
+function useConnect() {
   const create = useMutation('createConnection', ['listConnections', 'listTools']);
-  const connector = CONNECTORS.find((candidate) => candidate.id === connectorId);
+  const connect = async (body: PendingConsent) => {
+    const created = await create.run({ body });
+    if (created?.consentUrl !== undefined) {
+      // Kept for the way back: creating the connection again is what turns it from pending to connected.
+      rememberConsent(window.sessionStorage, body);
+      // The provider asks for the credential and hands it to the vault. This app never has a field for it.
+      window.location.assign(created.consentUrl);
+    }
+    return created;
+  };
+  return { connect, pending: create.pending, error: create.error };
+}
+
+function ConnectDrawer({
+  open,
+  connectors,
+  onClose,
+}: {
+  open: boolean;
+  connectors: readonly Connector[];
+  onClose: () => void;
+}) {
+  const { environment } = useServices();
+  const notify = useToast();
+  const [connectorId, setConnectorId] = useState(connectors[0]?.connector ?? '');
+  const [name, setName] = useState('');
+  const { connect, pending, error } = useConnect();
+  const connector = connectors.find((candidate) => candidate.connector === connectorId) ?? connectors[0];
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (connector === undefined) {
       return;
     }
-    const created = await create.run({
-      body: {
-        environment,
-        connector: connector.id,
-        displayName: name.trim() === '' ? connector.name : name.trim(),
-      },
+    const created = await connect({
+      environment,
+      connector: connector.connector,
+      displayName: name.trim() === '' ? connector.displayName : name.trim(),
     });
     if (created === undefined) {
       return;
     }
     onClose();
-    if (created.consentUrl !== undefined) {
-      // The provider asks for the credential and hands it to the vault. This app never has a field for it.
-      window.location.assign(created.consentUrl);
+    if (created.consentUrl === undefined) {
+      notify(
+        created.connection.status === 'connected'
+          ? `${created.connection.displayName} is connected.`
+          : `${created.connection.displayName} is waiting for access.`,
+        created.connection.status === 'connected' ? 'allow' : 'plain',
+      );
     }
   };
 
@@ -107,53 +180,108 @@ function ConnectDrawer({ open, onClose }: { open: boolean; onClose: () => void }
       title="Connect a system"
       onClose={onClose}
       footer={
-        <Button variant="primary" type="submit" form="connect-form" busy={create.pending}>
-          Continue to {connector?.consentAt ?? 'the provider'}
+        <Button
+          variant="primary"
+          type="submit"
+          form="connect-form"
+          busy={pending}
+          disabled={connector === undefined}
+        >
+          {connector?.auth === 'oauth_consent' ? 'Continue to approve access' : 'Connect'}
         </Button>
       }
     >
-      <form id="connect-form" className="stack-loose" onSubmit={(event) => void submit(event)}>
-        <fieldset className="fieldset">
-          <legend>1. Which system?</legend>
-          <div className="choice">
-            {CONNECTORS.map((candidate) => (
-              <label key={candidate.id} className="choice__option">
-                <input
-                  type="radio"
-                  name="connector"
-                  value={candidate.id}
-                  checked={candidate.id === connectorId}
-                  onChange={() => setConnectorId(candidate.id)}
-                />
-                <span className="choice__text">
-                  <strong>{candidate.name}</strong>
-                  <span className="small soft">{candidate.flows}</span>
-                </span>
-              </label>
-            ))}
-          </div>
-        </fieldset>
-        <Field
-          label="2. What do you call it?"
-          hint="Shown on the card and in the run log."
-          value={name}
-          placeholder={connector?.name}
-          maxLength={120}
-          onChange={(event) => setName(event.target.value)}
-        />
-        <div className="stack-tight">
-          <p className="field__label">3. Approve access at {connector?.consentAt ?? 'the provider'}</p>
-          <p className="soft">
-            You will leave Bosun for a moment. The credential goes from the provider straight to the vault: it
-            is never typed here, and no agent or workflow can read it.
-          </p>
-        </div>
-        {create.error === undefined ? null : (
-          <ErrorNote what="The connection could not be created." error={create.error} />
-        )}
-      </form>
+      {connectors.length === 0 ? (
+        <EmptyState title="No system can be connected">
+          The connector catalogue of this platform is empty. Ask the platform team which systems are planned.
+        </EmptyState>
+      ) : (
+        <form id="connect-form" className="stack-loose" onSubmit={(event) => void submit(event)}>
+          <fieldset className="fieldset">
+            <legend>1. Which system?</legend>
+            <div className="choice">
+              {connectors.map((candidate) => (
+                <label key={candidate.connector} className="choice__option">
+                  <input
+                    type="radio"
+                    name="connector"
+                    value={candidate.connector}
+                    checked={candidate.connector === connector?.connector}
+                    onChange={() => setConnectorId(candidate.connector)}
+                  />
+                  <span className="choice__text">
+                    <strong>{candidate.displayName}</strong>
+                    <span className="small soft">{candidate.description}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <Field
+            label="2. What do you call it?"
+            hint="Shown on the card and in the run log."
+            value={name}
+            placeholder={connector?.displayName}
+            maxLength={120}
+            onChange={(event) => setName(event.target.value)}
+          />
+          {connector === undefined ? null : (
+            <div className="stack-tight">
+              <p className="field__label">3. Access</p>
+              <p className="soft">{ACCESS_STEP[connector.auth]}</p>
+              {connector.tools.length === 0 ? null : (
+                <p className="small soft">
+                  Once connected, the gateway lists {connector.tools.length}{' '}
+                  {connector.tools.length === 1 ? 'tool' : 'tools'}:{' '}
+                  {connector.tools.map(toolLabel).join(', ')}.
+                </p>
+              )}
+            </div>
+          )}
+          {error === undefined ? null : (
+            <ErrorNote what="The connection could not be created." error={error} />
+          )}
+        </form>
+      )}
     </Drawer>
   );
+}
+
+/**
+ * The way back from the provider's consent page. The connection is created again with what was sent before
+ * the redirect; the control plane then finds the credential in the vault and marks the connection connected.
+ */
+function useConsentReturn() {
+  const notify = useToast();
+  const create = useMutation('createConnection', ['listConnections', 'listTools']);
+  const [finishing, setFinishing] = useState<PendingConsent>();
+
+  const finish = async (pending: PendingConsent) => {
+    setFinishing(pending);
+    const done = await create.run({ body: pending });
+    if (done === undefined) {
+      return;
+    }
+    setFinishing(undefined);
+    const { connection } = done;
+    notify(
+      connection.status === 'connected'
+        ? `${connection.displayName} is connected.`
+        : `${connection.displayName} is still waiting for access. Approve it at the provider to finish.`,
+      connection.status === 'connected' ? 'allow' : 'plain',
+    );
+  };
+
+  // Runs once per page load: the pending consent is taken out of storage, so it is completed only once.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read once, when the page loads after the redirect.
+  useEffect(() => {
+    const pending = takePendingConsent(window.sessionStorage);
+    if (pending !== undefined) {
+      void finish(pending);
+    }
+  }, []);
+
+  return { finishing, busy: create.pending, error: create.error, finish };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -185,7 +313,7 @@ function TestDrawer({
   const reads = tools.filter((tool) => tool.risk === 'read' && connection.tools.includes(tool.mcpName));
   const [toolName, setToolName] = useState<string>(reads[0]?.mcpName ?? '');
   const [values, setValues] = useState<Record<string, string>>({});
-  const [result, setResult] = useState<RouteResponse<'testConnection'>>();
+  const [result, setResult] = useState<AnyRouteResponse<'testConnection'>>();
   const test = useMutation('testConnection');
   const tool = reads.find((candidate) => candidate.mcpName === toolName);
   const fields = tool === undefined ? [] : argumentsOf(tool);
@@ -290,7 +418,24 @@ export function ConnectScreen() {
   const { environment } = useServices();
   const [connecting, setConnecting] = useState(false);
   const [testing, setTesting] = useState<Connection>();
+  const returned = useConsentReturn();
+  const resume = useConnect();
+  const connectors = useRoute('listConnectors', {});
+  const catalogue = connectors.data?.connectors ?? [];
   const connections = useRoute('listConnections', { query: { environment } });
+  /** For a connection still waiting for consent: create it again, which leads back to the provider. */
+  const resumeFor = (connection: Connection) => {
+    const connector = connectorOf(connection, catalogue);
+    if (connection.status !== 'pending' || connection.auth !== 'oauth_consent' || connector === undefined) {
+      return undefined;
+    }
+    return () =>
+      void resume.connect({
+        environment: connection.environment,
+        connector: connector.connector,
+        displayName: connection.displayName,
+      });
+  };
   const hasPending =
     connections.data?.connections.some((connection) => connection.status === 'pending') === true;
   // Asked again while something is pending, so "Waiting for access" turns into "Connected" by itself.
@@ -306,11 +451,41 @@ export function ConnectScreen() {
       title="Connect"
       lead="The systems your workflows read from and act on. Access is granted at each system; no secret is ever typed here."
       action={
-        <Button variant="primary" onClick={() => setConnecting(true)}>
+        <Button
+          variant="primary"
+          disabled={connectors.data === undefined}
+          onClick={() => setConnecting(true)}
+        >
           Connect a system
         </Button>
       }
     >
+      {returned.finishing === undefined ? null : returned.error === undefined ? (
+        <p className="note" aria-live="polite">
+          Finishing the connection to {returned.finishing.displayName} after your approval at the provider…
+        </p>
+      ) : (
+        <ErrorNote
+          what={`The connection to ${returned.finishing.displayName} could not be finished.`}
+          error={returned.error}
+          onRetry={() => {
+            const pending = returned.finishing;
+            if (pending !== undefined) {
+              void returned.finish(pending);
+            }
+          }}
+        />
+      )}
+      {connectors.status === 'error' ? (
+        <ErrorNote
+          what="The systems you can connect could not be loaded."
+          error={connectors.error}
+          onRetry={connectors.refetch}
+        />
+      ) : null}
+      {resume.error === undefined ? null : (
+        <ErrorNote what="Access could not be requested again." error={resume.error} />
+      )}
       <Async query={connections} what="The connections" skeleton={<Skeleton block />}>
         {({ connections: list }) =>
           list.length === 0 ? (
@@ -329,6 +504,7 @@ export function ConnectScreen() {
                       ? () => setTesting(connection)
                       : undefined
                   }
+                  onResume={resumeFor(connection)}
                 />
               ))}
             </div>
@@ -343,7 +519,7 @@ export function ConnectScreen() {
         </p>
       )}
 
-      <ConnectDrawer open={connecting} onClose={() => setConnecting(false)} />
+      {connecting ? <ConnectDrawer open connectors={catalogue} onClose={() => setConnecting(false)} /> : null}
       {testing === undefined ? null : (
         <TestDrawer
           connection={testing}

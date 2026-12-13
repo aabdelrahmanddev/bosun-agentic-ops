@@ -1,11 +1,11 @@
-import type { ContextAnswer } from '@bosun/contracts';
+import type { ContextAnswer, PersonaInfo } from '@bosun/contracts';
 import { type FormEvent, useState } from 'react';
 import { Link } from 'react-router';
 import { useRoute } from '../../api/hooks.ts';
 import { useServices } from '../../app/services.ts';
 import { Button } from '../../ui/Button.tsx';
 import { Card } from '../../ui/Card.tsx';
-import { Field, TextArea } from '../../ui/Field.tsx';
+import { Field, Select, TextArea } from '../../ui/Field.tsx';
 import { formatDateTime } from '../../ui/format.ts';
 import { EmptyState, ErrorNote, Skeleton } from '../../ui/States.tsx';
 
@@ -70,11 +70,22 @@ function AnswerCard({ asked }: { asked: Asked }) {
   );
 }
 
+/** What a persona may read, in a sentence under the picker. */
+function personaHint(info: PersonaInfo | undefined, fallback: string): string {
+  if (info === undefined) {
+    return fallback;
+  }
+  const tables = info.tables.length === 0 ? 'no table' : info.tables.join(', ');
+  return `${info.description} Reads: ${tables}.`;
+}
+
 /** Ask the context graph as one persona, or as two side by side, to see what each is allowed to know. */
 export function AskTab() {
   const { api, environment } = useServices();
   const me = useRoute('me', {});
-  const own = me.data?.membership.persona ?? '';
+  const personas = useRoute('listPersonas', {});
+  const list = personas.data?.personas ?? [];
+  const own = me.data?.membership.persona ?? list[0]?.persona ?? '';
   const [question, setQuestion] = useState('');
   const [persona, setPersona] = useState<string>();
   const [other, setOther] = useState('');
@@ -115,23 +126,72 @@ export function AskTab() {
           required
           onChange={(event) => setQuestion(event.target.value)}
         />
-        <div className="split-even">
-          <Field
-            label="Ask as"
-            hint="A persona of your workspace."
-            value={first}
-            maxLength={24}
-            required
-            onChange={(event) => setPersona(event.target.value)}
+        {personas.status === 'error' ? (
+          <ErrorNote
+            what="The personas could not be loaded. You can still type one."
+            error={personas.error}
+            onRetry={personas.refetch}
           />
-          <Field
-            label="Compare with (optional)"
-            hint="A second persona, to see what it is not shown."
-            value={other}
-            maxLength={24}
-            onChange={(event) => setOther(event.target.value)}
-          />
-        </div>
+        ) : null}
+        {list.length === 0 ? (
+          <div className="split-even">
+            <Field
+              label="Ask as"
+              hint="A persona of your workspace."
+              value={first}
+              maxLength={24}
+              required
+              disabled={personas.status === 'loading'}
+              onChange={(event) => setPersona(event.target.value)}
+            />
+            <Field
+              label="Compare with (optional)"
+              hint="A second persona, to see what it is not shown."
+              value={other}
+              maxLength={24}
+              disabled={personas.status === 'loading'}
+              onChange={(event) => setOther(event.target.value)}
+            />
+          </div>
+        ) : (
+          <div className="split-even">
+            <Select
+              label="Ask as"
+              hint={personaHint(
+                list.find((info) => info.persona === first),
+                'A persona of your workspace.',
+              )}
+              value={first}
+              required
+              onChange={(event) => setPersona(event.target.value)}
+            >
+              {list.map((info) => (
+                <option key={info.persona} value={info.persona}>
+                  {info.persona}
+                  {info.persona === own ? ' (yours)' : ''}
+                </option>
+              ))}
+            </Select>
+            <Select
+              label="Compare with (optional)"
+              hint={personaHint(
+                list.find((info) => info.persona === other),
+                'A second persona, to see what it is not shown.',
+              )}
+              value={other}
+              onChange={(event) => setOther(event.target.value)}
+            >
+              <option value="">Nobody</option>
+              {list
+                .filter((info) => info.persona !== first)
+                .map((info) => (
+                  <option key={info.persona} value={info.persona}>
+                    {info.persona}
+                  </option>
+                ))}
+            </Select>
+          </div>
+        )}
         <div>
           <Button variant="primary" type="submit" busy={busy}>
             Ask

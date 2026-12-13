@@ -142,7 +142,7 @@ export async function policiesStage(context: DemoContext): Promise<StageResult> 
       body: {
         tool: variants.tool,
         variantId: variants.scriptVariant,
-        reportShownRef: report.verification.reportRef ?? report.variant.verificationReportRef,
+        reportShownRef: report.verification.reportRef ?? report.variant.replayReportRef,
       },
     },
     // Selecting the same variant again leaves the same selection.

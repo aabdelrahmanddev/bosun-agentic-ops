@@ -1,11 +1,97 @@
 import {
   ConnectionSchema,
+  type Connector,
+  ConnectorSchema,
   ContextAnswerSchema,
   type ContextQueryRequest,
+  DEMO_TOOL_CATALOGUE,
+  type Environment,
   OntologyElementSchema,
   OntologyVersionSchema,
+  PersonaInfoSchema,
 } from '@bosun/contracts';
 import { connectionId, DAY, HOUR, hash, iso, TMS_CONNECTION, USERS } from './base.ts';
+
+const toolsOf = (target: string) =>
+  DEMO_TOOL_CATALOGUE.filter((tool) => tool.target === target).map((tool) => tool.mcpName);
+
+/** The connector catalogue, as `listConnectors` answers it: the systems a connection can be made to. */
+export const CONNECTORS: readonly Connector[] = [
+  {
+    connector: 'tms',
+    displayName: 'Transport management system',
+    description:
+      'The system of record for shipments, containers, charges and exceptions. The gateway holds the OAuth client credential; the platform never sees it.',
+    type: 'tool_target',
+    auth: 'oauth_client_credentials',
+    target: 'tms',
+    tools: toolsOf('tms'),
+  },
+  {
+    connector: 'slack',
+    displayName: 'Slack',
+    description:
+      "Posts messages to the channels the workflow names. Connected with the workspace admin's consent.",
+    type: 'tool_target',
+    auth: 'oauth_consent',
+    target: 'slack',
+    tools: toolsOf('slack'),
+  },
+  {
+    connector: 'mail',
+    displayName: 'E-mail',
+    description: "Sends e-mail to the addresses a workflow step names, from the tenant's sending domain.",
+    type: 'tool_target',
+    auth: 'oauth_client_credentials',
+    target: 'mail',
+    tools: toolsOf('mail'),
+  },
+  {
+    connector: 's3-documents',
+    displayName: 'Documents in the tenant bucket',
+    description:
+      'Procedures, policies and schedules uploaded to your prefix of the platform bucket. They feed the context graph and the ontology drafts.',
+    type: 'document_source',
+    auth: 'aws_iam',
+    tools: [],
+  },
+  {
+    connector: 'glue-tms',
+    displayName: 'System-of-record tables',
+    description: 'Tables synced from the system of record into your Glue database, filtered per persona.',
+    type: 'structured_source',
+    auth: 'aws_iam',
+    tools: [],
+  },
+].map((connector) => ConnectorSchema.parse(connector));
+
+/** The personas context queries can run as, as `listPersonas` answers them. */
+export const PERSONAS = [
+  {
+    persona: 'ops-lead',
+    kind: 'user',
+    description: 'Operations lead: sees shipments, charges and the commercial terms of each customer.',
+    tables: ['shipments', 'containers', 'charges', 'customer_terms'],
+    documentSensitivities: ['internal', 'commercial'],
+    columnSensitivities: ['internal', 'commercial'],
+  },
+  {
+    persona: 'ops-junior',
+    kind: 'user',
+    description: 'Junior operator: sees shipments and containers, not the commercial terms.',
+    tables: ['shipments', 'containers'],
+    documentSensitivities: ['internal'],
+    columnSensitivities: ['internal'],
+  },
+  {
+    persona: 'svc-ocean-import',
+    kind: 'workflow-service',
+    description: 'The ocean-import workflows: shipments, containers, charges and the fee terms they apply.',
+    tables: ['shipments', 'containers', 'charges', 'customer_terms'],
+    documentSensitivities: ['internal', 'commercial'],
+    columnSensitivities: ['internal'],
+  },
+].map((persona) => PersonaInfoSchema.parse(persona));
 
 export function connections(now: number) {
   const base = { tenantId: 'hanse', environment: 'test', createdAt: iso(now - 2 * DAY) };
@@ -36,8 +122,8 @@ export function connections(now: number) {
       type: 'tool_target',
       displayName: 'E-mail',
       target: 'mail',
-      auth: 'aws_iam',
-      hasCredential: false,
+      auth: 'oauth_client_credentials',
+      hasCredential: true,
       status: 'connected',
       tools: ['mail___sendEmail'],
     },
@@ -58,10 +144,11 @@ export function connections(now: number) {
       type: 'document_source',
       displayName: 'Procedures and contracts',
       auth: 'aws_iam',
-      hasCredential: false,
+      hasCredential: true,
       status: 'connected',
       tools: [],
       lastSyncAt: iso(now - 2 * HOUR),
+      documentCount: 14,
     },
     {
       ...base,
@@ -69,42 +156,43 @@ export function connections(now: number) {
       type: 'structured_source',
       displayName: 'TMS tables',
       auth: 'aws_iam',
-      hasCredential: false,
+      hasCredential: true,
       status: 'connected',
       tools: [],
       lastSyncAt: iso(now - 35 * 60_000),
+      objectCount: 6,
     },
   ].map((connection) => ConnectionSchema.parse(connection));
 }
 
-const CONNECTOR_KINDS: Record<string, { type: string; auth: string; tools: string[] }> = {
-  slack: { type: 'tool_target', auth: 'oauth_consent', tools: ['slack___postMessage'] },
-  tms: { type: 'tool_target', auth: 'oauth_client_credentials', tools: ['tms___getShipment'] },
-  mail: { type: 'tool_target', auth: 'oauth_consent', tools: ['mail___sendEmail'] },
-  documents: { type: 'document_source', auth: 'oauth_consent', tools: [] },
-};
-
-/** A connection made in the preview: it waits for consent, then is connected. */
+/**
+ * A connection made in the preview, as the control plane makes one: a connector that needs a person's consent
+ * waits for it (`pending`) until the connection is created again after the consent redirect; any other is
+ * connected at once. A source reports what its first sync found.
+ */
 export function newConnection(
   createdAt: number,
   id: ReturnType<typeof connectionId>,
-  connector: string,
+  connector: Connector,
+  environment: Environment,
   displayName: string,
-  connected: boolean,
+  consented: boolean,
 ) {
-  const kind = CONNECTOR_KINDS[connector] ?? CONNECTOR_KINDS.documents;
+  const connected = connector.auth !== 'oauth_consent' || consented;
   return ConnectionSchema.parse({
     connectionId: id,
     tenantId: 'hanse',
-    environment: 'test',
-    type: kind?.type,
+    environment,
+    type: connector.type,
     displayName,
-    ...(kind?.type === 'tool_target' ? { target: connector } : {}),
-    auth: kind?.auth,
+    ...(connector.target === undefined ? {} : { target: connector.target }),
+    auth: connector.auth,
     hasCredential: connected,
     status: connected ? 'connected' : 'pending',
-    tools: connected ? (kind?.tools ?? []) : [],
-    ...(connected && kind?.type !== 'tool_target' ? { lastSyncAt: iso(createdAt) } : {}),
+    tools: connected ? connector.tools : [],
+    ...(connector.type === 'tool_target' ? {} : { lastSyncAt: iso(createdAt) }),
+    ...(connector.type === 'document_source' ? { documentCount: 14 } : {}),
+    ...(connector.type === 'structured_source' ? { objectCount: 6 } : {}),
     createdAt: iso(createdAt),
   });
 }
@@ -255,6 +343,45 @@ export function ontologyElements(now: number) {
         document: 'reweigh-fee-policy-v2.md, section 3.1',
         sentence:
           'Hanse Freight charges a re-weigh fee of EUR 180 per container when the measured weight deviates from the declared weight by more than 5 %.',
+      },
+      review: { state: 'proposed' },
+    },
+  ].map((element) => OntologyElementSchema.parse(element));
+}
+
+/**
+ * What drafting an ontology increment from a connected document proposes: extension elements, each stored as
+ * proposed with the sentence it came from. `serial` keeps the IRIs of repeated drafts apart.
+ */
+export function draftedIncrement(document: string, serial: number) {
+  const suffix = serial === 0 ? '' : String(serial + 1);
+  return [
+    {
+      kind: 'rule',
+      iri: `hf:ShipmentChargeApproval${suffix}`,
+      label: 'Charges above €500 on one shipment need the operations lead',
+      layer: 'extension',
+      statement:
+        'When the charges posted on one shipment would total more than EUR 500, the operations lead approves them first.',
+      appliesTo: ['ont:Shipment', 'ont:ReweighFee'],
+      parameters: { thresholdMinor: 50000, currency: 'EUR', approverRole: 'ops-approver' },
+      provenance: {
+        document,
+        sentence:
+          'Charges on a single shipment exceeding EUR 500 in total require the approval of the operations lead before they are posted.',
+      },
+      review: { state: 'proposed' },
+    },
+    {
+      kind: 'entity',
+      iri: `hf:WeighbridgeCertificate${suffix}`,
+      label: 'Weighbridge certificate',
+      layer: 'extension',
+      description: 'The document a weighbridge issues for one reading; the evidence behind a re-weigh fee.',
+      provenance: {
+        document,
+        sentence:
+          'Every re-weigh fee must be supported by the weighbridge certificate of the reading it is based on.',
       },
       review: { state: 'proposed' },
     },

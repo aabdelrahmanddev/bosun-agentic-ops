@@ -1,5 +1,5 @@
-import type { RouteName, RouteResponse } from '@bosun/contracts';
-import type { ApiClient, CallInput } from './client.ts';
+import type { AnyRouteName, AnyRouteRequest, AnyRouteResponse } from '@bosun/contracts';
+import type { ApiClient } from './client.ts';
 import { isAbortError } from './transport.ts';
 
 export interface QuerySnapshot<Data> {
@@ -9,9 +9,9 @@ export interface QuerySnapshot<Data> {
   error: unknown;
 }
 
-interface Entry<Name extends RouteName> {
-  input: CallInput<Name>;
-  snapshot: QuerySnapshot<RouteResponse<Name>>;
+interface Entry<Name extends AnyRouteName> {
+  input: AnyRouteRequest<Name>;
+  snapshot: QuerySnapshot<AnyRouteResponse<Name>>;
   listeners: Set<() => void>;
   /** The call under way, if any. */
   controller: AbortController | undefined;
@@ -20,7 +20,7 @@ interface Entry<Name extends RouteName> {
 }
 
 /** Entries per route, so that an entry's data has the type of its route's response without a cast. */
-type Store<Names extends RouteName = RouteName> = { [Name in Names]?: Map<string, Entry<Name>> };
+type Store<Names extends AnyRouteName = AnyRouteName> = { [Name in Names]?: Map<string, Entry<Name>> };
 
 const LOADING: QuerySnapshot<never> = { status: 'loading', data: undefined, error: undefined };
 
@@ -33,7 +33,11 @@ export class RouteCache {
 
   constructor(private readonly client: ApiClient) {}
 
-  private entry<Name extends RouteName>(name: Name, key: string, input: CallInput<Name>): Entry<Name> {
+  private entry<Name extends AnyRouteName>(
+    name: Name,
+    key: string,
+    input: AnyRouteRequest<Name>,
+  ): Entry<Name> {
     // Seen through the route in hand, the store's slot has exactly that route's entry type.
     const store: Store<Name> = this.store;
     const entries = store[name] ?? new Map<string, Entry<Name>>();
@@ -53,20 +57,26 @@ export class RouteCache {
     return created;
   }
 
-  private publish<Name extends RouteName>(entry: Entry<Name>, snapshot: QuerySnapshot<RouteResponse<Name>>) {
+  private publish<Name extends AnyRouteName>(
+    entry: Entry<Name>,
+    snapshot: QuerySnapshot<AnyRouteResponse<Name>>,
+  ) {
     entry.snapshot = snapshot;
     for (const listener of entry.listeners) {
       listener();
     }
   }
 
-  private load<Name extends RouteName>(name: Name, entry: Entry<Name>): void {
+  private load<Name extends AnyRouteName>(name: Name, entry: Entry<Name>): void {
     entry.controller?.abort();
     const controller = new AbortController();
     entry.controller = controller;
     entry.stale = false;
     // The rest arguments of `call` depend on the route; a one-element tuple fits both of its forms.
-    const args: [CallInput<Name>, { signal: AbortSignal }] = [entry.input, { signal: controller.signal }];
+    const args: [AnyRouteRequest<Name>, { signal: AbortSignal }] = [
+      entry.input,
+      { signal: controller.signal },
+    ];
     this.client.call(name, ...args).then(
       (data) => {
         if (entry.controller === controller) {
@@ -91,18 +101,18 @@ export class RouteCache {
     );
   }
 
-  snapshot<Name extends RouteName>(
+  snapshot<Name extends AnyRouteName>(
     name: Name,
     key: string,
-    input: CallInput<Name>,
-  ): QuerySnapshot<RouteResponse<Name>> {
+    input: AnyRouteRequest<Name>,
+  ): QuerySnapshot<AnyRouteResponse<Name>> {
     return this.entry(name, key, input).snapshot;
   }
 
-  subscribe<Name extends RouteName>(
+  subscribe<Name extends AnyRouteName>(
     name: Name,
     key: string,
-    input: CallInput<Name>,
+    input: AnyRouteRequest<Name>,
     listener: () => void,
   ): () => void {
     const entry = this.entry(name, key, input);
@@ -122,11 +132,11 @@ export class RouteCache {
   }
 
   /** Fetches one entry again, whether or not it is stale. */
-  refetch<Name extends RouteName>(name: Name, key: string, input: CallInput<Name>): void {
+  refetch<Name extends AnyRouteName>(name: Name, key: string, input: AnyRouteRequest<Name>): void {
     this.load(name, this.entry(name, key, input));
   }
 
-  private invalidateRoute<Name extends RouteName>(name: Name): void {
+  private invalidateRoute<Name extends AnyRouteName>(name: Name): void {
     const store: Store<Name> = this.store;
     for (const entry of store[name]?.values() ?? []) {
       entry.stale = true;
@@ -137,7 +147,7 @@ export class RouteCache {
   }
 
   /** Marks every entry of the named routes stale and fetches those in view again. */
-  invalidate(names: readonly RouteName[]): void {
+  invalidate(names: readonly AnyRouteName[]): void {
     for (const name of names) {
       this.invalidateRoute(name);
     }

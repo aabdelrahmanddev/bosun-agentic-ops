@@ -23,10 +23,15 @@
 }
 
 .stamp--allowed,
-.stamp--verified,
-.stamp--proven_per_call {
+.stamp--verified {
   color: var(--allow);
   background: var(--allow-wash);
+}
+
+/* Proven, for one call only: green, but an outline, so it never reads as Verified. */
+.stamp--proven_per_call {
+  color: var(--allow);
+  background: transparent;
 }
 
 .stamp--blocked {
@@ -35,10 +40,16 @@
 }
 
 .stamp--waiting,
-.stamp--analysed,
-.stamp--tested {
+.stamp--analysed {
   color: var(--warn);
   background: var(--warn-wash);
+}
+
+/* Tested, not verified: the weakest label, an amber dashed outline. */
+.stamp--tested {
+  color: var(--warn);
+  background: transparent;
+  border-style: dashed;
 }
 
 /* Allowed: the tick draws once. */

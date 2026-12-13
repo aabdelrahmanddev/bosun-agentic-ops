@@ -7,6 +7,7 @@ import { resolveDemoEnvironment } from '../lib/aws.ts';
 import { ensureUser } from '../lib/cognito.ts';
 import { documentKey, filesPlaced, loadTenantDocuments, uploadDocument } from '../lib/documents.ts';
 import { runRegistrySeed, SEED_COMMAND } from '../lib/registry-seed.ts';
+import { describeReset } from '../lib/sandbox.ts';
 import { SCRIPT_ENVIRONMENT } from '../lib/script.ts';
 import { projectTags, readJsonSecret, writeJsonSecret } from '../lib/secrets.ts';
 import {
@@ -89,9 +90,7 @@ main(async () => {
   step('Sandbox TMS');
   const sandbox = await createSandboxAdmin(environment, SCRIPT_TENANT);
   const reset = await sandbox.reset();
-  console.log(
-    `  dataset ${reset.dataset} reset to its seed: ${reset.shipments} shipments, ${reset.containers} containers, ${reset.charges} charges; faults disarmed`,
-  );
+  console.log(`  reset to its seed ${describeReset(reset)}; faults disarmed`);
 
   console.log(
     `\nSeeded. The presenter's sign-in for the web app is in Secrets Manager (${userSecretName(target.stage, 'hanse-owner').replace(/[^/]+$/, '<user>')}); see docs/DEMO_RUNBOOK.md.`,

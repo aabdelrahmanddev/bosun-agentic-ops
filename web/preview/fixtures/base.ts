@@ -2,6 +2,7 @@ import {
   ApprovalIdSchema,
   ConnectionIdSchema,
   MembershipSchema,
+  OperatorRequestIdSchema,
   PolicyIdSchema,
   RunIdSchema,
   TenantSchema,
@@ -22,6 +23,7 @@ export const runId = (n: number) => RunIdSchema.parse(`run_${ulid(n)}`);
 export const approvalId = (n: number) => ApprovalIdSchema.parse(`apr_${ulid(n)}`);
 export const policyId = (n: number) => PolicyIdSchema.parse(`pol_${ulid(n)}`);
 export const connectionId = (n: number) => ConnectionIdSchema.parse(`con_${ulid(n)}`);
+export const operatorRequestId = (n: number) => OperatorRequestIdSchema.parse(`opr_${ulid(n)}`);
 
 /** A 64-character hex string that is visibly a fixture. */
 export const hash = (seed: string) => {
@@ -47,12 +49,22 @@ export const USERS = {
   sam: UserIdSchema.parse('a1d0c6e8-3f0b-4d0c-8c49-b6c1b1c1d2e3'),
 };
 
+/** What `resolveUsers` answers for the ids above. */
+export const DISPLAY_NAMES: Readonly<Record<string, string>> = {
+  [USERS.carla]: 'Carla Jensen',
+  [USERS.ben]: 'Ben Larsen',
+  [USERS.sam]: 'Sam Whitaker',
+};
+
 export const SHIPMENT = 'HF-SEA-10023';
 export const CONTAINERS = ['BXFU8775537', 'BXFU9651438', 'BXFU9066937'] as const;
 export const FEE_MINOR = 18_000;
 export const RUN_LIMIT_MINOR = 50_000;
 
-/** The model behind each role in the fixtures, as a compiled bundle and a run event would name it. */
+/**
+ * The model behind each role in the fixtures, as a compiled bundle and a run event would name it. Drafting
+ * calls (workflow, custom policy, ontology increment, improvements) answer with the `agent` role's model.
+ */
 export const MODELS = {
   extract: 'us.anthropic.claude-haiku-5-5',
   agent: 'us.anthropic.claude-sonnet-5-5',

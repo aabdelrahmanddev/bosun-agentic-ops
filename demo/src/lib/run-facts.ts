@@ -129,7 +129,11 @@ export class RunFacts {
 }
 
 export interface SandboxOutcome {
-  /** Re-weigh fees posted and not voided on the shipment. */
+  /**
+   * Re-weigh fees of this rehearsal that are still POSTED: the shipment's POSTED charges that a `postCharge`
+   * since the last reset created. A reset voids the charges of earlier rehearsals and keeps them on the
+   * shipment, so the shipment alone would not say which rehearsal a charge belongs to.
+   */
   readonly postedFees: number;
   /** Weight corrections in the change log since the last reset. */
   readonly weightCorrections: number;
@@ -148,11 +152,26 @@ function containerOf(entry: ChangeEntry): string | undefined {
   return typeof value === 'string' ? value : undefined;
 }
 
+/** The ids of the charges the change log says were created: the `after` state of each `postCharge`. */
+function postedChargeIds(changes: readonly ChangeEntry[]): Set<string> {
+  const ids = new Set<string>();
+  for (const entry of changes) {
+    const id = entry.operation === 'postCharge' ? entry.after?.chargeId : undefined;
+    if (typeof id === 'string') ids.add(id);
+  }
+  return ids;
+}
+
+/**
+ * The outcome as the system of record holds it. `changes` must be the shipment's change log since the last
+ * reset (`SandboxAdmin.changeLog`), which is what makes every count one rehearsal's.
+ */
 export function sandboxOutcome(
   shipment: Shipment,
   changes: readonly ChangeEntry[],
   faultedKey: string | undefined,
 ): SandboxOutcome {
+  const thisRehearsal = postedChargeIds(changes);
   const corrections = changes
     .filter((entry) => entry.operation === WEIGHT_OPERATION)
     .sort((a, b) => a.time.localeCompare(b.time));
@@ -166,7 +185,10 @@ export function sandboxOutcome(
   const faultedContainer = first === undefined ? undefined : containerOf(first);
   return {
     postedFees: shipment.charges.filter(
-      (charge) => charge.chargeType === 'REWEIGH_FEE' && charge.status === 'POSTED',
+      (charge) =>
+        charge.chargeType === 'REWEIGH_FEE' &&
+        charge.status === 'POSTED' &&
+        thisRehearsal.has(charge.chargeId),
     ).length,
     weightCorrections: corrections.length,
     correctionsPerContainer: perContainer,

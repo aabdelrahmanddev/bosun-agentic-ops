@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router';
 import { useMutation, useRoute } from '../../api/hooks.ts';
 import { useRunEvents } from '../../api/runEvents.ts';
 import { usePersonName } from '../../app/people.ts';
+import { useHandlesOperatorRequests } from '../../app/roles.ts';
 import { useServices } from '../../app/services.ts';
 import { Button, buttonClass } from '../../ui/Button.tsx';
 import { Card } from '../../ui/Card.tsx';
@@ -73,8 +74,18 @@ function CancelDrawer({ runId, onClose }: { runId: string; onClose: () => void }
 export function RunLogScreen() {
   const { runId } = useParams();
   const { environment, cache } = useServices();
-  const personName = usePersonName();
   const live = useRunEvents(runId);
+  const personName = usePersonName(
+    live.events.flatMap((event) =>
+      event.type === 'approval.decided'
+        ? [event.decidedBy]
+        : event.type === 'run.cancelled'
+          ? [event.cancelledBy]
+          : event.type === 'run.started'
+            ? [event.initiator]
+            : [],
+    ),
+  );
   const run = useRoute('getRun', runId === undefined ? null : { params: { runId } });
   const decisions = useRoute(
     'listDecisions',
@@ -90,7 +101,7 @@ export function RunLogScreen() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: `lastSeq` is the trigger; the cache is stable.
   useEffect(() => {
     if (lastSeq !== undefined) {
-      cache.invalidate(['getRun', 'listDecisions', 'listApprovals', 'listRuns']);
+      cache.invalidate(['getRun', 'listDecisions', 'listApprovals', 'listRuns', 'listOperatorRequests']);
     }
   }, [lastSeq]);
 
@@ -130,6 +141,17 @@ export function RunLogScreen() {
   const status = summary?.status;
   const stamp = status === undefined ? undefined : STATUS_STAMP[status];
   const waiting = items.findLast((item) => item.type === 'approval' && item.state === 'waiting');
+  // A run parked for an operator links to its open request, for the people who answer it.
+  const lastPark = live.events.findLast(
+    (event) => event.type === 'run.parked' || event.type === 'run.resumed',
+  );
+  const parkedForOperator = lastPark?.type === 'run.parked' && lastPark.reason === 'operator';
+  const handlesOperator = useHandlesOperatorRequests();
+  const operatorRequests = useRoute(
+    'listOperatorRequests',
+    parkedForOperator && handlesOperator === true ? { query: { state: 'open' } } : null,
+  );
+  const operatorRequest = operatorRequests.data?.requests.find((request) => request.runId === runId);
   const isFinal = status !== undefined && FINAL.includes(status);
 
   return (
@@ -204,6 +226,11 @@ export function RunLogScreen() {
                 Review and decide
               </Link>
             ) : null}
+            {operatorRequest === undefined ? null : (
+              <Link to={`/run/operator/${operatorRequest.requestId}`} className={buttonClass('primary')}>
+                Review and decide
+              </Link>
+            )}
             {runId !== undefined && status !== undefined && !isFinal ? (
               <div>
                 <button type="button" className="btn btn--link" onClick={() => setCancelling(true)}>

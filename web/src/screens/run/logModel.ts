@@ -25,7 +25,10 @@ export interface DecisionItem {
   /** The outcome is not established, or the write is only reserved: worth a second look. */
   uncertain: boolean;
   latencyMs: number;
-  /** The rule in one plain sentence. `undefined` until the decision record has arrived. */
+  /**
+   * The rule in one plain sentence: the determining policy's reading, or what the enforcement point named.
+   * `undefined` while neither is known (an allowed call, before its decision record arrives).
+   */
   rule: string | undefined;
   /** Why the rule applied to this call: "Run total €540.00 would exceed €500.00." */
   reason: string | undefined;
@@ -96,20 +99,31 @@ const joinKey = (stepId: string, tool: string, lane: string, effect: 'allow' | '
   `${stepId}|${tool}|${lane}|${effect}`;
 
 /**
- * Pairs each tool call with its decision record. A record names the step, tool, lane and effect but not the
- * call, so the nth call of a kind takes the nth record of that kind, in time order.
+ * Pairs each tool call with its decision record. A record that carries `seq` names its `tool.called` event
+ * exactly. One without it (an engine record not yet matched) names the step, tool, lane and effect but not the
+ * call, so the nth unpaired call of a kind takes the nth such record of that kind, in time order.
  */
 function pairDecisions(
   calls: readonly RunEventOf<'tool.called'>[],
   records: readonly PolicyDecisionRecord[],
 ): Map<number, PolicyDecisionRecord> {
+  const paired = new Map<number, PolicyDecisionRecord>();
+  const callSeqs = new Set(calls.map((call) => call.seq));
   const queues = new Map<string, PolicyDecisionRecord[]>();
   for (const record of [...records].sort((a, b) => a.decidedAt.localeCompare(b.decidedAt))) {
-    const key = joinKey(record.stepId, record.tool, record.lane, record.effect);
-    queues.set(key, [...(queues.get(key) ?? []), record]);
+    if (record.seq !== undefined && callSeqs.has(record.seq)) {
+      paired.set(record.seq, record);
+      continue;
+    }
+    if (record.seq === undefined) {
+      const key = joinKey(record.stepId, record.tool, record.lane, record.effect);
+      queues.set(key, [...(queues.get(key) ?? []), record]);
+    }
   }
-  const paired = new Map<number, PolicyDecisionRecord>();
   for (const call of calls) {
+    if (paired.has(call.seq)) {
+      continue;
+    }
     const key = joinKey(call.stepId, call.tool, call.lane, call.decision === 'allowed' ? 'allow' : 'deny');
     const record = queues.get(key)?.shift();
     if (record !== undefined) {
@@ -117,6 +131,47 @@ function pairDecisions(
     }
   }
   return paired;
+}
+
+/** What an interceptor check refused, in words. The check names come from the enforcement point. */
+const INTERCEPTOR_CHECK: Record<string, string> = {
+  'ledger.limit_exceeded': 'A limit of this workflow version, counted by the gateway, would be exceeded.',
+  'ledger.idempotency_conflict': 'The same write was already made with different values.',
+  'approval.missing': 'This call needs a person’s approval first.',
+};
+
+/**
+ * The determining policy of a denial as the enforcement point named it, in words: a pack policy by its plain
+ * sentence, an interceptor check by what it refuses. `undefined` when nothing usable was named.
+ */
+function namedRule(
+  names: readonly string[],
+  sources: LogSources,
+  policyById: ReadonlyMap<string, PolicyRecord>,
+): { rule: string; policy: PolicyRecord | undefined } | undefined {
+  for (const name of names) {
+    const policy =
+      policyById.get(name) ?? sources.policies.find((candidate) => candidate.provenance.variantId === name);
+    if (policy !== undefined) {
+      return { rule: plainRule(policy, sources.variants), policy };
+    }
+    const variant = sources.variants.find((candidate) => candidate.variantId === name);
+    if (variant !== undefined) {
+      return { rule: variant.summary, policy: undefined };
+    }
+    if (name.startsWith('interceptor:')) {
+      const check = name.slice('interceptor:'.length);
+      return {
+        rule:
+          INTERCEPTOR_CHECK[check] ??
+          (check.startsWith('approval.')
+            ? 'The approval does not cover this exact call.'
+            : `Stopped at the gateway before the system was called (${check}).`),
+        policy: undefined,
+      };
+    }
+  }
+  return undefined;
 }
 
 function line(event: RunEvent, tone: LogTone, title: string, detail?: string): LineItem {
@@ -146,7 +201,12 @@ export function buildLog(events: readonly RunEvent[], sources: LogSources): LogI
   const toItem = (event: RunEvent): LogItem => {
     switch (event.type) {
       case 'run.started':
-        return line(event, 'step', 'Run started', `${event.workflow}, acting as ${event.persona}`);
+        return line(
+          event,
+          'step',
+          'Run started',
+          `${event.workflow}, started by ${sources.personName(event.initiator)}, acting as ${event.persona}`,
+        );
       case 'run.parked':
         return line(event, 'warn', PARK_REASON[event.reason]);
       case 'run.resumed':
@@ -232,7 +292,15 @@ export function buildLog(events: readonly RunEvent[], sources: LogSources): LogI
         );
       case 'tool.called': {
         const record = paired.get(event.seq);
-        const policy = record?.policyIds.map((id) => policyById.get(id)).find((found) => found !== undefined);
+        const recorded = record?.policyIds
+          .map((id) => policyById.get(id))
+          .find((found) => found !== undefined);
+        // Until the decision record is matched, a denial names its determining policies itself.
+        const named =
+          recorded === undefined
+            ? namedRule(event.determiningPolicies ?? [], sources, policyById)
+            : undefined;
+        const policy = recorded ?? named?.policy;
         return {
           type: 'decision',
           seq: event.seq,
@@ -248,8 +316,8 @@ export function buildLog(events: readonly RunEvent[], sources: LogSources): LogI
             event.ledgerState === 'RESERVED' ||
             event.ledgerState === 'UNKNOWN',
           latencyMs: event.latencyMs,
-          rule: policy === undefined ? undefined : plainRule(policy, sources.variants),
-          reason: record?.reason,
+          rule: policy === undefined ? named?.rule : plainRule(policy, sources.variants),
+          reason: record?.reason ?? event.reading,
           policy,
         };
       }

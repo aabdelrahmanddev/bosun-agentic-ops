@@ -1,10 +1,12 @@
 import { PlatformError, type RunEvent } from '@bosun/contracts';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventLog, followRunEvents, type RunEventSource } from '../src/lib/events.ts';
 import {
   createSseParser,
   PlatformClient,
   type RunEventsBatch,
+  StreamConnectTimeoutError,
+  StreamIdleError,
   StreamUnavailableError,
 } from '../src/lib/platform.ts';
 import { batch, RUN_ID, runCompleted, stepStarted } from './support.ts';
@@ -278,5 +280,137 @@ describe('server-sent events', () => {
     await expect(
       client(refusal).streamRunEvents(RUN_ID, -1, () => {}, new AbortController().signal),
     ).rejects.toMatchObject({ code: 'not_found' });
+  });
+});
+
+describe('the run-event stream’s time-outs', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    // The fake clock does not drive AbortSignal.timeout; route it through the faked setTimeout so that a
+    // deadline signal on the connection would fire here exactly as it does on a live run.
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException('The operation timed out.', 'TimeoutError')), ms);
+      return controller.signal;
+    });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  /**
+   * A server whose stream the test writes to. Like fetch, it ties the response body to the request's signal:
+   * when that signal aborts, the body fails, which is how a deadline on the connection cut a run's stream off.
+   */
+  function controllableServer() {
+    const encoder = new TextEncoder();
+    let body: ReadableStreamDefaultController<Uint8Array> | undefined;
+    let requestSignal: AbortSignal | undefined;
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      const signal = init?.signal ?? undefined;
+      requestSignal = signal;
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          body = controller;
+        },
+      });
+      signal?.addEventListener('abort', () => body?.error(signal.reason));
+      return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    };
+    return {
+      client: new PlatformClient({
+        baseUrl: 'https://platform.example',
+        token: async () => 'token',
+        fetch: fetchImpl,
+      }),
+      send: (text: string) => body?.enqueue(encoder.encode(text)),
+      close: () => body?.close(),
+      get aborted() {
+        return requestSignal?.aborted ?? false;
+      },
+    };
+  }
+
+  const data = (received: RunEventsBatch) => `data: ${JSON.stringify(received)}\n\n`;
+
+  /** Whether the promise has settled yet, without leaving a rejection unhandled. */
+  function track(promise: Promise<unknown>): { readonly settled: boolean } {
+    const state = { settled: false };
+    promise.then(
+      () => {
+        state.settled = true;
+      },
+      () => {
+        state.settled = true;
+      },
+    );
+    return state;
+  }
+
+  it('keeps a stream that keeps talking open for minutes, well past the 30 s allowed for the headers', async () => {
+    const server = controllableServer();
+    const batches: RunEventsBatch[] = [];
+    const done = server.client.streamRunEvents(
+      RUN_ID,
+      -1,
+      (received) => batches.push(received),
+      new AbortController().signal,
+    );
+    const state = track(done);
+    await vi.advanceTimersByTimeAsync(0);
+    server.send(data(batch([stepStarted(0)])));
+    // Four minutes of a long agent step: a heartbeat every 60 s, nothing else.
+    for (let minute = 0; minute < 4; minute += 1) {
+      await vi.advanceTimersByTimeAsync(60_000);
+      server.send(': ping\n\n');
+    }
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(state.settled).toBe(false);
+    expect(server.aborted).toBe(false);
+
+    server.send(data(batch([runCompleted(1)], true)));
+    server.close();
+    await done;
+    expect(batches.map((received) => seqs(received.events))).toEqual([[0], [1]]);
+  });
+
+  it('gives up when the response headers do not come within 30 s', async () => {
+    const client = new PlatformClient({
+      baseUrl: 'https://platform.example',
+      token: async () => 'token',
+      // Answers only when told to stop, as fetch does.
+      fetch: (_input, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+        }),
+    });
+    const pending = client.streamRunEvents(RUN_ID, -1, () => {}, new AbortController().signal);
+    const state = track(pending);
+    const outcome = expect(pending).rejects.toBeInstanceOf(StreamConnectTimeoutError);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(state.settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await outcome;
+  });
+
+  it('gives up when the open stream sends nothing, not even a heartbeat, for 90 s', async () => {
+    const server = controllableServer();
+    const batches: RunEventsBatch[] = [];
+    const pending = server.client.streamRunEvents(
+      RUN_ID,
+      -1,
+      (received) => batches.push(received),
+      new AbortController().signal,
+    );
+    const state = track(pending);
+    const outcome = expect(pending).rejects.toBeInstanceOf(StreamIdleError);
+    await vi.advanceTimersByTimeAsync(0);
+    server.send(data(batch([stepStarted(0)])));
+    await vi.advanceTimersByTimeAsync(89_999);
+    expect(state.settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await outcome;
+    expect(batches).toHaveLength(1);
   });
 });

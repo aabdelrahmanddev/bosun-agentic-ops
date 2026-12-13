@@ -1,10 +1,12 @@
-import type { OntologyElement, RouteResponse } from '@bosun/contracts';
-import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import type { AnyRouteResponse, OntologyElement } from '@bosun/contracts';
+import { type FormEvent, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router';
 import { useMutation, useRoute } from '../../api/hooks.ts';
 import { usePersonName } from '../../app/people.ts';
+import { useServices } from '../../app/services.ts';
 import { Button } from '../../ui/Button.tsx';
 import { Card } from '../../ui/Card.tsx';
+import { Drawer } from '../../ui/Drawer.tsx';
 import { Field, TextArea } from '../../ui/Field.tsx';
 import { formatDateTime, shortHash } from '../../ui/format.ts';
 import { Graph } from '../../ui/Graph.tsx';
@@ -15,8 +17,8 @@ import { useToast } from '../../ui/Toast.tsx';
 import { neighbourhood } from './neighbourhood.ts';
 import './Understand.css';
 
-type Elements = RouteResponse<'listOntologyElements'>['elements'];
-type Versions = RouteResponse<'listOntologyVersions'>['versions'];
+type Elements = AnyRouteResponse<'listOntologyElements'>['elements'];
+type Versions = AnyRouteResponse<'listOntologyVersions'>['versions'];
 
 const KIND_WORD = { entity: 'Entity', relationship: 'Relationship', rule: 'Rule' } as const;
 
@@ -121,7 +123,7 @@ interface ElementDetailProps {
 
 function ElementDetail({ element, labelOf, onSelect }: ElementDetailProps) {
   const notify = useToast();
-  const personName = usePersonName();
+  const personName = usePersonName([element.review.reviewedBy]);
   const review = useMutation('reviewOntologyElement', ['listOntologyElements']);
   const original: Edit = {
     label: element.label,
@@ -255,7 +257,7 @@ function ElementDetail({ element, labelOf, onSelect }: ElementDetailProps) {
 
 function VersionHistory({ versions }: { versions: Versions }) {
   const notify = useToast();
-  const personName = usePersonName();
+  const personName = usePersonName(versions.map((version) => version.approvedBy));
   const publish = useMutation('publishOntologyVersion', ['listOntologyVersions']);
   const promote = useMutation('promoteOntologyVersion', ['listOntologyVersions']);
 
@@ -349,9 +351,98 @@ function VersionHistory({ versions }: { versions: Versions }) {
   );
 }
 
+/**
+ * Draft extension elements from one connected document. Each comes back proposed, with the sentence it was
+ * drafted from, and waits for an expert's review like any other: nothing drafted is approved here.
+ */
+function DraftFromDocument({
+  onClose,
+  onDrafted,
+}: {
+  onClose: () => void;
+  onDrafted: (iri: string) => void;
+}) {
+  const { environment } = useServices();
+  const notify = useToast();
+  const [document, setDocument] = useState('');
+  const sources = useRoute('listConnections', { query: { environment } });
+  const draft = useMutation('draftOntologyIncrement', ['listOntologyElements']);
+  const documentSources = (sources.data?.connections ?? []).filter(
+    (connection) => connection.type === 'document_source' && connection.status === 'connected',
+  );
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    const done = await draft.run({ body: { environment, document: document.trim() } });
+    if (done === undefined) {
+      return;
+    }
+    const count = done.elements.length;
+    notify(
+      `${count === 1 ? '1 element' : `${count} elements`} drafted from ${document.trim()}${
+        done.modelId === undefined ? '' : ` by ${done.modelId}`
+      }. ${count === 0 ? 'Nothing new was found.' : 'They wait for your review.'}`,
+    );
+    const first = done.elements[0];
+    if (first !== undefined) {
+      onDrafted(first.iri);
+    }
+    onClose();
+  };
+
+  return (
+    <Drawer
+      open
+      title="Draft from a document"
+      onClose={onClose}
+      footer={
+        documentSources.length === 0 ? undefined : (
+          <Button variant="primary" type="submit" form="increment-form" busy={draft.pending}>
+            Draft elements
+          </Button>
+        )
+      }
+    >
+      {sources.status === 'error' ? (
+        <ErrorNote what="Your sources could not be loaded." error={sources.error} onRetry={sources.refetch} />
+      ) : sources.status === 'loading' ? (
+        <Skeleton lines={3} />
+      ) : documentSources.length === 0 ? (
+        <EmptyState
+          title={`No document source is connected in ${environment}`}
+          action={<Link to="/connect">Go to Connect</Link>}
+        >
+          Connect the place your procedures and contracts live. Bosun drafts entities and rules from them, and
+          you review each one here.
+        </EmptyState>
+      ) : (
+        <form id="increment-form" className="stack-loose" onSubmit={(event) => void submit(event)}>
+          <p className="soft">
+            From {documentSources.map((source) => source.displayName).join(', ')}. A model drafts the
+            entities, relationships and rules the document states; each keeps the sentence it came from and
+            waits for your review.
+          </p>
+          <Field
+            label="Document"
+            hint="Its id as your source names it (FIN-PO-007 v2.0), or its file name under your documents prefix."
+            value={document}
+            maxLength={400}
+            required
+            onChange={(event) => setDocument(event.target.value)}
+          />
+          {draft.error === undefined ? null : (
+            <ErrorNote what="Nothing could be drafted from this document." error={draft.error} />
+          )}
+        </form>
+      )}
+    </Drawer>
+  );
+}
+
 export function OntologyTab() {
   const elements = useRoute('listOntologyElements', {});
   const versions = useRoute('listOntologyVersions', {});
+  const [drafting, setDrafting] = useState(false);
   const [search, setSearch] = useSearchParams();
   const wanted = search.get('element') ?? undefined;
   const select = (iri: string) =>
@@ -361,6 +452,8 @@ export function OntologyTab() {
       return next;
     });
 
+  const draftButton = <Button onClick={() => setDrafting(true)}>Draft from a document</Button>;
+
   return (
     <div className="stack-loose">
       <Async query={elements} what="The ontology" skeleton={<Skeleton block />}>
@@ -369,7 +462,7 @@ export function OntologyTab() {
           const around = selected === undefined ? undefined : neighbourhood(list, selected.iri);
           if (selected === undefined || around === undefined) {
             return (
-              <EmptyState title="The ontology is empty">
+              <EmptyState title="The ontology is empty" action={draftButton}>
                 Connect a document source or a table source on the Connect stage. Bosun drafts the entities
                 and rules it finds, and you review them here.
               </EmptyState>
@@ -377,7 +470,10 @@ export function OntologyTab() {
           }
           return (
             <div className="onto">
-              <ElementList elements={list} selected={selected.iri} onSelect={select} />
+              <div className="stack">
+                <ElementList elements={list} selected={selected.iri} onSelect={select} />
+                <div>{draftButton}</div>
+              </div>
               <div className="stack">
                 <Graph center={around.center} links={around.links} onSelect={select} />
                 <ElementDetail
@@ -394,6 +490,7 @@ export function OntologyTab() {
       <Async query={versions} what="The versions" skeleton={<Skeleton lines={2} />}>
         {(data) => <VersionHistory versions={data.versions} />}
       </Async>
+      {drafting ? <DraftFromDocument onClose={() => setDrafting(false)} onDrafted={select} /> : null}
     </div>
   );
 }

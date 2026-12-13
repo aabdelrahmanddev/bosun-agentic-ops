@@ -31,10 +31,25 @@ export const ResetResultSchema = z.object({
   shipments: z.number().int(),
   containers: z.number().int(),
   events: z.number().int(),
+  /** The seed's charges, restored. */
   charges: z.number().int(),
+  /**
+   * Charges posted since the previous reset, voided and kept on their shipments. Absent from a TMS deployed
+   * before resets voided charges (that one deleted them).
+   */
+  voidedCharges: z.number().int().optional(),
   changeId: z.string(),
 });
 export type ResetResult = z.infer<typeof ResetResultSchema>;
+
+/** One line about a reset, for the runner's and the reset command's output. */
+export function describeReset(reset: ResetResult): string {
+  const voided =
+    reset.voidedCharges === undefined
+      ? ''
+      : `; ${reset.voidedCharges} charge(s) posted since the last reset voided, not deleted`;
+  return `dataset ${reset.dataset}: ${reset.shipments} shipments, ${reset.containers} containers, ${reset.charges} seed charges${voided}`;
+}
 
 export const FaultSchema = z.object({
   operation: z.string(),

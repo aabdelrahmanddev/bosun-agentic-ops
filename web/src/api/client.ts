@@ -1,32 +1,17 @@
 import {
+  type AnyRouteName,
+  type AnyRouteRequest,
+  type AnyRouteResponse,
+  allRoutes,
   buildPath,
   ErrorBodySchema,
   type ErrorCode,
   PlatformError,
   type RouteDefinition,
-  type RouteName,
-  type RouteResponse,
   RunEventsResponseSchema,
-  routes,
 } from '@bosun/contracts';
 import { z } from 'zod';
 import { isAbortError, StreamUnavailableError, type Transport, type TransportRequest } from './transport.ts';
-
-type Definition<Name extends RouteName> = (typeof routes)[Name];
-type Part = 'params' | 'query' | 'body';
-
-/** A part is required when its schema has a required field, optional when `{}` satisfies it, absent otherwise. */
-type PartInput<Name extends RouteName, Key extends Part> =
-  Definition<Name> extends Record<Key, infer Schema extends z.ZodType>
-    ? Record<never, never> extends z.input<Schema>
-      ? { [K in Key]?: z.input<Schema> }
-      : { [K in Key]: z.input<Schema> }
-    : { [K in Key]?: never };
-
-/** What a caller passes for a route: its path parameters, query and body, as the route table declares them. */
-export type CallInput<Name extends RouteName> = PartInput<Name, 'params'> &
-  PartInput<Name, 'query'> &
-  PartInput<Name, 'body'>;
 
 export interface CallOptions {
   /** Cancels the call. The promise then rejects with the signal's `AbortError`. */
@@ -35,16 +20,16 @@ export interface CallOptions {
   timeoutMs?: number;
 }
 
-type CallArgs<Name extends RouteName> =
-  Record<never, never> extends CallInput<Name>
-    ? [input?: CallInput<Name>, options?: CallOptions]
-    : [input: CallInput<Name>, options?: CallOptions];
+type CallArgs<Name extends AnyRouteName> =
+  Record<never, never> extends AnyRouteRequest<Name>
+    ? [input?: AnyRouteRequest<Name>, options?: CallOptions]
+    : [input: AnyRouteRequest<Name>, options?: CallOptions];
 
-export type RunEventsBatch = RouteResponse<'listRunEvents'>;
+export type RunEventsBatch = AnyRouteResponse<'listRunEvents'>;
 
 export interface ApiClient {
   /** Calls one route of the table. Every part is validated on the way out, and the response on the way in. */
-  call<Name extends RouteName>(name: Name, ...args: CallArgs<Name>): Promise<RouteResponse<Name>>;
+  call<Name extends AnyRouteName>(name: Name, ...args: CallArgs<Name>): Promise<AnyRouteResponse<Name>>;
   /**
    * Follows a run's events as a server-sent event stream, starting after sequence number `after`. Resolves
    * when the server closes the stream. Rejects with `StreamUnavailableError` when there is no stream to
@@ -94,12 +79,12 @@ interface Parser<Output> {
  * The response schema of each route, typed by what it yields. The route table is checked against this type
  * once, route by route; a generic call can then read "the parser of route N" without a cast.
  */
-type ResponseTable<Names extends RouteName = RouteName> = {
-  [Name in Names]: { response: Parser<RouteResponse<Name>> };
+type ResponseTable<Names extends AnyRouteName = AnyRouteName> = {
+  [Name in Names]: { response: Parser<AnyRouteResponse<Name>> };
 };
-const RESPONSES: ResponseTable = routes;
+const RESPONSES: ResponseTable = allRoutes;
 
-function parseResponse<Name extends RouteName>(name: Name, body: unknown): RouteResponse<Name> {
+function parseResponse<Name extends AnyRouteName>(name: Name, body: unknown): AnyRouteResponse<Name> {
   const table: ResponseTable<Name> = RESPONSES;
   return table[name].response.parse(body);
 }
@@ -114,8 +99,8 @@ interface LooseInput {
 }
 
 /** Validates what the caller passed against the route and places it. A mistake here is the app's, not the user's. */
-function buildRequest(name: RouteName, input: LooseInput, signal: AbortSignal): TransportRequest {
-  const definition: RouteDefinition = routes[name];
+function buildRequest(name: AnyRouteName, input: LooseInput, signal: AbortSignal): TransportRequest {
+  const definition: RouteDefinition = allRoutes[name];
   try {
     const params = ParamsSchema.parse(definition.params?.parse(input.params ?? {}) ?? {});
     const parsedQuery = QuerySchema.parse(definition.query?.parse(input.query ?? {}) ?? {});
@@ -187,7 +172,7 @@ export function createApiClient(transport: Transport, hooks: ApiClientHooks = {}
   };
 
   return {
-    async call<Name extends RouteName>(name: Name, ...args: CallArgs<Name>) {
+    async call<Name extends AnyRouteName>(name: Name, ...args: CallArgs<Name>) {
       const [input, options] = args;
       const response = await withDeadline(options ?? {}, (signal) =>
         transport.request(buildRequest(name, input ?? {}, signal)),

@@ -1,4 +1,4 @@
-import type { CompileIssue, RouteResponse, WorkflowDraft, WorkflowVersion } from '@bosun/contracts';
+import type { AnyRouteResponse, CompileIssue, WorkflowDraft, WorkflowVersion } from '@bosun/contracts';
 import { type FormEvent, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { useMutation, useRoute } from '../../api/hooks.ts';
@@ -24,6 +24,8 @@ interface EditorStart {
   issues: readonly CompileIssue[];
   /** The saved version the draft came from. `undefined` for a draft that was never saved. */
   version: WorkflowVersion | undefined;
+  /** The model that drafted it, for a fresh draft. */
+  draftedBy?: string | undefined;
 }
 
 function IssueList({
@@ -193,6 +195,12 @@ function Editor({ start, onSaved }: { start: EditorStart; onSaved: OnSaved }) {
       {draft.spec.metadata.description === undefined ? null : (
         <p className="soft reading">{draft.spec.metadata.description}</p>
       )}
+      {start.draftedBy === undefined || version !== undefined ? null : (
+        <p className="small soft">
+          Drafted by the model <span className="mono">{start.draftedBy}</span>. Nothing drafted runs until you
+          review it, save it and promote it.
+        </p>
+      )}
 
       <Flow
         label={`Workflow ${draft.spec.metadata.name}, ${draft.spec.steps.length} steps`}
@@ -237,7 +245,7 @@ function Editor({ start, onSaved }: { start: EditorStart; onSaved: OnSaved }) {
   );
 }
 
-function DescribeBox({ onDrafted }: { onDrafted: (response: RouteResponse<'draftWorkflow'>) => void }) {
+function DescribeBox({ onDrafted }: { onDrafted: (response: AnyRouteResponse<'draftWorkflow'>) => void }) {
   const [description, setDescription] = useState('');
   const draft = useMutation('draftWorkflow');
 
@@ -314,7 +322,7 @@ export function DescribeScreen() {
   const { name } = useParams();
   const navigate = useNavigate();
   const workflows = useRoute('listWorkflows', {});
-  const [fresh, setFresh] = useState<RouteResponse<'draftWorkflow'>>();
+  const [fresh, setFresh] = useState<AnyRouteResponse<'draftWorkflow'>>();
   const [describing, setDescribing] = useState(false);
   const list = workflows.data?.workflows ?? [];
   const open = name ?? (describing || fresh !== undefined ? undefined : list[0]?.name);
@@ -365,7 +373,12 @@ export function DescribeScreen() {
             {fresh !== undefined ? (
               <Editor
                 key="fresh"
-                start={{ draft: fresh.draft, issues: fresh.issues, version: undefined }}
+                start={{
+                  draft: fresh.draft,
+                  issues: fresh.issues,
+                  version: undefined,
+                  draftedBy: fresh.modelId,
+                }}
                 onSaved={onSaved}
               />
             ) : open !== undefined ? (

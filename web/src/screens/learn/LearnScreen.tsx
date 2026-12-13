@@ -1,4 +1,4 @@
-import type { ImprovementProposal, RouteResponse, RunTrace } from '@bosun/contracts';
+import type { AnyRouteResponse, ImprovementProposal, RunTrace } from '@bosun/contracts';
 import { useNavigate, useParams } from 'react-router';
 import { useMutation, useRoute } from '../../api/hooks.ts';
 import { useServices } from '../../app/services.ts';
@@ -13,7 +13,7 @@ import { Table } from '../../ui/Table.tsx';
 import { useToast } from '../../ui/Toast.tsx';
 import { STATUS_STAMP } from '../run/RunLogScreen.tsx';
 
-type Cost = RouteResponse<'getRunCost'>;
+type Cost = AnyRouteResponse<'getRunCost'>;
 type TraceStep = RunTrace['steps'][number];
 
 const KIND_WORDS = {

@@ -1,4 +1,4 @@
-import type { RouteResponse, ToolDescriptor } from '@bosun/contracts';
+import type { AnyRouteResponse, ToolDescriptor } from '@bosun/contracts';
 import { type FormEvent, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { useMutation, useRoute } from '../../api/hooks.ts';
@@ -16,10 +16,7 @@ import { useToast } from '../../ui/Toast.tsx';
 import { APPROVAL_STAMP } from './ApprovalsInbox.tsx';
 import './Approvals.css';
 
-type Detail = RouteResponse<'getApproval'>;
-
-/** Recorded as the reason when a person approves without writing one. The form says so before they do. */
-export const DEFAULT_APPROVE_REASON = 'Approved as requested.';
+type Detail = AnyRouteResponse<'getApproval'>;
 
 const RISK: Record<ToolDescriptor['risk'], string> = {
   read: 'It reads and changes nothing.',
@@ -48,13 +45,71 @@ export interface ApprovalDecisionProps {
 }
 
 /**
+ * The records a request rests on, read for the person deciding when they open them. Nothing is fetched until
+ * then: evidence can be large, and most decisions do not need it.
+ */
+function Evidence({ approvalId, refs }: { approvalId: string; refs: readonly string[] }) {
+  const [opened, setOpened] = useState(false);
+  const evidence = useRoute('getApprovalEvidence', opened ? { params: { approvalId } } : null);
+  return (
+    <details className="more" onToggle={(event) => setOpened(opened || event.currentTarget.open)}>
+      <summary>
+        {refs.length === 1
+          ? '1 record this request rests on'
+          : `${refs.length} records this request rests on`}
+      </summary>
+      {!opened ? null : (
+        <Async query={evidence} what="The evidence" skeleton={<Skeleton lines={3} />}>
+          {(data) =>
+            data.evidence.length === 0 ? (
+              <ul className="bullets small">
+                {refs.map((ref) => (
+                  <li key={ref} className="mono">
+                    {ref}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <div className="stack">
+                {data.evidence.map((item, index) => (
+                  <div key={item.ref} className="stack-tight">
+                    {/* An object key is case-sensitive: shown as it is, not in the caption's capitals. */}
+                    <p className="small mono">{item.ref}</p>
+                    <CodeBlock
+                      label={`Record ${index + 1} of ${data.evidence.length}`}
+                      code={item.contentType.includes('json') ? prettyJson(item.content) : item.content}
+                    />
+                    {item.truncated ? (
+                      <p className="small soft">Cut at 64 KiB: the full record is in your bucket.</p>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            )
+          }
+        </Async>
+      )}
+    </details>
+  );
+}
+
+function prettyJson(text: string): string {
+  try {
+    return JSON.stringify(JSON.parse(text), null, 2);
+  } catch {
+    return text;
+  }
+}
+
+/**
  * The one screen an approver needs: what will happen, why a person is asked, what is at stake, and two
- * buttons. Rejecting needs a reason in the approver's words.
+ * buttons. Rejecting needs a reason in the approver's words; approving does not, and nothing is written for
+ * the approver when they leave it empty.
  */
 export function ApprovalDecision({ detail, limitMinor, tool }: ApprovalDecisionProps) {
   const notify = useToast();
-  const personName = usePersonName();
   const { approval, decision } = detail;
+  const personName = usePersonName([decision?.decidedBy]);
   const [reason, setReason] = useState('');
   const [reasonError, setReasonError] = useState<string>();
   const decide = useMutation('decideApproval', ['getApproval', 'listApprovals', 'getRun']);
@@ -73,7 +128,7 @@ export function ApprovalDecision({ detail, limitMinor, tool }: ApprovalDecisionP
     setReasonError(undefined);
     const done = await decide.run({
       params: { approvalId: approval.approvalId },
-      body: { verdict, reason: written === '' ? DEFAULT_APPROVE_REASON : written },
+      body: written === '' ? { verdict } : { verdict, reason: written },
     });
     if (done !== undefined) {
       notify(
@@ -185,20 +240,7 @@ export function ApprovalDecision({ detail, limitMinor, tool }: ApprovalDecisionP
             ). If anything in it changes, it needs a new approval.
           </p>
           {approval.evidenceRefs.length === 0 ? null : (
-            <details className="more">
-              <summary>
-                {approval.evidenceRefs.length === 1
-                  ? '1 record this request rests on'
-                  : `${approval.evidenceRefs.length} records this request rests on`}
-              </summary>
-              <ul className="bullets small">
-                {approval.evidenceRefs.map((ref) => (
-                  <li key={ref} className="mono">
-                    {ref}
-                  </li>
-                ))}
-              </ul>
-            </details>
+            <Evidence approvalId={approval.approvalId} refs={approval.evidenceRefs} />
           )}
         </section>
       </div>
@@ -233,7 +275,11 @@ export function ApprovalDecision({ detail, limitMinor, tool }: ApprovalDecisionP
         >
           {decision !== undefined ? (
             <>
-              <p>“{decision.reason}”</p>
+              {decision.reason === undefined ? (
+                <p className="soft">No reason was given.</p>
+              ) : (
+                <p>“{decision.reason}”</p>
+              )}
               <p className="small soft">
                 By {personName(decision.decidedBy)} on {formatDateTime(decision.decidedAt)}
               </p>
@@ -250,7 +296,7 @@ export function ApprovalDecision({ detail, limitMinor, tool }: ApprovalDecisionP
               <p className="small soft">Expires {formatDateTime(approval.expiresAt)}</p>
               <TextArea
                 label="Your reason"
-                hint={`Needed to reject. If you approve without one, “${DEFAULT_APPROVE_REASON}” is recorded.`}
+                hint="Optional when you approve. Needed to reject: it is kept in the audit trail and shown in the run log."
                 value={reason}
                 maxLength={1000}
                 error={reasonError}

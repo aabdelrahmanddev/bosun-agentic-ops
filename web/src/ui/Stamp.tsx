@@ -1,28 +1,45 @@
+import type { AssuranceLabel } from '@bosun/contracts';
 import './Stamp.css';
 
 export type StampKind =
   'allowed' | 'blocked' | 'waiting' | 'verified' | 'proven_per_call' | 'analysed' | 'tested' | 'neutral';
 
+/**
+ * The words of each assurance label. A label is shown as the data carries it and never rounded up: only
+ * `verified` says "Verified", and the two labels that are not proofs say so in the stamp itself.
+ */
+export const ASSURANCE_WORDS: Record<AssuranceLabel, string> = {
+  verified: 'Verified',
+  proven_per_call: 'Proven per call',
+  analysed: 'Analysed, not proven',
+  tested: 'Tested, not verified',
+};
+
 const WORDS: Record<StampKind, string> = {
   allowed: 'Allowed',
   blocked: 'Blocked',
   waiting: 'Waiting',
-  verified: 'Verified',
-  proven_per_call: 'Proven per call',
-  analysed: 'Analysed',
-  tested: 'Tested',
+  ...ASSURANCE_WORDS,
   neutral: '',
 };
 
 /** What each assurance label claims, in a sentence. Shown as the stamp's title and next to it in drawers. */
-export const ASSURANCE_MEANING: Record<'verified' | 'proven_per_call' | 'analysed' | 'tested', string> = {
-  verified: 'Proven for every sequence of calls in a run, by a pack engineer.',
-  proven_per_call: 'Proven automatically for every possible input of one call.',
-  analysed: 'Validated when created and replayed against recorded calls. Not proven.',
-  tested: 'Replayed against recorded and generated sequences, under a verified ceiling. Not proven.',
+export const ASSURANCE_MEANING: Record<AssuranceLabel, string> = {
+  verified:
+    'Proven with AWS Greenlight for every sequence of calls in a run, under the assumptions in the verification report.',
+  proven_per_call:
+    "Proven automatically for every possible input of one call: inside the pack's ceiling, with the stated property, never failing to evaluate.",
+  analysed:
+    "Validated when created, checked on a bounded set of calls against the pack's ceiling and the stated property, and replayed. Evidence, not a proof.",
+  tested:
+    'Tested with the official evaluator on allow and deny cases, and replayed against recorded or synthetic sessions. Not verified and not proven.',
 };
 
-/** The mark differs per kind as well as the colour: a tick, a bar, a ring, a double tick, a dashed ring. */
+/**
+ * The mark differs per kind as well as the colour: a tick, a bar, a ring, a double tick, a wave, a dashed ring.
+ * The assurance labels also differ in fill: the proofs are green, the evidence is amber; within each pair the
+ * stronger claim is filled and the weaker one is an outline (dashed for `tested`).
+ */
 function Mark({ kind }: { kind: StampKind }) {
   switch (kind) {
     case 'allowed':
@@ -53,6 +70,11 @@ export interface StampProps {
   /** Replaces the default word, for example "Waiting for ops approver". */
   label?: string;
   title?: string;
+}
+
+/** How far a policy was checked, in the label's own words, with what the label claims as its title. */
+export function AssuranceStamp({ label }: { label: AssuranceLabel }) {
+  return <Stamp kind={label} title={ASSURANCE_MEANING[label]} />;
 }
 
 export function Stamp({ kind, label, title }: StampProps) {
