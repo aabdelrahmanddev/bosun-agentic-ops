@@ -46,6 +46,7 @@ import {
   AGENT_RUNTIME_ENDPOINT,
   agentHostRoleName,
   cognitoDomainPrefix,
+  controlPlaneTaskRoleName,
   ecrRepositoryName,
   gatewayRoleName,
   interceptorFunctionName,
@@ -270,7 +271,8 @@ export class TenantStack extends Stack {
     // --- Persona roles ------------------------------------------------------------------------------
     //
     // Context queries are signed with the role of the persona a workflow runs as, so the data layer
-    // filters what an agent can read (§6.7). Only this tenant's agent hosts can assume one.
+    // filters what an agent can read (§6.7). This tenant's agent hosts can assume one, and so can the control
+    // plane, for the context explorer, where a person asks as a persona (demo stage 3).
     const agentHostRoleArns = ENVIRONMENTS.map((environment) =>
       roleArn(this.account, agentHostRoleName(stage, tenantId, environment)),
     );
@@ -298,6 +300,16 @@ export class TenantStack extends Stack {
           // deployer writes on each one is what limits this grant.
           resources: [arn('context', '*')],
           conditions: { StringEquals: { [`aws:ResourceTag/${TAG_KEYS.tenant}`]: tenantId } },
+        }),
+      );
+      role.assumeRolePolicy?.addStatements(
+        new iam.PolicyStatement({
+          sid: 'ControlPlaneContextExplorer',
+          actions: ['sts:AssumeRole'],
+          principals: [new iam.AccountPrincipal(cellAccount)],
+          conditions: {
+            ArnEquals: { 'aws:PrincipalArn': roleArn(cellAccount, controlPlaneTaskRoleName(stage)) },
+          },
         }),
       );
       acknowledge(

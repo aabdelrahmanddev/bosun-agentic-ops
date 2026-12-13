@@ -27,24 +27,40 @@ const FAILURES: Readonly<Record<string, ModelFailure>> = {
   ResourceNotFoundException: 'invalid_request',
 };
 
+/** The pool's Bedrock Guardrail (`GUARDRAIL_ID`, `GUARDRAIL_VERSION`). */
+export interface GuardrailRef {
+  readonly id: string;
+  readonly version: string;
+}
+
 /** The Converse request for one model call. Exported so a test can check its shape without a network. */
-export function converseInput(request: ModelRequest): ConverseCommandInput {
+export function converseInput(request: ModelRequest, guardrail?: GuardrailRef): ConverseCommandInput {
   return {
     modelId: request.modelId,
     system: [{ text: request.system }],
     messages: request.messages.map((turn) => ({ role: turn.role, content: [{ text: turn.text }] })),
     inferenceConfig: { maxTokens: request.maxTokens },
+    ...(guardrail === undefined
+      ? {}
+      : { guardrailConfig: { guardrailIdentifier: guardrail.id, guardrailVersion: guardrail.version } }),
   };
 }
 
-export function bedrockModel(client: BedrockRuntimeClient): Model {
+/**
+ * A Converse call through the pool's guardrail. A reply the guardrail blocked is an `invalid_request`: another
+ * attempt or the fallback model meets the same guardrail, so neither is tried.
+ */
+export function bedrockModel(client: BedrockRuntimeClient, guardrail?: GuardrailRef): Model {
   return {
     async converse(request) {
       const started = Date.now();
       try {
-        const output = await client.send(new ConverseCommand(converseInput(request)), {
+        const output = await client.send(new ConverseCommand(converseInput(request, guardrail)), {
           abortSignal: AbortSignal.any([request.signal, AbortSignal.timeout(request.timeoutMs)]),
         });
+        if (output.stopReason === 'guardrail_intervened') {
+          throw new ModelCallError('invalid_request', 'Bedrock guardrail intervened');
+        }
         const content = output.output?.message?.content ?? [];
         const usage = output.usage;
         return {
@@ -60,6 +76,7 @@ export function bedrockModel(client: BedrockRuntimeClient): Model {
           latencyMs: output.metrics?.latencyMs ?? Date.now() - started,
         };
       } catch (error) {
+        if (error instanceof ModelCallError) throw error;
         const name = error instanceof Error ? error.name : 'unknown';
         // The message of a Bedrock error can quote the request; only its name travels on.
         throw new ModelCallError(FAILURES[name] ?? 'unavailable', `Bedrock ${name}`);

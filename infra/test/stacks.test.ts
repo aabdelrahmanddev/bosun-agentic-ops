@@ -54,6 +54,8 @@ const NO_RESOURCE_LEVEL = [
   /^ecr:GetAuthorizationToken$/,
   /^cloudwatch:PutMetricData$/,
   /^states:SendTask(Success|Failure|Heartbeat)$/,
+  // Turning on Transaction Search: the segment destination is a setting of the account and Region.
+  /^xray:UpdateTraceSegmentDestination$/,
   // Delivery of VPC flow logs and of CodeBuild and ECS logs to CloudWatch Logs.
   /^logs:(CreateLogDelivery|GetLogDelivery|UpdateLogDelivery|DeleteLogDelivery|ListLogDeliveries|PutResourcePolicy|DescribeResourcePolicies|DescribeLogGroups)$/,
 ];

@@ -142,11 +142,12 @@ export function createExecutorDeps(config: ExecutorConfig): ExecutorDeps {
     // Model calls are retried by the executor's own fallback rule, not by the SDK behind its back.
     model: bedrockModel(
       new BedrockRuntimeClient({ region, maxAttempts: 1, requestHandler: { connectionTimeout: 2000 } }),
+      { id: config.GUARDRAIL_ID, version: config.GUARDRAIL_VERSION },
     ),
     agentRuntime: agentCoreRuntime(
       new BedrockAgentCoreClient({ region, maxAttempts: 1, requestHandler: { connectionTimeout: 2000 } }),
     ),
-    ...(config.BOSUN_MODEL_PRICES === undefined ? {} : { prices: config.BOSUN_MODEL_PRICES }),
+    prices: config.BOSUN_MODEL_PRICES,
     bundles: bundleCache(),
   };
 }

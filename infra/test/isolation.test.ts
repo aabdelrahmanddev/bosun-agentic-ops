@@ -205,12 +205,17 @@ describe.each(TENANTS)('the slice of %s', (tenant) => {
         const principal = statement.Principal as { Service?: string; AWS?: unknown };
         const condition = (statement.Condition ?? {}) as Record<string, Record<string, unknown>>;
         if (name.includes('-persona-')) {
-          expect(condition.ArnEquals?.['aws:PrincipalArn']).toEqual(
+          // This tenant's own agent hosts, and the control plane's context explorer. Never another tenant's
+          // agent host: the control plane chooses the persona role of the signed-in user's tenant.
+          const trusted = condition.ArnEquals?.['aws:PrincipalArn'];
+          expect([
             ENVIRONMENTS.map(
               (environment) =>
                 `arn:aws:iam::${ACCOUNT}:role/bosun-${stage}-${tenant}-${environment}-agent-host`,
             ),
-          );
+            `arn:aws:iam::${ACCOUNT}:role/bosun-${stage}-control-plane-task`,
+          ]).toContainEqual(trusted);
+          for (const other of others) expect(JSON.stringify(trusted)).not.toContain(`-${other}-`);
         } else if (principal.Service === 'bedrock-agentcore.amazonaws.com') {
           expect(condition.StringEquals?.['aws:SourceAccount']).toBe(ACCOUNT);
           const source = String(condition.ArnLike?.['aws:SourceArn']);

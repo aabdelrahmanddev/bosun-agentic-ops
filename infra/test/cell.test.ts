@@ -188,16 +188,21 @@ describe('Cell stack', () => {
     template.resourceCountIs('AWS::CloudWatch::Dashboard', 1);
   });
 
-  it('lets the control plane assume exactly the three pool roles', () => {
+  it('lets the control plane assume exactly the three pool roles and the persona roles of its stage', () => {
     const assume = statements(json).filter(
       (statement) => statement.kind === 'identity' && statement.actions.includes('sts:AssumeRole'),
     );
-    expect(assume).toHaveLength(1);
-    expect(assume[0]?.resources.sort()).toEqual([
+    expect(assume.flatMap((statement) => statement.resources).sort()).toEqual([
+      'arn:aws:iam::000000000000:role/bosun-dev-*-persona-*',
       'arn:aws:iam::000000000000:role/bosun-dev-deployer',
       'arn:aws:iam::000000000000:role/bosun-dev-reader',
       'arn:aws:iam::000000000000:role/bosun-dev-starter',
     ]);
+    // Session tags only on the pool roles: a persona session carries no tenant tag a policy could trust.
+    const tagging = assume.filter((statement) => statement.actions.includes('sts:TagSession'));
+    expect(tagging.flatMap((statement) => statement.resources)).not.toContain(
+      'arn:aws:iam::000000000000:role/bosun-dev-*-persona-*',
+    );
   });
 
   it('sets a retention on every log group', () => {

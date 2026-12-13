@@ -413,8 +413,21 @@ export class CellStack extends Stack {
         resources: CROSS_ACCOUNT_ROLES.map((role) => roleArn(poolAccount, crossAccountRoleName(stage, role))),
       }),
     );
+    taskRole.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'AssumePersonaRoles',
+        // The context explorer asks as a persona of the signed-in user's tenant (§6.7). Persona roles are
+        // created per tenant; each one's trust policy names this role.
+        actions: ['sts:AssumeRole'],
+        resources: [roleArn(poolAccount, `${resourcePrefix(stage)}-*-persona-*`)],
+      }),
+    );
     for (const statement of bedrockModelStatements(this, config.models)) taskRole.addToPolicy(statement);
-    acknowledge(taskRole, 'AwsSolutions-IAM5', MODEL_WILDCARD_REASON);
+    acknowledge(
+      taskRole,
+      'AwsSolutions-IAM5',
+      `${MODEL_WILDCARD_REASON} Persona roles are created per tenant as ${resourcePrefix(stage)}-<tenant>-persona-<persona> in the pool account; the pattern stays within that account and stage, and each role's trust policy must also name this role.`,
+    );
 
     const serviceLogs = logGroup(this, 'ControlPlaneLogs', logGroupName(stage, 'control-plane'), settings);
     const taskDefinition = new ecs.FargateTaskDefinition(this, 'TaskDefinition', {

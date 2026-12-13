@@ -30,6 +30,7 @@ import * as sns from 'aws-cdk-lib/aws-sns';
 import * as subscriptions from 'aws-cdk-lib/aws-sns-subscriptions';
 import type { Construct } from 'constructs';
 import type { z } from 'zod';
+import { MODEL_PRICES } from './config.ts';
 import { bedrockModelStatements, MODEL_WILDCARD_REASON, systemInferenceProfileArn } from './models.ts';
 import {
   approvalRequestQueueArn,
@@ -474,6 +475,9 @@ export class PoolStack extends Stack {
         [EXECUTOR_ENV.RUN_CONTEXT_ISSUER]: cellIssuer(stage),
         [EXECUTOR_ENV.RUN_EVENT_BUS_ARN]: runEventBusArn(stage, cellAccount, this.region),
         [EXECUTOR_ENV.APPROVAL_REQUEST_QUEUE_URL]: approvalRequestQueueUrl(stage, cellAccount, this.region),
+        [EXECUTOR_ENV.BOSUN_MODEL_PRICES]: JSON.stringify(MODEL_PRICES),
+        [EXECUTOR_ENV.GUARDRAIL_ID]: this.guardrail.id,
+        [EXECUTOR_ENV.GUARDRAIL_VERSION]: this.guardrail.version,
       };
       const fn = bosunFunction(this, `Executor-${environment}`, {
         functionName: executorFunctionName(stage, environment),
@@ -671,6 +675,33 @@ export class PoolStack extends Stack {
     );
     deployer.addToPolicy(
       new iam.PolicyStatement({
+        sid: 'ReadTenantParameters',
+        // Written by the tenant stacks: where each environment's gateway, policy engine and token endpoint are.
+        actions: ['ssm:GetParameter'],
+        resources: (['gateway-arn', 'gateway-url', 'policy-engine-arn', 'lane-token-endpoint'] as const).map(
+          (name) => arn('ssm', `parameter/bosun/${stage}/tenants/*/${name}`),
+        ),
+      }),
+    );
+    deployer.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'SetGatewayEnforcementMode',
+        // The owner switches a gateway between LOG_ONLY and ENFORCE (§6.6, D-026). `UpdateGateway` replaces the
+        // whole configuration, so the gateway's own role is sent back unchanged, which needs `iam:PassRole`.
+        actions: ['bedrock-agentcore:UpdateGateway'],
+        resources: [arn('bedrock-agentcore', `gateway/${prefix}-*`)],
+      }),
+    );
+    deployer.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'PassGatewayRoles',
+        actions: ['iam:PassRole'],
+        resources: [roleArn(this.account, `${prefix}-*-gateway`)],
+        conditions: { StringEquals: { 'iam:PassedToService': 'bedrock-agentcore.amazonaws.com' } },
+      }),
+    );
+    deployer.addToPolicy(
+      new iam.PolicyStatement({
         sid: 'WriteTenantParameters',
         // The one parameter CloudFormation cannot write: the ARN of an Agent Context created at run time.
         actions: ['ssm:PutParameter', 'ssm:DeleteParameter', 'ssm:GetParameter', 'ssm:AddTagsToResource'],
@@ -680,7 +711,7 @@ export class PoolStack extends Stack {
     acknowledge(
       deployer,
       'AwsSolutions-IAM5',
-      `The deployer acts for every tenant of the pool account, so its resources are name patterns under the stage prefix, never "*": state machines bosun-${stage}-*, policy engines bosun_${stage}_* and their policies, gateways bosun-${stage}-*, bundle objects under <tenant>/bundles/, and the agent-context-arn parameter of each tenant environment. AWS Context resources have generated ids and are limited to this account and Region.`,
+      `The deployer acts for every tenant of the pool account, so its resources are name patterns under the stage prefix, never "*": state machines bosun-${stage}-*, policy engines bosun_${stage}_* and their policies, gateways bosun-${stage}-* and their roles, bundle objects under <tenant>/bundles/, and the parameters of each tenant environment. AWS Context resources have generated ids and are limited to this account and Region.`,
     );
 
     const starter = cellRole(
@@ -741,6 +772,15 @@ export class PoolStack extends Stack {
     );
     reader.addToPolicy(
       new iam.PolicyStatement({
+        sid: 'ReadStepLaneSecret',
+        // The connection test of the control plane signs in as the tenant environment's step lane, for the
+        // tenant of the session only. Secret ARNs end in a random suffix, hence the trailing wildcard.
+        actions: ['secretsmanager:GetSecretValue'],
+        resources: [arn('secretsmanager', `secret:bosun/${stage}/${SESSION_TENANT}/*/lane/step-*`)],
+      }),
+    );
+    reader.addToPolicy(
+      new iam.PolicyStatement({
         sid: 'ReadTenantObjects',
         actions: ['s3:GetObject', 's3:GetObjectVersion'],
         resources: [this.dataBucket.arnForObjects(`${SESSION_TENANT}/*`)],
@@ -787,7 +827,7 @@ export class PoolStack extends Stack {
     acknowledge(
       reader,
       'AwsSolutions-IAM5',
-      'Every wildcard follows the tenant of the session tag: objects under the tenant prefix, executions of the tenant state machines. Table access is limited to the tenant partitions by dynamodb:LeadingKeys.',
+      'Every wildcard follows the tenant of the session tag: objects under the tenant prefix, executions of the tenant state machines, the step lane secret of the tenant environments (whose ARN ends in a random suffix). Table access is limited to the tenant partitions by dynamodb:LeadingKeys.',
     );
 
     // --- Alarms -------------------------------------------------------------------------------------

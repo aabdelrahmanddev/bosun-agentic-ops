@@ -178,6 +178,9 @@ describe('component environments', () => {
     RUN_EVENT_BUS_ARN: 'arn:aws:events:us-east-1:111122223333:event-bus/bosun-dev-run-events',
     APPROVAL_REQUEST_QUEUE_URL:
       'https://sqs.us-east-1.amazonaws.com/111122223333/bosun-dev-approval-requests',
+    BOSUN_MODEL_PRICES: '{"models":{},"toolCallMicroUsd":30}',
+    GUARDRAIL_ID: 'gr1234567890',
+    GUARDRAIL_VERSION: '1',
   };
 
   it('parses the executor environment and defaults the log level', () => {

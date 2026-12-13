@@ -301,3 +301,19 @@ The design left these open; `libs/contracts` settles them, and every package fol
   the entry plus the target's own time-out, or a read could miss a write that lands a moment later. A `Wait` state
   in the definition was also possible; a retrier keeps the step's single-state shape and its retry counter.
 - **Cost.** A run with a lost response takes at least 135 s longer. A parked native write no longer needs a person.
+
+## D-026 The control plane may switch a gateway's enforcement mode; a redeploy can only reset it to ENFORCE (2026-12-13) — Review
+
+- **Decision.** The pool's `deployer` role may call `UpdateGateway` on the stage's gateways (passing each gateway's own
+  role back unchanged), so the owner can switch a tenant environment between `LOG_ONLY` and `ENFORCE` from the Govern
+  screen (§6.6, demo stage 6). The tenant stacks keep declaring `ENFORCE`.
+- **Consequence.** CloudFormation owns the gateway too. A later deploy that changes the gateway resource sends the
+  template's mode, which is `ENFORCE`, so the drift can only go towards enforcement, never away from it. The control
+  plane reads the mode back from `GetGateway` rather than trusting its own record.
+- **Alternative.** Make the mode a stack parameter that only a deploy can change. *Why not:* turning enforcement on
+  would then need an engineer and a deploy, which is the step the design gives to the business owner, with approval
+  and audit. Switching to `LOG_ONLY` is an owner-only action in the control plane and is audited.
+- **Also in this change.** The context explorer assumes the tenant's persona roles from the control plane (each
+  persona role's trust policy names the control-plane task role), and the `reader` role reads the step lane secret
+  of the session's tenant for the connection test. Both stay inside the tenant the control plane resolved for the
+  signed-in user; the isolation tests check that no other tenant's role is named.

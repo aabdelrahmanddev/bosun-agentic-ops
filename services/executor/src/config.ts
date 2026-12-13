@@ -3,17 +3,15 @@ import { type PriceTable, PriceTableSchema } from '@bosun/core';
 import { z } from 'zod';
 
 /**
- * The executor's configuration: `ExecutorEnvSchema` as the infrastructure sets it, plus the model price table.
- *
- * Prices are configuration, never code (`libs/core/src/cost.ts`). The infrastructure does not set them yet,
- * so `BOSUN_MODEL_PRICES` is optional here; without it every model call is refused before it is made,
- * because a budget that cannot be checked is not enforced (fail closed).
+ * The executor's configuration: `ExecutorEnvSchema` as the infrastructure sets it, with the model price table
+ * parsed. Prices are configuration, never code (`libs/core/src/cost.ts`); the infrastructure sets them from the
+ * table pinned in `infra/lib/config.ts`. A table that does not parse stops the function at start-up, because a
+ * budget that cannot be checked is not enforced (fail closed).
  */
 const PricesSchema = z
   .string()
-  .optional()
-  .transform((text, context): PriceTable | undefined => {
-    if (text === undefined || text.trim() === '') return undefined;
+  .min(2)
+  .transform((text, context): PriceTable => {
     try {
       return PriceTableSchema.parse(JSON.parse(text));
     } catch {
@@ -23,7 +21,9 @@ const PricesSchema = z
   });
 
 export const ExecutorConfigSchema = ExecutorEnvSchema.extend({ BOSUN_MODEL_PRICES: PricesSchema });
-export type ExecutorConfig = ExecutorEnv & { readonly BOSUN_MODEL_PRICES: PriceTable | undefined };
+export type ExecutorConfig = Omit<ExecutorEnv, 'BOSUN_MODEL_PRICES'> & {
+  readonly BOSUN_MODEL_PRICES: PriceTable;
+};
 
 export function loadExecutorConfig(source: NodeJS.ProcessEnv = process.env): ExecutorConfig {
   return ExecutorConfigSchema.parse(source);

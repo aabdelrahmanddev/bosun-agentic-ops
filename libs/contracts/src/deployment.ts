@@ -431,6 +431,14 @@ export const ExecutorEnvSchema = z.object({
   RUN_EVENT_BUS_ARN: ArnSchema,
   /** The cell queue on which an approval request is opened. */
   APPROVAL_REQUEST_QUEUE_URL: z.url(),
+  /**
+   * The price table of every model the stage may call, as JSON (`PriceTableSchema` of `@bosun/core`). Required:
+   * a model call whose cost cannot be checked against the run's budget is refused (fail closed).
+   */
+  BOSUN_MODEL_PRICES: z.string().min(2),
+  /** The pool's Bedrock Guardrail, applied to the executor's own model call (the extraction step). */
+  GUARDRAIL_ID: z.string().min(1),
+  GUARDRAIL_VERSION: z.string().regex(/^(?:DRAFT|[1-9][0-9]*)$/, 'expected DRAFT or a version number'),
 });
 export type ExecutorEnv = z.infer<typeof ExecutorEnvSchema>;
 
