@@ -36,14 +36,6 @@ export const REPLAY_SOURCE_WORDS: Record<ReplaySource, string> = {
   pack_fixtures: "Replayed against the pack's sample sessions",
 };
 
-/** The source a replay names, or, from a server that does not name it yet, the one its `synthetic` flag means. */
-export function replaySource(replay: {
-  synthetic: boolean;
-  source?: ReplaySource | undefined;
-}): ReplaySource {
-  return replay.source ?? (replay.synthetic ? 'pack_fixtures' : 'tenant_recordings');
-}
-
 export const KIND_WORDS: Record<PolicyRecord['kind'], string> = {
   baseline: 'Platform baseline',
   variant: 'From your pack',

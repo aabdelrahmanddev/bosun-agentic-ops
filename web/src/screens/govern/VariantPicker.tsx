@@ -10,7 +10,7 @@ import { formatDateTime, toolLabel } from '../../ui/format.ts';
 import { ASSURANCE_MEANING, AssuranceStamp, Stamp } from '../../ui/Stamp.tsx';
 import { Async, ErrorNote, Skeleton } from '../../ui/States.tsx';
 import { useToast } from '../../ui/Toast.tsx';
-import { REPLAY_SOURCE_WORDS, replaySource } from './plain.ts';
+import { REPLAY_SOURCE_WORDS } from './plain.ts';
 
 export interface VariantPickerProps {
   variants: readonly PolicyVariant[];
@@ -34,7 +34,7 @@ export function reportShownRef(variant: PolicyVariant, report: VariantReport): s
 /** What was established for a variant: the verification run, and the replay over recorded or sample sessions. */
 function ReportBody({ report }: { report: VariantReport }) {
   const { verification, replay } = report;
-  const source = replaySource(replay);
+  const { source } = replay;
   return (
     <div className="stack">
       <div className="stack-tight">

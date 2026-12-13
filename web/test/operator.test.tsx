@@ -1,9 +1,10 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import type { Transport, TransportRequest } from '../src/api/transport.ts';
 import { OperatorDecision, OperatorRequestScreen } from '../src/screens/run/OperatorRequestScreen.tsx';
 import { OperatorRequests } from '../src/screens/run/OperatorRequests.tsx';
+import { RunLogScreen } from '../src/screens/run/RunLogScreen.tsx';
 import { fixtureWorkspace } from './fixtureClock.ts';
 import { recordingTransport, renderWithServices } from './harness.tsx';
 
@@ -178,5 +179,39 @@ describe('the operator requests on the Run screen', () => {
         (request) => request.route === 'listOperatorRequests' || request.route === 'getOperatorRequest',
       ),
     ).toBe(false);
+  });
+});
+
+describe('the run log of a run parked for an operator', () => {
+  // jsdom lays nothing out: the log's follow-the-end scrolling has nothing to do here.
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = () => undefined;
+    window.matchMedia = (query: string) =>
+      ({
+        matches: false,
+        media: query,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }) as unknown as MediaQueryList;
+  });
+
+  it('asks only for its own run’s open request, and links to it', async () => {
+    const { workspace, byState } = await seeded();
+    const open = await byState('open');
+    const { transport, requests } = recorded(workspace.transport);
+    renderWithServices(
+      <Routes>
+        <Route path="/run/:runId" element={<RunLogScreen />} />
+      </Routes>,
+      transport,
+      `/run/${open.summary.runId}`,
+    );
+    const link = await screen.findByRole('link', { name: 'Review and decide' }, { timeout: 5000 });
+    expect(link.getAttribute('href')).toBe(`/run/operator/${open.summary.requestId}`);
+    const asked = requests.filter((request) => request.route === 'listOperatorRequests');
+    expect(asked.length).toBeGreaterThan(0);
+    expect(
+      asked.every((request) => request.query.runId === open.summary.runId && request.query.state === 'open'),
+    ).toBe(true);
   });
 });

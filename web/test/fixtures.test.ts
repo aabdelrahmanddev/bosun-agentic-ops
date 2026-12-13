@@ -256,6 +256,21 @@ describe('the preview fixtures', () => {
     expect(detail).toMatchObject({ canDecide: false, decision: { decision: 'abandon' } });
   });
 
+  it('list only one run’s operator requests when asked for that run', async () => {
+    const { api } = fixtureWorkspace();
+    const { requests } = await api.call('listOperatorRequests');
+    const runIds = [...new Set(requests.map((request) => request.runId))];
+    expect(runIds.length).toBeGreaterThan(1);
+    for (const runId of runIds) {
+      const own = await api.call('listOperatorRequests', { query: { runId } });
+      expect(own.requests.length).toBeGreaterThan(0);
+      expect(own.requests.every((request) => request.runId === runId)).toBe(true);
+    }
+    const open = requests.find((request) => request.state === 'open');
+    const onlyOpen = await api.call('listOperatorRequests', { query: { state: 'open', runId: open?.runId } });
+    expect(onlyOpen.requests.map((request) => request.requestId)).toEqual([open?.requestId]);
+  });
+
   it('refuse an operator decision without a reason, and on a replaced or decided request', async () => {
     const { api } = fixtureWorkspace();
     const { requests } = await api.call('listOperatorRequests');

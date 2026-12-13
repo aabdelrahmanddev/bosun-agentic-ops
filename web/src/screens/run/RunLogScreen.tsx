@@ -149,9 +149,11 @@ export function RunLogScreen() {
   const handlesOperator = useHandlesOperatorRequests();
   const operatorRequests = useRoute(
     'listOperatorRequests',
-    parkedForOperator && handlesOperator === true ? { query: { state: 'open' } } : null,
+    parkedForOperator && handlesOperator === true && runId !== undefined
+      ? { query: { state: 'open', runId } }
+      : null,
   );
-  const operatorRequest = operatorRequests.data?.requests.find((request) => request.runId === runId);
+  const operatorRequest = operatorRequests.data?.requests[0];
   const isFinal = status !== undefined && FINAL.includes(status);
 
   return (

@@ -179,11 +179,21 @@ describe('the enforcement modes on the Govern screen', () => {
     expect(screen.queryByText(/Last set in Bosun/)).toBeNull();
   });
 
-  it('show the drift when a deploy reset the gateway to enforcing after logging only was set', () => {
-    const { transport } = recordingTransport({});
+  it('show the drift when a deploy reset the gateway to enforcing, with who set logging only and when', async () => {
+    const { transport } = recordingTransport({
+      resolveUsers: { users: [{ userId: sam, displayName: 'Sam Whitaker' }] },
+    });
     renderWithServices(
       <EnforcementModes
-        environments={[{ environment: 'test', mode: 'ENFORCE', recordedMode: 'LOG_ONLY' }]}
+        environments={[
+          {
+            environment: 'test',
+            mode: 'ENFORCE',
+            recordedMode: 'LOG_ONLY',
+            recordedAt: '2026-12-12T15:30:00.000Z',
+            recordedBy: UserIdSchema.parse(sam),
+          },
+        ]}
       />,
       transport,
     );
@@ -191,10 +201,31 @@ describe('the enforcement modes on the Govern screen', () => {
     expect(
       screen.getByText('The gateway on test enforces, but logging only was last set here.'),
     ).toBeTruthy();
-    expect(screen.getByText(/Last set in Bosun: logging only\./)).toBeTruthy();
+    expect(await screen.findByText(/Last set in Bosun: logging only, by Sam Whitaker on /)).toBeTruthy();
+    // While they disagree, the gateway's mode is credited to nobody.
+    expect(screen.queryByText(/set by Sam Whitaker/)).toBeNull();
     expect(screen.getByText(/never turns enforcement off/)).toBeTruthy();
     // The gateway enforces: no "logging only" warning about calls succeeding.
     expect(screen.queryByText(/every call succeeds there/)).toBeNull();
+  });
+
+  it('read who set the recorded mode only from recordedBy, never from updatedBy', () => {
+    const { transport } = recordingTransport({});
+    renderWithServices(
+      <EnforcementModes
+        environments={[
+          {
+            environment: 'test',
+            mode: 'ENFORCE',
+            recordedMode: 'LOG_ONLY',
+            updatedAt: '2026-12-12T15:30:00.000Z',
+            updatedBy: UserIdSchema.parse(sam),
+          },
+        ]}
+      />,
+      transport,
+    );
+    expect(screen.getByText(/Last set in Bosun: logging only\. A/)).toBeTruthy();
   });
 
   it('say a drift away from enforcing was not a deploy', () => {

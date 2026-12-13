@@ -10,7 +10,7 @@ import { LogEntry, LogLine, type LogTone } from '../../ui/LogLine.tsx';
 import { ASSURANCE_MEANING, AssuranceStamp, Stamp } from '../../ui/Stamp.tsx';
 import { ErrorNote } from '../../ui/States.tsx';
 import { useToast } from '../../ui/Toast.tsx';
-import { REPLAY_SOURCE_WORDS, replaySource } from './plain.ts';
+import { REPLAY_SOURCE_WORDS } from './plain.ts';
 
 const CHECK_WORDS = {
   never_errors: 'It can never fail to evaluate',
@@ -211,10 +211,10 @@ export function PipelineSteps({ pipeline }: { pipeline: CustomPolicyPipeline }) 
         {replayReport !== undefined && replay === undefined ? (
           <>
             <p>
-              <strong>{REPLAY_SOURCE_WORDS[replaySource(replayReport)]}</strong> (
-              {replayReport.sessionsReplayed} {replayReport.sessionsReplayed === 1 ? 'session' : 'sessions'}
+              <strong>{REPLAY_SOURCE_WORDS[replayReport.source]}</strong> ({replayReport.sessionsReplayed}{' '}
+              {replayReport.sessionsReplayed === 1 ? 'session' : 'sessions'}
               ).{' '}
-              {replaySource(replayReport) === 'pack_fixtures'
+              {replayReport.source === 'pack_fixtures'
                 ? 'Your workspace has no recorded run yet, so they show how the rule behaves, not how your runs did.'
                 : ''}{' '}
               {countWords(replayReport.changes.filter((change) => change.change === 'newly_denied').length)}{' '}

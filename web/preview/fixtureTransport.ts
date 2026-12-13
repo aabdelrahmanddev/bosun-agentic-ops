@@ -741,11 +741,13 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
       return variantReport(variantId, now());
     },
     getEnforcementMode: () => ({
-      // The preview's gateways always agree with the record; the who and when describe the mode they have.
+      // The preview's gateways always agree with the record, so both pairs of who and when are sent.
       environments: (['test', 'prod'] as const).map((environment) => ({
         environment,
         mode: enforcement[environment].mode,
         recordedMode: enforcement[environment].mode,
+        recordedAt: iso(enforcement[environment].at),
+        recordedBy: enforcement[environment].by,
         updatedAt: iso(enforcement[environment].at),
         updatedBy: enforcement[environment].by,
       })),
@@ -753,7 +755,16 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
     setEnforcementMode: (request) => {
       const { environment, mode } = routes.setEnforcementMode.body.parse(request.body);
       enforcement[environment] = { mode, at: now(), by: USERS.carla };
-      return { environment, mode, recordedMode: mode, updatedAt: iso(now()), updatedBy: USERS.carla };
+      const at = iso(now());
+      return {
+        environment,
+        mode,
+        recordedMode: mode,
+        recordedAt: at,
+        recordedBy: USERS.carla,
+        updatedAt: at,
+        updatedBy: USERS.carla,
+      };
     },
     setPolicyActivation: (request) => {
       const { policyId } = routes.setPolicyActivation.params.parse(request.params);
@@ -930,9 +941,13 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
 
     listOperatorRequests: (request) => {
       requireOperator();
-      const { state } = routes.listOperatorRequests.query.parse(request.query);
+      const { state, runId: run } = routes.listOperatorRequests.query.parse(request.query);
       const requests = operatorEntries()
-        .filter((entry) => state === undefined || entry.request.state === state)
+        .filter(
+          (entry) =>
+            (state === undefined || entry.request.state === state) &&
+            (run === undefined || entry.request.runId === run),
+        )
         .sort((a, b) => b.request.requestedAt.localeCompare(a.request.requestedAt))
         .map((entry) => ({ ...entry.request, runStatus: entry.runStatus }));
       return { requests };

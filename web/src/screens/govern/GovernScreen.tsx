@@ -16,13 +16,14 @@ const MODE_WORDS: Record<EnforcementMode, string> = { ENFORCE: 'Enforcing', LOG_
 
 /** The gateway's mode and the one last set in Bosun differ: a stack deploy reset it, or someone changed it outside. */
 function Drift({ state, personName }: { state: EnforcementState; personName: (id: string) => string }) {
-  const { environment, mode, recordedMode, updatedAt, updatedBy } = state;
+  const { environment, mode, recordedMode, recordedAt, recordedBy } = state;
   if (recordedMode === undefined || recordedMode === mode) {
     return null;
   }
+  // Who set the recorded mode and when: present whenever a person set it, drift included.
   const lastSet = `Last set in Bosun: ${MODE_WORDS[recordedMode].toLowerCase()}${
-    updatedBy === undefined ? '' : `, by ${personName(updatedBy)}`
-  }${updatedAt === undefined ? '' : ` on ${formatDateTime(updatedAt)}`}.`;
+    recordedBy === undefined ? '' : `, by ${personName(recordedBy)}`
+  }${recordedAt === undefined ? '' : ` on ${formatDateTime(recordedAt)}`}.`;
   return mode === 'ENFORCE' ? (
     <p className="note note--warn">
       <strong>The gateway on {environment} enforces, but logging only was last set here.</strong> {lastSet} A
@@ -40,7 +41,7 @@ function Drift({ state, personName }: { state: EnforcementState; personName: (id
 
 /** Each environment's policy engine as its gateway reports it, beside what was last set in Bosun. */
 export function EnforcementModes({ environments }: { environments: readonly EnforcementState[] }) {
-  const personName = usePersonName(environments.map((state) => state.updatedBy));
+  const personName = usePersonName(environments.flatMap((state) => [state.updatedBy, state.recordedBy]));
   const logging = environments.filter((state) => state.mode === 'LOG_ONLY');
   const agrees = (state: EnforcementState) =>
     state.recordedMode === undefined || state.recordedMode === state.mode;
