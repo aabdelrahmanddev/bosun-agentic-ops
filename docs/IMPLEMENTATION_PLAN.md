@@ -4,7 +4,8 @@ Turns `SYSTEM_DESIGN.md` into work packages. Scope is Phase A of the design's ro
 `docs/DECISIONS.md` D-004 for what that leaves out.
 
 Status values: **done** (built and its local checks pass), **built, not run on AWS** (code and local tests exist;
-nothing was deployed, see `docs/BLOCKED.md`), **not built**. The table is updated at the end of the build.
+nothing was deployed, see `docs/BLOCKED.md`), **not built**. Updated at the end of the build (2026-12-14); what each
+package leaves out is in `docs/BACKLOG.md`, and the local checks are in `docs/VERIFICATION.md`.
 
 ## Slices
 
@@ -19,27 +20,27 @@ The build follows the demo stages, so that one run works end to end early and ea
 | S5 Observe and improve | Trace, audit chain, cost per step, online evaluation, a refinement proposal | 8 |
 
 Each slice is "done" only when it has run on AWS. Without credentials, the slices were built in this order and
-checked with the tests that need no AWS.
+checked with the tests that need no AWS, so **no slice is done yet**: all five are built, not run on AWS.
 
 ## Work packages
 
 | WP | Package | Contents | Depends on | Slice | Status |
 |---|---|---|---|---|---|
-| WP-00 | repository root | Workspaces, TypeScript, Biome, Vitest, Makefile, hooks, CI, secret scan | — | all | |
-| WP-01 | `libs/contracts` | Schemas and types: Workflow Spec, agent configuration, release bundle, signed run context, run events, ledger entry, approval, policy records, API payloads, stage config | WP-00 | S1 | |
-| WP-02 | `libs/core` | Expressions, spec validation, compiler to Amazon States Language, business rules, action hash, ledger protocol, approval rules, retry with backoff and jitter, money in minor units, cost | WP-01 | S1–S3 | |
-| WP-03 | `libs/policy-kit`, `policies/` | Cedar and Dogwood evaluation and replay; the freight pack: baseline, variants, ceiling set, tests, replay fixtures | WP-01 | S1–S2 | |
-| WP-04 | `services/sandbox-tms`, `demo/seed` | Sandbox TMS with a change log and the "commit, then drop the response" switch; OpenAPI definition for the gateway target; seed data | WP-00 | S1, S3 | |
-| WP-05 | `infra/` | Stacks: guardrails, cell, pool baseline, tenant slice, sandbox, web hosting; cdk-nag; assertion tests | WP-01 | S1 | |
-| WP-06 | `services/interceptor` | Gateway request and response interceptors: run-context check, idempotency ledger, approval tokens, durable limits | WP-02 | S1–S3 | |
-| WP-07 | `services/executor` | Step handlers for Step Functions: model step, tool step, rule step, agent step, approval wait, compensation; run events | WP-02 | S1–S3 | |
-| WP-08 | `agents/host`, `agents/sops` | Generic Strands agent host for AgentCore Runtime; SOPs for the extractor and the investigator | WP-02 | S1, S4 | |
-| WP-09 | `services/control-plane` | Registry with row-level security, sign-in, API, compile and release, deployer, trigger admission, approvals, run projector, drafting, policy path, ontology registry, live run stream | WP-02, WP-03 | S1–S5 | |
-| WP-10 | `web/` | The web app: Connect, Understand, Describe, Govern, Run, Learn, approvals inbox | WP-01 | S4–S5 | |
-| WP-11 | `context/` | Core ontology of the freight pack, source configurations, context setup | WP-01 | S4 | |
-| WP-12 | `evals/` | Evaluation datasets, harness, promotion gate | WP-02 | S5 | |
-| WP-13 | `demo/` | Demo runner, architecture page, runbook | all | all | |
-| WP-14 | `docs/` | Operations, security, verification, handoff; design brought in line with the build | all | all | |
+| WP-00 | repository root | Workspaces, TypeScript, Biome, Vitest, Makefile, hooks, CI, secret scan | — | all | done |
+| WP-01 | `libs/contracts` | Schemas and types: Workflow Spec, agent configuration, release bundle, signed run context, run events, ledger entry, approval, policy records, API payloads, stage config | WP-00 | S1 | built, not run on AWS |
+| WP-02 | `libs/core` | Expressions, spec validation, compiler to Amazon States Language, business rules, action hash, ledger protocol, approval rules, retry with backoff and jitter, money in minor units, cost | WP-01 | S1–S3 | built, not run on AWS |
+| WP-03 | `libs/policy-kit`, `policies/` | Cedar and Dogwood evaluation and replay; the freight pack: baseline, variants, ceiling set, tests, replay fixtures | WP-01 | S1–S2 | built, not run on AWS |
+| WP-04 | `services/sandbox-tms`, `demo/seed` | Sandbox TMS with a change log and the "commit, then drop the response" switch; OpenAPI definition for the gateway target; seed data | WP-00 | S1, S3 | built, not run on AWS |
+| WP-05 | `infra/` | Stacks: guardrails, cell, pool baseline, tenant slice, sandbox, web hosting; cdk-nag; assertion tests | WP-01 | S1 | built, not run on AWS |
+| WP-06 | `services/interceptor` | Gateway request and response interceptors: run-context check, idempotency ledger, approval tokens, durable limits | WP-02 | S1–S3 | built, not run on AWS |
+| WP-07 | `services/executor` | Step handlers for Step Functions: model step, tool step, rule step, agent step, approval wait, compensation; run events | WP-02 | S1–S3 | built, not run on AWS |
+| WP-08 | `agents/host`, `agents/sops` | Generic Strands agent host for AgentCore Runtime; SOPs for the extractor and the investigator | WP-02 | S1, S4 | built, not run on AWS |
+| WP-09 | `services/control-plane` | Registry with row-level security, sign-in, API, compile and release, deployer, trigger admission, approvals, run projector, drafting, policy path, ontology registry, live run stream | WP-02, WP-03 | S1–S5 | built, not run on AWS |
+| WP-10 | `web/` | The web app: Connect, Understand, Describe, Govern, Run, Learn, approvals inbox | WP-01 | S4–S5 | built, not run on AWS |
+| WP-11 | `context/` | Core ontology of the freight pack, source configurations, context setup | WP-01 | S4 | built, not run on AWS |
+| WP-12 | `evals/` | Evaluation datasets, harness, promotion gate | WP-02 | S5 | built, not run on AWS |
+| WP-13 | `demo/` | Demo runner, architecture page, runbook | all | all | built, not run on AWS |
+| WP-14 | `docs/` | Operations, security, verification, handoff; design brought in line with the build | all | all | done |
 
 ## Order
 

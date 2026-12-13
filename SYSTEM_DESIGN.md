@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Design for review. Nothing in this document is implemented.** |
+| Status | **Approved design; Phase A built, not yet deployed (2026-12-13).** Sections 1–15 are the design as approved. §16 lists where the build differs and why. |
 | Date | 2026-12-12 |
 | Basis | The documentation in `docs/` only. No code, script, log or execution output was read or run. Where the docs point at code, the reference is treated as a statement of intent. |
 | AWS facts | Checked against official AWS documentation on 2026-12-12. Labels: **[V]** read on an AWS page that day · **[K]** prior knowledge, not re-read · **[3P]** third-party source · **`UNVERIFIED`** the AWS pages read do not state it. Every `UNVERIFIED` item has a fallback in §4. |
@@ -2345,3 +2345,47 @@ to cancel another shipment.
 | The demo covers all eight stages with outputs feeding the next | §13.3, §13.4, with three breaks called out |
 | Nothing over-engineered; simplicity choices stated | §6.1, §10.4, §11.3 |
 | No implementation code written; no POC code read | Snippets are illustrative shapes only. The basis is `docs/` |
+
+---
+
+## 16. As built (Phase A, 2026-12-13)
+
+Phase A of §14.2 is built and its local checks pass. **Nothing has been deployed** (`docs/BLOCKED.md`: no AWS
+credentials on the build machine, the account is still on the free plan, Greenlight preview access unconfirmed), so
+every AWS behaviour in this document is still as verified on the pages cited, not as observed. `docs/VERIFICATION.md`
+lists what was checked locally and the AWS behaviours to confirm first.
+
+Where the build differs from the sections above, the build is what runs and this table says why. Each row names the
+decision record in `docs/DECISIONS.md` that holds the alternatives and the condition for revisiting it. Sections 1–15
+are otherwise unchanged and remain the target.
+
+| Area | The design says | As built | Record |
+|---|---|---|---|
+| Scope | The whole roadmap | Phase A only. Billing, the trial placement, automated pool-account creation, the placement service, Amazon Quick and Region failover are not built | D-004, BL-10 |
+| Budget | $100 a month (§13.2) | The same; a budget with alerts is the first stack of every stage | D-002 |
+| Accounts | Cell, pool and sandbox are separate accounts | The `dev` stage puts all three in one account; `demo` may use three | D-008 |
+| Network | Private subnets with VPC endpoints; AgentCore Runtime in VPC mode (§6.8) | Public subnets with public IPs and no NAT gateway; the load balancer is internal, reached from CloudFront through a VPC origin; the runtime uses PUBLIC network mode | D-020, BL-02 |
+| Images | Built by the platform's pipeline | Built in AWS CodeBuild during `make deploy`; no local Docker needed | D-016 |
+| Policy verification | Greenlight verifies the pack (§6.6) | The pack is tested with the official Cedar and Dogwood evaluators and labelled "tested"; nothing is labelled "verified" | D-009, D-019, BL-08 |
+| Custom policies | Per-call rules are "proven" by a symbolic proof (TD-24) | Validated and replayed against the tenant's own recorded calls, labelled "analysed"; the proof job is not built | D-010, D-035, BL-01 |
+| Policy variants | Selected by the owner; prod changes soak in log-only first (§6.6) | A selection applies to test at once and to prod at the next promotion, compiled into that version so the ledger limit and the engine's limit change together; the prod soak is not built | D-023, D-033, BL-20 |
+| Policy sessions | A temporal-policy change invalidates sessions (§6.6) | A run renews its policy session after the gateway's 409, at most five times; durable limits do not depend on the session | D-032 |
+| Untrusted text | Rule of Two (§9.3) | The compiler tracks untrusted text and refuses an agent that reads it while holding a write; every write an agent holds is limited to one call per run at the ledger. Tool results still count as trusted | D-029, BL-21 |
+| Agent Contexts | Created per tenant environment | Created by the deployer through the SDK at run time and removed by `make destroy` | D-011 |
+| Sandbox TMS | A real running system of record | AWS Lambda on Aurora PostgreSQL through the Data API, with a change log and a switch that commits a write and drops its response; a reset voids posted charges instead of deleting them | D-014, D-031 |
+| Fee keys | One fee per container per shipment (§6.4) | The key also counts earlier voided charges, so a voided fee can be posted again | D-030 |
+| Risk classes | Five: read, low, monetary, destructive, external | Six: `write` added for changes to the system of record that are none of the five and are not agent-callable | D-018 |
+| Run contexts | Signed by the platform | Signed by the executor with a KMS key in the cell account, so running executions survive a control-plane outage; the interceptor and agent host hold only the public key | D-018 |
+| Sign-in | Cognito tokens | The API accepts Cognito access tokens only, not ID tokens; the tenant still comes from the registry | D-022 |
+| Weight decisions | The investigator proposes corrected weights | Rules read the system of record's weighbridge reading; corrections are not compensated and run after the fees | D-021 |
+| Model attribution | A tagged application inference profile per tenant (§5.3) | One per tenant environment and model; the pooled executor holds `application-inference-profile/*` in its own account because profile ids are generated | D-034 |
+| Webhooks | Signed deliveries | As designed; the signing secret lives only in Secrets Manager and the registry keeps its name | D-028 |
+| Tracing | AgentCore Observability and OpenTelemetry (§11.1) | ADOT preloaded in the agent host image; CloudWatch Transaction Search enabled by two API calls at deploy | D-024 |
+| Lost responses | Reconciled by the ledger (§6.4) | The state machine retries a pending write after the ledger's in-flight window (135 s); a native write in `UNKNOWN` is resent under its key; a write nobody can settle parks for an operator, who decides retry, continue or abandon | D-025 |
+| Enforcement mode | The owner switches enforcement on (§6.6) | The control plane may switch `LOG_ONLY` and `ENFORCE` through the pool's `deployer` role and reads the mode back; a redeploy can only reset it to `ENFORCE`; drift is shown | D-026 |
+| Cross-account roles | `starter` and `reader` are tenant-scoped (§9.2) | Both refuse a session without their tags; every state machine, execution, object prefix and ledger partition they reach follows the session's tenant (and environment for `starter`) | D-026, D-027 |
+| Audit | Object Lock, hash chain, organization CloudTrail in a log-archive account, SCPs (§9.4) | Object Lock in compliance mode and the hash chain are built; the organization trail and SCPs are not | D-020, BL-15 |
+| Monitoring of enforcement | Must-deny canary every minute; alarm on enforcement changes (§9.5) | Not built | BL-16 |
+| Egress | Allow-list and redaction in the response interceptor (§9.3) | Not built; every outbound write needs a bound approval | BL-17 |
+| Sensitive documents | Lake Formation filtering (§6.7) | Not built; sensitive documents stay out of the graph | BL-18 |
+| Rotation and WAF | Secret rotation; AWS WAF on CloudFront | Off in `dev` and `demo` | BL-03, BL-04 |
