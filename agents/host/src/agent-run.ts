@@ -49,6 +49,7 @@ import {
   type ToolResultContent,
 } from '@strands-agents/sdk';
 import { CONTEXT_TOOL_NAMES } from './adapters/context-mcp.ts';
+import { isPolicySessionInvalidated } from './gateway.ts';
 import type { AgentInvocationError, AgentModelUsage, AgentStopReason, AgentToolCall } from './invocation.ts';
 import { errorName, type Logger } from './logger.ts';
 import { createRetryStrategy, isFallbackError, type ModelRetrySettings, selectModels } from './model.ts';
@@ -65,7 +66,19 @@ import { newDelimiterNonce } from './prompt.ts';
  *   `PolicyDenied` observation, closes the tools, and allows one more model turn without tools so the agent
  *   can report. A second attempt at any tool is refused locally.
  * The final text is checked with `validateAgentOutput`; one corrective re-ask is allowed, then the step fails.
+ *
+ * A gateway 409 (the policy session was invalidated by a change of a temporal policy) ends the session at once:
+ * no further tool or model call, and the result is `stopReason: 'error'` with `policy_session_invalidated`, so
+ * the executor renews the session and invokes the host again. The session's headers cannot change mid-session.
  */
+
+/** What the model would be shown for a call after the policy session ended; the turn ends before it is. */
+const SESSION_ENDED = 'Refused by the platform: the policy session has ended.';
+
+export const POLICY_SESSION_INVALIDATED: AgentInvocationError = {
+  code: 'policy_session_invalidated',
+  message: 'The gateway refused the policy session; the executor renews it.',
+};
 
 export interface AgentRunInput {
   readonly config: AgentConfig;
@@ -109,6 +122,8 @@ class StepGuard {
   repairCalls = 0;
   /** True when the host, not the model, ended the turn: the last message is then not an output. */
   endedByHost = false;
+  /** True once the gateway refused the policy session: nothing more is called, tool or model. */
+  sessionInvalidated = false;
 
   readonly modelUsage: AgentModelUsage[] = [];
   readonly toolCalls: AgentToolCall[] = [];
@@ -156,6 +171,7 @@ class StepGuard {
 
   /** Why the next model call may not be made, or undefined when it may. */
   #modelCallStop(): string | undefined {
+    if (this.sessionInvalidated) return 'policy session invalidated';
     if (this.phase === 'repair' && this.repairCalls >= 1) return 'repair turn used';
     if (this.stop === 'policy_denied' && this.phase === 'main' && this.callsAfterDenial >= 1) {
       return 'report turn used';
@@ -218,6 +234,7 @@ class StepGuard {
   /** The observation that replaces the call when the host refuses it, or undefined when it goes out. */
   #toolRefusal(event: BeforeToolCallEvent): string | undefined {
     const { name } = event.toolUse;
+    if (this.sessionInvalidated) return SESSION_ENDED;
     if (this.phase === 'repair') return TOOL_REFUSALS.inRepair;
     if (this.stop === 'policy_denied') return TOOL_REFUSALS.afterDenial;
     if (this.stop !== undefined) return TOOL_REFUSALS.limitReached;
@@ -267,6 +284,18 @@ class StepGuard {
     }
 
     const toolName = McpToolNameSchema.safeParse(name);
+    if (isPolicySessionInvalidated(event.error)) {
+      // Not called: the engine refused the session before the target. Recorded as refused, for the timeline.
+      this.sessionInvalidated = true;
+      this.run.logger.warn('policy session invalidated; ending the session', { tool: name });
+      event.result = new ToolResultBlock({
+        toolUseId,
+        status: 'error',
+        content: [new TextBlock(SESSION_ENDED)],
+      });
+      if (toolName.success) this.toolCalls.push({ tool: toolName.data, decision: 'denied', latencyMs });
+      return;
+    }
     const decision = checkAfterToolResult({ isError, text });
     if (!decision.proceed) {
       this.stop ??= decision.stop;
@@ -285,6 +314,7 @@ class StepGuard {
 
   #afterTools(event: AfterToolsEvent): void {
     const end =
+      this.sessionInvalidated ||
       this.phase === 'repair' ||
       (this.stop !== undefined && this.stop !== 'policy_denied') ||
       (this.stop === 'policy_denied' && this.callsAfterDenial >= 1);
@@ -397,6 +427,7 @@ export async function runAgent(run: AgentRunInput): Promise<AgentRunOutcome> {
     let result = await agent.invoke(buildInputMessage(run.input, newDelimiterNonce()), {
       cancelSignal: run.signal,
     });
+    if (guard.sessionInvalidated) return outcome('error', { error: POLICY_SESSION_INVALIDATED });
     let verdict = judge(result, guard, run.config);
 
     if (verdict.kind === 'invalid') {
@@ -405,6 +436,7 @@ export async function runAgent(run: AgentRunInput): Promise<AgentRunOutcome> {
       guard.endedByHost = false;
       logger.info('output failed its schema; one repair attempt', { violations: verdict.violations.length });
       result = await agent.invoke(buildRepairMessage(verdict.violations), { cancelSignal: run.signal });
+      if (guard.sessionInvalidated) return outcome('error', { error: POLICY_SESSION_INVALIDATED });
       verdict = judge(result, guard, run.config);
     }
 
@@ -432,6 +464,7 @@ export async function runAgent(run: AgentRunInput): Promise<AgentRunOutcome> {
         return outcome('error', { error: { code: 'deadline_exceeded', message: 'The step was cancelled.' } });
     }
   } catch (error) {
+    if (guard.sessionInvalidated) return outcome('error', { error: POLICY_SESSION_INVALIDATED });
     return outcome('error', { error: classifyRunError(error, run.signal, logger) });
   }
 }

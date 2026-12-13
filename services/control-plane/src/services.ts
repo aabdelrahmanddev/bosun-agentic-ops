@@ -5,6 +5,7 @@ import { ConnectionsService } from './modules/connections/service.ts';
 import { ContextService } from './modules/context/service.ts';
 import { LearnService } from './modules/learn/service.ts';
 import { OntologyService } from './modules/ontology/service.ts';
+import { OperatorRequestsService } from './modules/operator/service.ts';
 import { CustomPolicyService } from './modules/policies/custom.ts';
 import { Pack } from './modules/policies/pack.ts';
 import { PoliciesService } from './modules/policies/service.ts';
@@ -31,6 +32,7 @@ export interface Services {
   readonly runs: RunsService;
   readonly projector: RunProjector;
   readonly approvals: ApprovalsService;
+  readonly operators: OperatorRequestsService;
   readonly learn: LearnService;
   readonly streamTiming: StreamTiming;
 }
@@ -57,6 +59,7 @@ export function createServices(
     runs: new RunsService(deps, relay),
     projector: new RunProjector(deps, log),
     approvals: new ApprovalsService(deps, relay, log),
+    operators: new OperatorRequestsService(deps, relay, log),
     learn: new LearnService(deps, customPolicies),
     streamTiming,
   };

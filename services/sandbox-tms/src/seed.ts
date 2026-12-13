@@ -143,53 +143,77 @@ export interface SeedCounts {
 }
 
 /**
- * Inserts one table's rows in a single statement. The rows travel as one JSON parameter and are unpacked by
- * the database, which keeps a reset to a dozen Data API calls instead of one per row.
+ * Writes one table's seed rows in a single statement: inserted, or, when the row is still there, overwritten
+ * with the seed's values. The rows travel as one JSON parameter and are unpacked by the database, which keeps
+ * a reset to a dozen Data API calls instead of one per row.
  */
-async function insertRows(
+async function upsertRows(
   tx: Queryable,
   dataset: string,
   table: string,
+  key: readonly string[],
   columns: readonly (readonly [name: string, type: string])[],
   rows: readonly Readonly<Record<string, string | number | null>>[],
 ): Promise<void> {
   if (rows.length === 0) return;
   // Table and column names are constants from the callers below; values travel only inside the parameter.
   const names = columns.map(([name]) => name);
+  const updates = names.filter((name) => !key.includes(name)).map((name) => `${name} = EXCLUDED.${name}`);
   await tx.query(
     `INSERT INTO ${table} (dataset, ${names.join(', ')})
      SELECT CAST(:dataset AS text), ${names.map((name) => `r.${name}`).join(', ')}
        FROM jsonb_to_recordset(CAST(:rows AS jsonb))
-         AS r(${columns.map(([name, type]) => `${name} ${type}`).join(', ')})`,
+         AS r(${columns.map(([name, type]) => `${name} ${type}`).join(', ')})
+     ON CONFLICT (dataset, ${key.join(', ')}) DO UPDATE SET ${updates.join(', ')}`,
     { dataset, rows: JSON.stringify(rows) },
   );
 }
 
-/** Tables that hold a dataset's business data, children before parents so that deletes respect foreign keys. */
-const BUSINESS_TABLES = [
-  'container_events',
-  'charges',
-  'exceptions',
-  'containers',
-  'shipments',
-  'consignees',
-  'carriers',
-] as const;
+/**
+ * How each business table is cleared before the seed is written, children before parents so that deletes
+ * respect foreign keys. `charges` is not in the list: a system of record does not delete a posted charge, so
+ * the reset voids the charges callers posted (see admin-reset.ts) and keeps them. A row such a charge depends
+ * on (its container, the container's shipment, the shipment's parties) therefore stays, and the seed then
+ * overwrites it; every other row is deleted and written again. A kept row the seed no longer has stays as it is.
+ */
+const CLEAR_ORDER: readonly (readonly [table: string, keptIf: string | null])[] = [
+  ['container_events', null],
+  ['exceptions', null],
+  [
+    'containers',
+    `EXISTS (SELECT 1 FROM charges k
+              WHERE k.dataset = t.dataset AND k.reference = t.reference AND k.container_no = t.container_no)`,
+  ],
+  [
+    'shipments',
+    'EXISTS (SELECT 1 FROM containers k WHERE k.dataset = t.dataset AND k.reference = t.reference)',
+  ],
+  [
+    'consignees',
+    'EXISTS (SELECT 1 FROM shipments k WHERE k.dataset = t.dataset AND k.consignee_code = t.code)',
+  ],
+  ['carriers', 'EXISTS (SELECT 1 FROM shipments k WHERE k.dataset = t.dataset AND k.carrier_scac = t.scac)'],
+];
 
 /**
- * Replaces the business data of one dataset with the seed. Must run in a transaction. The change log is not
- * touched: it is append-only, and a reset is one more entry in it (written by the caller).
+ * Restores the business data of one dataset to the seed. Must run in a transaction. Charges callers posted are
+ * kept as they are (the caller voids them first); the seed's own charges are restored to the seed. The change
+ * log is not touched: it is append-only, and a reset is one more entry in it (written by the caller).
  */
 export async function loadSeed(tx: Queryable, seed: Seed): Promise<SeedCounts> {
   const dataset = seed.dataset;
-  for (const table of BUSINESS_TABLES) {
-    await tx.query(`DELETE FROM ${table} WHERE dataset = :dataset`, { dataset });
+  for (const [table, keptIf] of CLEAR_ORDER) {
+    await tx.query(
+      `DELETE FROM ${table} t WHERE t.dataset = :dataset${keptIf === null ? '' : ` AND NOT ${keptIf}`}`,
+      { dataset },
+    );
   }
 
-  await insertRows(
+  await upsertRows(
     tx,
     dataset,
     'consignees',
+    ['code'],
     [
       ['code', 'text'],
       ['name', 'text'],
@@ -212,10 +236,11 @@ export async function loadSeed(tx: Queryable, seed: Seed): Promise<SeedCounts> {
     })),
   );
 
-  await insertRows(
+  await upsertRows(
     tx,
     dataset,
     'carriers',
+    ['scac'],
     [
       ['scac', 'text'],
       ['name', 'text'],
@@ -223,10 +248,11 @@ export async function loadSeed(tx: Queryable, seed: Seed): Promise<SeedCounts> {
     seed.carriers,
   );
 
-  await insertRows(
+  await upsertRows(
     tx,
     dataset,
     'shipments',
+    ['reference'],
     [
       ['reference', 'text'],
       ['status', 'text'],
@@ -238,6 +264,9 @@ export async function loadSeed(tx: Queryable, seed: Seed): Promise<SeedCounts> {
       ['voyage', 'text'],
       ['eta', 'date'],
       ['goods_description', 'text'],
+      // No seeded shipment is cancelled; written so that a kept shipment loses a cancellation as well.
+      ['cancel_reason', 'text'],
+      ['cancelled_at', 'timestamptz'],
     ],
     seed.shipments.map((shipment) => ({
       reference: shipment.reference,
@@ -250,16 +279,19 @@ export async function loadSeed(tx: Queryable, seed: Seed): Promise<SeedCounts> {
       voyage: shipment.voyage,
       eta: shipment.eta,
       goods_description: shipment.goodsDescription,
+      cancel_reason: null,
+      cancelled_at: null,
     })),
   );
 
   const containers = seed.shipments.flatMap((shipment) =>
     shipment.containers.map((container) => ({ shipment, container })),
   );
-  await insertRows(
+  await upsertRows(
     tx,
     dataset,
     'containers',
+    ['reference', 'container_no'],
     [
       ['reference', 'text'],
       ['container_no', 'text'],
@@ -291,10 +323,11 @@ export async function loadSeed(tx: Queryable, seed: Seed): Promise<SeedCounts> {
       note: event.note,
     })),
   );
-  await insertRows(
+  await upsertRows(
     tx,
     dataset,
     'container_events',
+    ['event_id'],
     [
       ['event_id', 'text'],
       ['reference', 'text'],
@@ -322,10 +355,12 @@ export async function loadSeed(tx: Queryable, seed: Seed): Promise<SeedCounts> {
       void_reason: charge.voidReason,
     })),
   );
-  await insertRows(
+  // The seed's own charges have fixed ids and are restored to the seed, a void from a rehearsal included.
+  await upsertRows(
     tx,
     dataset,
     'charges',
+    ['charge_id'],
     [
       ['charge_id', 'text'],
       ['reference', 'text'],

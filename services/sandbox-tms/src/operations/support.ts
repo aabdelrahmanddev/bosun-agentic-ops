@@ -26,7 +26,13 @@ export type State = Readonly<Record<string, unknown>>;
 
 /** Every operation name that can appear in the change log. */
 export type ChangeOperation =
-  WriteOperation | 'fault.armed' | 'fault.fired' | 'fault.disarmed' | 'admin.reset';
+  | WriteOperation
+  | 'fault.armed'
+  | 'fault.fired'
+  | 'fault.disarmed'
+  /** A charge voided by a reset, not by a caller: no caller reference, the admin client as the actor. */
+  | 'charge.voided'
+  | 'admin.reset';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Change log

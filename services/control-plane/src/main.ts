@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { setTimeout as sleepFor } from 'node:timers/promises';
 import { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime';
 import { KMSClient } from '@aws-sdk/client-kms';
+import { SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
 import { SQSClient } from '@aws-sdk/client-sqs';
 import { cellIssuer } from '@bosun/contracts';
 import { createRemoteJWKSet } from 'jose';
@@ -14,12 +15,14 @@ import { S3TenantObjects } from './adapters/aws/s3.ts';
 import { PoolSessions } from './adapters/aws/sessions.ts';
 import { StepFunctionsAdmin, StepFunctionsExecutions } from './adapters/aws/sfn.ts';
 import { SqsConsumer } from './adapters/aws/sqs.ts';
+import { SecretsManagerWebhookSecrets } from './adapters/aws/webhook-secrets.ts';
 import { buildApp } from './app.ts';
 import { loadConfig } from './config.ts';
 import { openRegistry } from './db/connect.ts';
 import type { Deps } from './deps.ts';
 import { joseVerifier } from './http/auth.ts';
 import { consumeQueue, every } from './workers/loops.ts';
+import { requestQueueHandler } from './workers/request-queue.ts';
 
 /**
  * The service's entry point (`dist/server.mjs`). Order matters for the first deploy: the server listens first, so
@@ -71,6 +74,12 @@ const deps: Deps = {
     objects: new S3TenantObjects(target, sessions),
     context: new AwsContextGraph(target, sessions),
     evaluations: unavailableEvaluations,
+    // The cell account, with the service's own role: webhook secrets live where the service runs (D-028).
+    webhookSecrets: new SecretsManagerWebhookSecrets(
+      env.BOSUN_STAGE,
+      new SecretsManagerClient({ region: env.AWS_REGION }),
+      clock,
+    ),
     approvalSigner: new KmsSigner(kms, env.APPROVAL_KEY_ARN),
     manifestSigner: new KmsSigner(kms, env.MANIFEST_KEY_ARN),
   },
@@ -125,7 +134,8 @@ const loops = [
   consumeQueue(
     'approval-requests',
     new SqsConsumer(sqs, env.APPROVAL_REQUEST_QUEUE_URL),
-    (message) => services.approvals.intake(message),
+    // Approval requests and operator requests share the queue; `kind` tells them apart.
+    requestQueueHandler({ approvals: services.approvals, operators: services.operators }),
     log,
     workers.signal,
   ),

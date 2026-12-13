@@ -318,7 +318,7 @@ export class CustomPolicyService {
         completedAt: now().toISOString(),
       });
       if (ceiling.within && holds.within) {
-        const replay = await this.#policies.replaySessions(tenantId, 'test');
+        const replay = await this.#policies.replaySessions(tenantId, 'test', signal);
         const changes = replay.sessions.flatMap((session) =>
           replayDiff(
             toSessionCalls(session, gatewayArn),
@@ -332,7 +332,12 @@ export class CustomPolicyService {
             change: change.change,
           })),
         );
-        replayReport = { synthetic: replay.synthetic, sessionsReplayed: replay.sessions.length, changes };
+        replayReport = {
+          synthetic: replay.synthetic,
+          source: replay.source,
+          sessionsReplayed: replay.sessions.length,
+          changes,
+        };
       }
     }
     const passed = !blockedByValidation && boundedCheck?.withinCeiling === true && boundedCheck.hasProperty;

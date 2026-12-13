@@ -5,13 +5,19 @@ import {
   type S3Client,
   S3ServiceException,
 } from '@aws-sdk/client-s3';
-import { type Environment, payloadObjectPrefix, type TenantId } from '@bosun/contracts';
+import {
+  type Environment,
+  payloadObjectPrefix,
+  recordedCallAnswerKey,
+  recordedCallKey,
+  type TenantId,
+} from '@bosun/contracts';
 import { sha256Hex } from '@bosun/core';
 import type { ObjectAccess } from '../ports.ts';
 
 /**
- * Tool results and decision records in the data bucket, under the run's payload prefix of this tenant
- * environment (`<tenant>/<environment>/payloads/<run>/`), which is all the tenant session may write.
+ * Tool results, decision records and recorded calls in the data bucket, under the run's payload prefix of this
+ * tenant environment (`<tenant>/<environment>/payloads/<run>/`), which is all the tenant session may write.
  *
  * Writes are create-only (`If-None-Match: *`), so a retried interceptor cannot replace what an earlier
  * invocation stored, and the bucket's Object Lock keeps it. A result's key is the SHA-256 of its bytes: the
@@ -83,6 +89,23 @@ export function s3Objects(options: S3ObjectsOptions): ObjectAccess {
     async putDecision(record) {
       const key = `${payloadObjectPrefix(record.tenantId, record.environment, record.runId)}decisions/${record.decisionId}.json`;
       await putOnce(key, JSON.stringify(record));
+    },
+
+    async putCall(record) {
+      if (record.tenantId !== options.tenantId || record.environment !== options.environment) {
+        throw new Error('A call record of another tenant environment cannot be written here.');
+      }
+      await putOnce(
+        recordedCallKey(options.tenantId, options.environment, record.runId, record.requestTag),
+        JSON.stringify(record),
+      );
+    },
+
+    async putCallAnswer(record) {
+      await putOnce(
+        recordedCallAnswerKey(options.tenantId, options.environment, record.runId, record.requestTag),
+        JSON.stringify(record),
+      );
     },
   };
 }

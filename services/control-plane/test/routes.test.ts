@@ -286,6 +286,8 @@ describe('govern', () => {
     expect(variant).toBeDefined();
     state.variantId = variant?.variantId ?? '';
     state.variantTool = variant?.tool ?? '';
+    // No verification report exists yet (Greenlight has not run): the replay report is what the person saw.
+    const shown = variant?.replayReportRef ?? '';
     const report = allRoutes.getVariantReport.response.parse(
       await call('sam', 'getVariantReport', { params: { variantId: state.variantId } }),
     );
@@ -294,7 +296,7 @@ describe('govern', () => {
       body: {
         tool: state.variantTool,
         variantId: state.variantId,
-        reportShownRef: `report:${state.variantId}`,
+        reportShownRef: shown,
       },
     });
     expect(h.ports.policyAdmin.names('hanse', 'test')).toContain(state.variantId);
@@ -366,6 +368,44 @@ describe('run', () => {
     );
     expect(runs.runs.map((run) => run.runId)).toContain(state.runId);
     await call('dev', 'getRun', { params: { runId: state.runId } });
+  });
+
+  it('listOperatorRequests, getOperatorRequest, decideOperatorRequest', async () => {
+    const taken = await h.services.operators.intake(
+      queueMessage({
+        kind: 'operator',
+        tenantId: 'hanse',
+        environment: 'test',
+        runId: state.runId,
+        stepId: 'post-fees',
+        reason: 'outcome_unknown',
+        tool: 'tms___postCharge',
+        ledgerState: 'RESERVED',
+        requestedAt: h.clock.now().toISOString(),
+        taskToken: 'operator-task-token',
+      }),
+    );
+    expect(taken).toBe(true);
+    const listed = allRoutes.listOperatorRequests.response.parse(
+      await call('carla', 'listOperatorRequests', { query: { state: 'open', runId: state.runId } }),
+    );
+    const requestId = listed.requests[0]?.requestId ?? '';
+    expect(listed.requests.map((parked) => parked.runId)).toEqual([state.runId]);
+    const detail = allRoutes.getOperatorRequest.response.parse(
+      await call('carla', 'getOperatorRequest', { params: { requestId } }),
+    );
+    expect(detail.canDecide).toBe(true);
+    const decided = allRoutes.decideOperatorRequest.response.parse(
+      await call('carla', 'decideOperatorRequest', {
+        params: { requestId },
+        body: { decision: 'retry', reason: 'The TMS has no such charge; post it again.' },
+      }),
+    );
+    expect(decided.request.state).toBe('decided');
+    expect(h.ports.executions.taskResults.at(-1)).toMatchObject({
+      taskToken: 'operator-task-token',
+      result: { success: { decision: 'retry' } },
+    });
   });
 
   it('projects run events: listRunEvents, getRunTrace, getRunCost, verifyRunAudit, listDecisions', async () => {
@@ -584,6 +624,13 @@ describe('invalid requests', () => {
     ['getApprovalEvidence', { params: { approvalId: 'apr_1' } }],
     ['decideApproval', { params: { approvalId: newId('apr', new Date()) }, body: { verdict: 'reject' } }],
     ['decideImprovement', { params: { proposalId: 'imp' }, body: { verdict: 'perhaps' } }],
+    ['listOperatorRequests', { query: { state: 'waiting' } }],
+    ['listOperatorRequests', { query: { runId: 'not-a-run' } }],
+    ['getOperatorRequest', { params: { requestId: 'opr_1' } }],
+    [
+      'decideOperatorRequest',
+      { params: { requestId: newId('opr', new Date()) }, body: { decision: 'retry', reason: '  ' } },
+    ],
   ];
 
   it.each(cases)('%s answers 400 with the error body', async (name, input) => {

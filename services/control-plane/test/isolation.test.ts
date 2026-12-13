@@ -2,6 +2,7 @@ import { type AnyRouteName, allRoutes, TenantIdSchema } from '@bosun/contracts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { type CallInput, errorCode, ok, request } from './support/api.ts';
+import { queueMessage } from './support/events.ts';
 import { createHarness, type Harness } from './support/harness.ts';
 import {
   completedRunEvents,
@@ -18,7 +19,14 @@ import {
  */
 
 let h: Harness;
-const ids = { runId: '', approvalId: '', connectionId: '', policyId: '', pipelineId: '' };
+const ids = {
+  runId: '',
+  approvalId: '',
+  connectionId: '',
+  policyId: '',
+  pipelineId: '',
+  operatorRequestId: '',
+};
 
 beforeAll(async () => {
   h = await createHarness();
@@ -32,6 +40,23 @@ beforeAll(async () => {
   ids.connectionId = connections.connections[0]?.connectionId ?? '';
   const policies = allRoutes.listPolicies.response.parse(await ok(h, 'anna', 'listPolicies'));
   ids.policyId = policies.policies[0]?.policyId ?? '';
+  const parked = await h.services.operators.intake(
+    queueMessage({
+      kind: 'operator',
+      tenantId: 'hanse',
+      environment: 'test',
+      runId: ids.runId,
+      stepId: 'post-fees',
+      reason: 'outcome_unknown',
+      requestedAt: h.clock.now().toISOString(),
+      taskToken: 'hanse-operator-token',
+    }),
+  );
+  expect(parked).toBe(true);
+  const requests = allRoutes.listOperatorRequests.response.parse(
+    await ok(h, 'carla', 'listOperatorRequests'),
+  );
+  ids.operatorRequestId = requests.requests[0]?.requestId ?? '';
 }, 120_000);
 
 afterAll(async () => {
@@ -66,6 +91,11 @@ describe('through the API', () => {
     ],
     ['reviewOntologyElement', { body: { iri: 'hf:CustomerTier', verdict: 'reject' } }],
     ['promoteOntologyVersion', { params: { version: 11 } }],
+    ['getOperatorRequest', { params: { requestId: ids.operatorRequestId } }],
+    [
+      'decideOperatorRequest',
+      { params: { requestId: ids.operatorRequestId }, body: { decision: 'abandon', reason: 'Not mine.' } },
+    ],
   ];
 
   it('answers 404 for every Hanse resource asked for by Northwind', async () => {
@@ -95,6 +125,8 @@ describe('through the API', () => {
     expect(policies.policies.every((policy) => policy.tenantId === 'northwind')).toBe(true);
     const connections = allRoutes.listConnections.response.parse(await ok(h, 'nora', 'listConnections'));
     expect(connections.connections.every((connection) => connection.tenantId === 'northwind')).toBe(true);
+    const parked = allRoutes.listOperatorRequests.response.parse(await ok(h, 'nora', 'listOperatorRequests'));
+    expect(parked.requests).toEqual([]);
   });
 
   it('left the Hanse run and approval untouched', async () => {
@@ -106,6 +138,13 @@ describe('through the API', () => {
       await ok(h, 'carla', 'getApproval', { params: { approvalId: ids.approvalId } }),
     );
     expect(approval.approval.state).toBe('pending');
+    const parked = allRoutes.getOperatorRequest.response.parse(
+      await ok(h, 'carla', 'getOperatorRequest', { params: { requestId: ids.operatorRequestId } }),
+    );
+    expect(parked.request.state).toBe('open');
+    expect(h.ports.executions.taskResults.map((result) => result.taskToken)).not.toContain(
+      'hanse-operator-token',
+    );
   });
 });
 

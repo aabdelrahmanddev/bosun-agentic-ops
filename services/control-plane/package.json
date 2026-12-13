@@ -32,8 +32,9 @@
     "@aws-sdk/client-bedrock-runtime": "^3.1189.0",
     "@aws-sdk/client-bedrock-agentcore-control": "^3.1189.0",
     "@aws-sdk/client-context": "^3.1189.0",
-    "@aws-sdk/client-cloudwatch-logs": "^3.1189.0",
-    "@aws-sdk/client-secrets-manager": "^3.1189.0"
+    "@aws-sdk/client-secrets-manager": "^3.1189.0",
+    "@aws-sdk/client-ssm": "^3.1189.0",
+    "@bosun/policies": "*"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.3",

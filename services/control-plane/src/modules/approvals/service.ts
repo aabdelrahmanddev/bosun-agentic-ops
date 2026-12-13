@@ -32,7 +32,7 @@ import type { Deps } from '../../deps.ts';
 import type { AuthContext } from '../../http/auth.ts';
 import { recordAudit } from '../../lib/audit.ts';
 import type { QueueMessage } from '../../ports/aws.ts';
-import { conflict, notFound } from '../common.ts';
+import { conflict, notFound, safeJson } from '../common.ts';
 import { enqueue, type OutboxRelay } from '../runs/outbox.ts';
 
 const ApprovalRow = z.object({ record: ApprovalRequestSchema });
@@ -390,13 +390,5 @@ export class ApprovalsService {
       );
     });
     if (outboxId !== undefined) await this.#relay.dispatch(tenantId, outboxId, signal);
-  }
-}
-
-function safeJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
   }
 }

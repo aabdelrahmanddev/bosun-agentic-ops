@@ -21,6 +21,15 @@ export function invalid(message: string, details?: JsonObject): PlatformError {
   return new PlatformError('validation', message, details === undefined ? {} : { details });
 }
 
+/** A queue message body as JSON, or undefined when it is not JSON (the message is then malformed, not an error). */
+export function safeJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
 /** The environments the tenant has, test first. */
 export async function environmentsOf(sql: Sql): Promise<Environment[]> {
   const rows = await sql.many(

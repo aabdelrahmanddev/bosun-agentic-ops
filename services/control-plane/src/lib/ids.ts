@@ -22,7 +22,7 @@ export function ulid(now: Date): string {
 }
 
 export type IdPrefix =
-  'run' | 'apr' | 'pol' | 'con' | 'hk' | 'cpp' | 'imp' | 'evl' | 'obx' | 'aud' | 'prm' | 'mdl';
+  'run' | 'apr' | 'opr' | 'pol' | 'con' | 'hk' | 'cpp' | 'imp' | 'evl' | 'obx' | 'aud' | 'prm' | 'mdl';
 
 export function newId(prefix: IdPrefix, now: Date): string {
   return `${prefix}_${ulid(now)}`;

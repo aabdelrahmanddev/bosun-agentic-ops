@@ -12,16 +12,23 @@ import {
   RunContextClaimsSchema,
 } from '@bosun/contracts';
 import { type Clock, hashJson, type Signer, signRunContext } from '@bosun/core';
+import type { FetchLike } from '@modelcontextprotocol/client';
 import type { Model } from '@strands-agents/sdk';
 import type { ContextGraph } from '../../src/adapters/context-mcp.ts';
 import { createBundleStore } from '../../src/bundle-store.ts';
 import { type HostConfig, loadHostConfig } from '../../src/config.ts';
-import { type HostDeps, handleInvocation, type InvocationResponse } from '../../src/handler.ts';
+import {
+  type HostDeps,
+  handleInvocation,
+  type InvocationResponse,
+  type ModelTarget,
+} from '../../src/handler.ts';
 import {
   type AgentInvocation,
   AgentInvocationSchema,
   type HostInvocationResult,
 } from '../../src/invocation.ts';
+import type { LaneTokenProvider } from '../../src/lane-token.ts';
 import { createLogger } from '../../src/logger.ts';
 import { createPublicKeyVerifier } from '../../src/run-context.ts';
 import { createFakeMcpServer, type FakeMcpServer, type FakeTool, type ToolCallResult } from './fake-mcp.ts';
@@ -35,6 +42,11 @@ export const STEP_ID = 'investigate';
 export const AGENT_REF = 'investigator@1';
 export const PRIMARY_MODEL = 'eu.test.primary-model-v1';
 export const FALLBACK_MODEL = 'eu.test.fallback-model-v1';
+/** The tenant environment's application inference profiles of the two models (`MODEL_PROFILES`). */
+export const PRIMARY_PROFILE =
+  'arn:aws:bedrock:eu-central-1:123456789012:application-inference-profile/primaryhanse';
+export const FALLBACK_PROFILE =
+  'arn:aws:bedrock:eu-central-1:123456789012:application-inference-profile/fallbackhanse';
 
 function keyPair(): { privateKey: KeyObject; publicKeyBase64: string } {
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
@@ -171,6 +183,13 @@ export interface TestHostOptions {
   readonly signedTools?: readonly string[];
   readonly contextGraph?: ContextGraph;
   readonly agentContextArn?: string;
+  /** The lane token provider; a fixed token when absent. Every request is still recorded. */
+  readonly laneTokens?: LaneTokenProvider;
+  /** The fetch of the gateway's MCP transport; the fake gateway's when absent. */
+  readonly gatewayFetch?: FetchLike;
+  readonly maxInvocationMs?: number;
+  /** The `MODEL_PROFILES` map; both models' profiles when absent. */
+  readonly modelProfiles?: Readonly<Record<string, string>>;
 }
 
 export interface TestHost {
@@ -181,6 +200,10 @@ export interface TestHost {
   readonly primary: ScriptedModel;
   readonly fallback: ScriptedModel;
   readonly counters: { bundleReads: number; modelsCreated: number; laneTokens: number };
+  /** Every model the host built, with the profile it is called through, in order. */
+  readonly modelTargets: ModelTarget[];
+  /** The `validUntilMs` of every lane token request, in order. */
+  readonly laneTokenRequests: number[];
   readonly logLines: string[];
   /** A run context signed with the cell key, with any claim overridden. */
   runContext(
@@ -214,13 +237,18 @@ export const HOST_ENV: Record<string, string> = {
   DATA_BUCKET: 'bosun-dev-data-123456789012-eu-central-1',
   TOKEN_ISSUER: ISSUER,
   RUN_CONTEXT_PUBLIC_KEY: CELL_KEY.publicKeyBase64,
+  MODEL_PROFILES: JSON.stringify({ [PRIMARY_MODEL]: PRIMARY_PROFILE, [FALLBACK_MODEL]: FALLBACK_PROFILE }),
 };
 
 export function createTestHost(options: TestHostOptions = {}): TestHost {
   const agent = options.agent ?? agentConfig();
   const bundle = buildBundle(agent);
   const clock = new TestClock();
-  const config: HostConfig = loadHostConfig(HOST_ENV);
+  const config: HostConfig = loadHostConfig(
+    options.modelProfiles === undefined
+      ? HOST_ENV
+      : { ...HOST_ENV, MODEL_PROFILES: JSON.stringify(options.modelProfiles) },
+  );
   const gateway = createFakeMcpServer(options.gatewayTools ?? GATEWAY_TOOLS, options.toolHandler);
   const primary = new ScriptedModel(
     PRIMARY_MODEL,
@@ -228,7 +256,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   );
   const fallback = new ScriptedModel(FALLBACK_MODEL, options.fallback ?? []);
   const counters = { bundleReads: 0, modelsCreated: 0, laneTokens: 0 };
+  const laneTokenRequests: number[] = [];
   const logLines: string[] = [];
+  const modelTargets: ModelTarget[] = [];
   const objects = new Map([[`${TENANT}/bundles/${bundle.bundleHash}.json`, JSON.stringify(bundle)]]);
 
   const deps: HostDeps = {
@@ -245,22 +275,27 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       return text;
     }),
     laneTokens: {
-      token: async () => {
+      token: async (signal, validUntilMs) => {
         counters.laneTokens += 1;
-        return 'lane-token-for-tests';
+        laneTokenRequests.push(validUntilMs);
+        return options.laneTokens === undefined
+          ? 'lane-token-for-tests'
+          : options.laneTokens.token(signal, validUntilMs);
       },
     },
-    gatewayFetch: gateway.fetch,
-    createModel: (modelId): Model => {
+    gatewayFetch: options.gatewayFetch ?? gateway.fetch,
+    // The scripted model is picked by the profile the host asked for: a call through any other profile fails.
+    createModel: (target): Model => {
       counters.modelsCreated += 1;
-      if (modelId === PRIMARY_MODEL) return primary;
-      if (modelId === FALLBACK_MODEL) return fallback;
-      throw new Error(`no scripted model for ${modelId}`);
+      modelTargets.push(target);
+      if (target.profileArn === PRIMARY_PROFILE) return primary;
+      if (target.profileArn === FALLBACK_PROFILE) return fallback;
+      throw new Error(`no scripted model behind ${target.profileArn}`);
     },
     contextGraph: options.contextGraph,
     agentContextArn: async () => options.agentContextArn,
     modelRetry: { maxAttempts: 2, baseMs: 1, maxMs: 2 },
-    maxInvocationMs: 60_000,
+    maxInvocationMs: options.maxInvocationMs ?? 60_000,
   };
 
   const host: TestHost = {
@@ -271,6 +306,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     primary,
     fallback,
     counters,
+    modelTargets,
+    laneTokenRequests,
     logLines,
     runContext: (overrides = {}, signer = signerFor(CELL_KEY.privateKey)) =>
       signRunContext(

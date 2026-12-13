@@ -1,4 +1,10 @@
-import type { LedgerEntry, PolicyDecisionRecord, RunId } from '@bosun/contracts';
+import type {
+  LedgerEntry,
+  PolicyDecisionRecord,
+  RecordedCallAnswer,
+  RecordedCallObject,
+  RunId,
+} from '@bosun/contracts';
 import type { Clock, LedgerKey, LedgerStore, NonceStore, Sleep, Verifier } from '@bosun/core';
 import type { CallDeps } from './call.ts';
 import type { Logger } from './logger.ts';
@@ -28,7 +34,14 @@ export interface ObjectAccess {
   getResult(ref: string): Promise<string | undefined>;
   /** Writes a decision record, create-only; a repeated write of the same record is a no-op. */
   putDecision(record: PolicyDecisionRecord): Promise<void>;
+  /** Records a call for replay (`recordedCallKey`), create-only; a second write of the same request is a no-op. */
+  putCall(record: RecordedCallObject): Promise<void>;
+  /** Records the gateway's answer to a call (`recordedCallAnswerKey`), create-only. */
+  putCallAnswer(record: RecordedCallAnswer): Promise<void>;
 }
+
+/** Milliseconds left before the invocation's deadline; `runIntercepted` measures it. */
+export type TimeLeft = () => number;
 
 export interface InterceptorDeps extends CallDeps {
   readonly approvalVerifier: Verifier;

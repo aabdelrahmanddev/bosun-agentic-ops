@@ -1,4 +1,12 @@
-import type { DurableCounter, LedgerEntry, LedgerState, PolicyDecisionRecord, RunId } from '@bosun/contracts';
+import type {
+  DurableCounter,
+  LedgerEntry,
+  LedgerState,
+  PolicyDecisionRecord,
+  RecordedCallAnswer,
+  RecordedCallObject,
+  RunId,
+} from '@bosun/contracts';
 import { type Clock, type CounterRef, type CounterReservation, type LedgerKey, sha256Hex } from '@bosun/core';
 import type { LedgerAccess, ObjectAccess } from '../../src/ports.ts';
 
@@ -147,7 +155,12 @@ export class MemoryLedger {
 export class MemoryObjects {
   readonly objects = new Map<string, string>();
   readonly decisions: PolicyDecisionRecord[] = [];
+  /** Recorded calls and answers by object key, create-only as in S3. */
+  readonly calls = new Map<string, RecordedCallObject>();
+  readonly answers = new Map<string, RecordedCallAnswer>();
   fault: Fault = 'none';
+  /** A fault of the recordings only: `hang` never answers and ignores the abort signal. */
+  recordingFault: Fault = 'none';
 
   access(tenantPrefix: (runId: RunId) => string): ObjectAccess {
     return {
@@ -165,6 +178,21 @@ export class MemoryObjects {
         if (this.decisions.some((existing) => existing.decisionId === record.decisionId)) return;
         this.decisions.push(record);
       },
+      putCall: async (record) => {
+        await this.#recordingFault();
+        const key = `${tenantPrefix(record.runId)}calls/${record.requestTag}.json`;
+        if (!this.calls.has(key)) this.calls.set(key, record);
+      },
+      putCallAnswer: async (record) => {
+        await this.#recordingFault();
+        const key = `${tenantPrefix(record.runId)}calls/${record.requestTag}.answer.json`;
+        if (!this.answers.has(key)) this.answers.set(key, record);
+      },
     };
+  }
+
+  async #recordingFault(): Promise<void> {
+    if (this.recordingFault === 'error') throw new Error('SlowDown');
+    if (this.recordingFault === 'hang') await new Promise<never>(() => undefined);
   }
 }

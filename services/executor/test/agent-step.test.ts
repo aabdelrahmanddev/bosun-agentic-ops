@@ -19,6 +19,7 @@ import {
   type ExecutorHarness,
   executorHarness,
   failure,
+  MODEL_PROFILES,
   PLANTED,
   portOf,
   signal,
@@ -136,6 +137,72 @@ describe('agent step, one structured model call', () => {
     await runTask(x.deps, stepTask(x, 'extract'), signal());
     // 1200 input tokens at 1 USD and 80 output tokens at 5 USD per million.
     expect(x.steps.cost).toEqual({ spentMicroUsd: 1600, reservedMicroUsd: 0 });
+  });
+
+  it("calls Bedrock through the tenant environment's profile of the model, and prices and records the model", async () => {
+    const model = new StubModel([{ output: EXTRACTED }]);
+    const x = executorHarness({ model });
+    await runTask(x.deps, stepTask(x, 'extract'), signal());
+    const [request] = model.requests;
+    expect(request?.modelId).toBe('model-small');
+    expect(request?.profileArn).toBe(MODEL_PROFILES['model-small']);
+    if (request === undefined) throw new Error('the model was not called');
+    expect(converseInput(request).modelId).toBe(MODEL_PROFILES['model-small']);
+    // Priced from the model's row of the table, and the timeline names the model, not the profile.
+    expect(x.steps.cost.spentMicroUsd).toBe(1600);
+    const called = x.events.filter((event) => event.type === 'model.called');
+    expect(called.map((event) => (event.type === 'model.called' ? event.modelId : undefined))).toEqual([
+      'model-small',
+    ]);
+  });
+
+  it.each([
+    ['has no profile for the model', JSON.stringify({ 'model-large': MODEL_PROFILES['model-large'] })],
+    ['is not a profile map', 'not json'],
+    [
+      'names something other than an application inference profile',
+      JSON.stringify({ 'model-small': 'arn:aws:bedrock:eu-central-1::foundation-model/model-small' }),
+    ],
+  ])(
+    'makes no model call when the model-profiles parameter %s: a deployment fault fails the step',
+    async (_case, profiles) => {
+      const model = new StubModel([{ output: EXTRACTED }]);
+      const x = executorHarness({ model, modelProfiles: profiles });
+      const error = await failure(runTask(x.deps, stepTask(x, 'extract'), signal()));
+      expect(error.name).toBe(STEP_ERRORS.fatal);
+      expect(model.requests).toHaveLength(0);
+      expect(x.steps.cost).toEqual({ spentMicroUsd: 0, reservedMicroUsd: 0 });
+      expect(x.events.some((event) => event.type === 'model.called')).toBe(false);
+    },
+  );
+
+  it("falls back through the fallback model's own profile, and prices and records the fallback model", async () => {
+    const model = new StubModel([{ fail: 'unavailable' }, { fail: 'unavailable' }, { output: EXTRACTED }]);
+    const x = executorHarness({ model, fallbackEvaluatedRoles: ['extract'] });
+    expect(extractor(x).fallbackModelId).toBe('model-large');
+    expect(portOf(await runTask(x.deps, stepTask(x, 'extract'), signal()))).toBe(DEFAULT_PORT);
+    expect(model.requests.map((request) => [request.modelId, request.profileArn])).toEqual([
+      ['model-small', MODEL_PROFILES['model-small']],
+      ['model-small', MODEL_PROFILES['model-small']],
+      ['model-large', MODEL_PROFILES['model-large']],
+    ]);
+    // 1200 input tokens at 3 USD and 80 output tokens at 15 USD per million: the fallback model's prices.
+    expect(x.steps.cost).toEqual({ spentMicroUsd: 4800, reservedMicroUsd: 0 });
+    const called = x.events.flatMap((event) => (event.type === 'model.called' ? [event] : []));
+    expect(called.map((event) => [event.modelId, event.fallback])).toEqual([['model-large', true]]);
+  });
+
+  it('makes no model call when the fallback model has no profile, even while the primary is up', async () => {
+    const model = new StubModel([{ output: EXTRACTED }]);
+    const x = executorHarness({
+      model,
+      fallbackEvaluatedRoles: ['extract'],
+      modelProfiles: JSON.stringify({ 'model-small': MODEL_PROFILES['model-small'] }),
+    });
+    const error = await failure(runTask(x.deps, stepTask(x, 'extract'), signal()));
+    expect(error.name).toBe(STEP_ERRORS.fatal);
+    expect(model.requests).toHaveLength(0);
+    expect(x.steps.cost).toEqual({ spentMicroUsd: 0, reservedMicroUsd: 0 });
   });
 });
 

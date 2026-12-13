@@ -21,13 +21,49 @@ const TokenResponseSchema = z.object({
 });
 
 export interface LaneTokenProvider {
-  /** A token valid for at least `REFRESH_MARGIN_SECONDS` more. */
-  token(signal: AbortSignal): Promise<string>;
+  /**
+   * A token that stays valid until at least `validUntilMs` (epoch milliseconds: the end of the session that will
+   * carry it) plus `EXPIRY_MARGIN_SECONDS`. The gateway session fixes its headers when it opens, so the token
+   * must outlive the whole session, not just the open. Throws `LaneTokenLifetimeError` when even a fresh token
+   * would expire before then.
+   */
+  token(signal: AbortSignal, validUntilMs: number): Promise<string>;
 }
 
-/** Refresh this long before expiry, so a token never expires in the middle of a step's tool calls. */
-export const REFRESH_MARGIN_SECONDS = 120;
+/**
+ * How long a token must stay valid past the end of its session: clock skew between the host and the gateway's
+ * token check, and a call already in flight when the session ends. The session's own length is asked for
+ * explicitly by the caller, so this margin does not have to cover it.
+ */
+export const EXPIRY_MARGIN_SECONDS = 60;
 const CALL_TIMEOUT_MS = 5_000;
+
+/**
+ * A fresh lane token would expire before the session that needs it ends. This is a configuration fault (the lane
+ * client's access token validity is shorter than the step), not an outage: a retry gets the same lifetime, so
+ * the session is not started rather than started to break at its first call after expiry.
+ */
+export class LaneTokenLifetimeError extends PlatformError {
+  readonly lifetimeSeconds: number;
+  readonly neededSeconds: number;
+
+  constructor(lifetimeSeconds: number, neededSeconds: number) {
+    super(
+      'internal',
+      `A lane token is valid for ${lifetimeSeconds} s; this session needs ${neededSeconds} s.`,
+      { details: { lifetimeSeconds, neededSeconds } },
+    );
+    this.name = 'LaneTokenLifetimeError';
+    this.lifetimeSeconds = lifetimeSeconds;
+    this.neededSeconds = neededSeconds;
+  }
+}
+
+interface IssuedToken {
+  readonly token: string;
+  /** Epoch ms, measured from before the request was sent, so it is never later than the real expiry. */
+  readonly expiresAt: number;
+}
 
 export interface LaneTokenDeps {
   readonly tokenEndpoint: string;
@@ -40,9 +76,9 @@ export interface LaneTokenDeps {
 }
 
 export function createLaneTokenProvider(deps: LaneTokenDeps): LaneTokenProvider {
-  let cached: { token: string; refreshAt: number } | undefined;
+  let cached: IssuedToken | undefined;
   // One refresh at a time: concurrent invocations share the request instead of each asking for a token.
-  let inflight: Promise<string> | undefined;
+  let inflight: Promise<IssuedToken> | undefined;
 
   const credentials = async (signal: AbortSignal): Promise<LaneClientCredentials> => {
     const parsed = LaneClientSecretSchema.safeParse(safeJson(await deps.readSecret(signal)));
@@ -50,8 +86,10 @@ export function createLaneTokenProvider(deps: LaneTokenDeps): LaneTokenProvider 
     return parsed.data;
   };
 
-  const fetchToken = async (signal: AbortSignal): Promise<string> => {
+  const fetchToken = async (signal: AbortSignal): Promise<IssuedToken> => {
     const client = await credentials(signal);
+    // The token's expiry is counted from before the first request: the issuer's clock started it later than this.
+    const requestedAt = deps.clock.now().getTime();
     const response = await retryWithBackoff(
       (_attempt, retrySignal) =>
         withTimeout(
@@ -97,21 +135,28 @@ export function createLaneTokenProvider(deps: LaneTokenDeps): LaneTokenProvider 
     );
     const parsed = TokenResponseSchema.safeParse(response);
     if (!parsed.success) throw new PlatformError('internal', 'The lane token response is not well-formed.');
-    const now = deps.clock.now().getTime();
-    cached = {
-      token: parsed.data.access_token,
-      refreshAt: now + Math.max(0, parsed.data.expires_in - REFRESH_MARGIN_SECONDS) * 1000,
-    };
-    return parsed.data.access_token;
+    cached = { token: parsed.data.access_token, expiresAt: requestedAt + parsed.data.expires_in * 1000 };
+    return cached;
   };
 
   return {
-    async token(signal) {
-      if (cached !== undefined && deps.clock.now().getTime() < cached.refreshAt) return cached.token;
+    async token(signal, validUntilMs) {
+      if (!Number.isFinite(validUntilMs)) {
+        throw new PlatformError('internal', 'A lane token was asked for without a valid session end.');
+      }
+      const neededUntil = validUntilMs + EXPIRY_MARGIN_SECONDS * 1000;
+      if (cached !== undefined && cached.expiresAt >= neededUntil) return cached.token;
+      // The cached token would expire during the session (or there is none): a fresh one is asked for.
       inflight ??= fetchToken(signal).finally(() => {
         inflight = undefined;
       });
-      return inflight;
+      const fresh = await inflight;
+      if (fresh.expiresAt >= neededUntil) return fresh.token;
+      const now = deps.clock.now().getTime();
+      throw new LaneTokenLifetimeError(
+        Math.floor((fresh.expiresAt - now) / 1000),
+        Math.ceil((neededUntil - now) / 1000),
+      );
     },
   };
 }

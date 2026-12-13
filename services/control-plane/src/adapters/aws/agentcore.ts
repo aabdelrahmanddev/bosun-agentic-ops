@@ -12,6 +12,7 @@ import {
 import { GetSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
 import { GetParameterCommand, SSMClient } from '@aws-sdk/client-ssm';
 import {
+  EnforcementModeSchema,
   type Environment,
   JsonValueSchema,
   laneClientSecretName,
@@ -42,12 +43,19 @@ export class AgentCoreAdmin implements GatewayAdmin, PolicyAdmin {
   readonly #ssm: SSMClient;
   readonly #parameters = new Map<string, string>();
 
-  constructor(target: PoolTarget, sessions: PoolSessions) {
+  /** `clients` is for tests; in production both clients sign with the deployer role. */
+  constructor(
+    target: PoolTarget,
+    sessions: PoolSessions,
+    clients: { control?: BedrockAgentCoreControlClient; ssm?: SSMClient } = {},
+  ) {
     this.#target = target;
     this.#sessions = sessions;
     const credentials = sessions.provider('deployer');
-    this.#control = new BedrockAgentCoreControlClient({ region: target.region, credentials, maxAttempts: 3 });
-    this.#ssm = new SSMClient({ region: target.region, credentials, maxAttempts: 3 });
+    this.#control =
+      clients.control ??
+      new BedrockAgentCoreControlClient({ region: target.region, credentials, maxAttempts: 3 });
+    this.#ssm = clients.ssm ?? new SSMClient({ region: target.region, credentials, maxAttempts: 3 });
   }
 
   /** A tenant parameter of the pool account, cached: the stacks write them once per environment. */
@@ -218,6 +226,24 @@ export class AgentCoreAdmin implements GatewayAdmin, PolicyAdmin {
       }),
       options,
     );
+  }
+
+  /** The mode as the gateway has it now (D-026): a stack deploy may have reset it to `ENFORCE`. */
+  async getEnforcementMode(request: Parameters<PolicyAdmin['getEnforcementMode']>[0]) {
+    const gatewayArn = await this.gatewayArn(request);
+    const gateway = await this.#control.send(
+      new GetGatewayCommand({ gatewayIdentifier: gatewayArn }),
+      request.signal === undefined ? {} : { abortSignal: request.signal },
+    );
+    const mode = EnforcementModeSchema.safeParse(gateway.policyEngineConfiguration?.mode);
+    // No engine means no policy decides anything; reporting either mode for it would be untrue.
+    if (!mode.success) {
+      throw new PlatformError(
+        'conflict',
+        `The ${request.environment} gateway has no policy engine attached, or reports a mode this service does not know.`,
+      );
+    }
+    return mode.data;
   }
 
   // --- Policies ------------------------------------------------------------------------------------------

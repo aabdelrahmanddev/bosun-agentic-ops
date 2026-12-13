@@ -18,7 +18,15 @@ import {
   prepareToolCall,
   resolveInput,
 } from '@bosun/core';
-import { appendAudit, completeStep, currentItem, emit, expressionScope, type TaskContext } from './run.ts';
+import {
+  appendAudit,
+  completeStep,
+  currentItem,
+  deployedConnection,
+  emit,
+  expressionScope,
+  type TaskContext,
+} from './run.ts';
 import { governedCall } from './tool-call.ts';
 
 /** The `step` tasks of kind `tool` and `rule` (§6.3). */
@@ -46,9 +54,7 @@ export async function prepareStepCall(
   const scope = await expressionScope(ctx, item === undefined ? {} : { item });
   const input = resolveInput(step.input, scope);
   const { target } = splitMcpToolName(step.tool);
-  const connectionId = Object.hasOwn(ctx.deployment.connections, target)
-    ? ctx.deployment.connections[target]
-    : undefined;
+  const connectionId = await deployedConnection(ctx, target);
   if (connectionId === undefined) {
     throw new PlatformError('validation', `No connection is deployed for the target "${target}".`);
   }

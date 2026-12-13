@@ -6,8 +6,15 @@ import {
   S3Client,
   S3ServiceException,
 } from '@aws-sdk/client-s3';
-import { bundleObjectKey, dataBucketName, PlatformError, type TenantId } from '@bosun/contracts';
-import type { StoredObject, TenantObjects } from '../../ports/aws.ts';
+import {
+  bundleObjectKey,
+  DeploymentRecordSchema,
+  dataBucketName,
+  deploymentRecordObjectKey,
+  PlatformError,
+  type TenantId,
+} from '@bosun/contracts';
+import type { ListedObject, StoredObject, TenantObjects } from '../../ports/aws.ts';
 import type { PoolSessions } from './sessions.ts';
 import type { PoolTarget } from './sfn.ts';
 
@@ -47,6 +54,25 @@ export class S3TenantObjects implements TenantObjects {
     } catch (error) {
       if (!(error instanceof S3ServiceException && error.$metadata.httpStatusCode === 412)) throw error;
     }
+    return key;
+  }
+
+  /**
+   * Overwrites the record. The bucket is versioned under Object Lock, so every record written stays readable as
+   * an earlier version for the audit retention period.
+   */
+  async putDeploymentRecord(request: Parameters<TenantObjects['putDeploymentRecord']>[0]): Promise<string> {
+    const record = DeploymentRecordSchema.parse(request.record);
+    const key = deploymentRecordObjectKey(record.tenantId, record.environment);
+    await this.#deployer.send(
+      new PutObjectCommand({
+        Bucket: this.#bucket,
+        Key: key,
+        Body: JSON.stringify(record),
+        ContentType: 'application/json',
+      }),
+      request.signal === undefined ? {} : { abortSignal: request.signal },
+    );
     return key;
   }
 
@@ -96,9 +122,17 @@ export class S3TenantObjects implements TenantObjects {
   }
 
   async listKeys(request: { tenantId: TenantId; prefix: string; signal?: AbortSignal }): Promise<string[]> {
+    return (await this.listObjects(request)).map((object) => object.key);
+  }
+
+  async listObjects(request: {
+    tenantId: TenantId;
+    prefix: string;
+    signal?: AbortSignal;
+  }): Promise<ListedObject[]> {
     assertTenantKey(request.tenantId, request.prefix);
     const client = this.#reader(request.tenantId);
-    const keys: string[] = [];
+    const objects: ListedObject[] = [];
     let token: string | undefined;
     do {
       const page = await client.send(
@@ -109,10 +143,13 @@ export class S3TenantObjects implements TenantObjects {
         }),
         request.signal === undefined ? {} : { abortSignal: request.signal },
       );
-      for (const object of page.Contents ?? []) if (object.Key !== undefined) keys.push(object.Key);
+      for (const object of page.Contents ?? []) {
+        if (object.Key === undefined || object.LastModified === undefined) continue;
+        objects.push({ key: object.Key, lastModified: object.LastModified.toISOString() });
+      }
       token = page.IsTruncated === true ? page.NextContinuationToken : undefined;
     } while (token !== undefined);
-    return keys.sort();
+    return objects.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   }
 
   #reader(tenantId: TenantId): S3Client {

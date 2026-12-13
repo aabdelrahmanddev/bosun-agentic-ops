@@ -14,8 +14,12 @@ import { z } from 'zod';
 import type { Sql } from '../../db/db.ts';
 import type { Deps } from '../../deps.ts';
 import type { QueueMessage } from '../../ports/aws.ts';
+import { indexRecordedCalls } from '../policies/recordings.ts';
 import { policyIdsBySource } from '../policies/repository.ts';
 import { findRun, runEvents } from './repository.ts';
+
+/** The events that end a run, on which its recorded calls are indexed for replay. */
+const RUN_ENDS: ReadonlySet<RunEvent['type']> = new Set(['run.completed', 'run.failed', 'run.cancelled']);
 
 /**
  * Folds run events from the queue into the registry: the event itself (append-only, once per sequence number),
@@ -88,6 +92,29 @@ export class RunProjector {
       return false;
     }
     await this.#deps.db.tenant(owner.tenant_id, (sql) => this.#project(sql, event));
+    if (RUN_ENDS.has(event.type)) {
+      // The run's calls are all recorded by the time it ends: the interceptors write each record before the
+      // gateway answers. Indexing lists them with the tenant's reader session, outside the transaction above.
+      try {
+        await indexRecordedCalls(this.#deps, {
+          tenantId: owner.tenant_id,
+          environment: event.environment,
+          runId: event.runId,
+        });
+      } catch (error) {
+        // The projection is applied; the message stays for redelivery, which projects again (idempotent) and
+        // retries the index. A run whose calls cannot be indexed is left out of replays, nothing else.
+        this.#log.warn(
+          {
+            code: 'recorded_calls_not_indexed',
+            runId: event.runId,
+            error: error instanceof Error ? error.name : 'unknown',
+          },
+          'recorded calls of an ended run not indexed',
+        );
+        return false;
+      }
+    }
     return true;
   }
 

@@ -1,6 +1,7 @@
 import {
   CreateStateMachineCommand,
   DescribeStateMachineCommand,
+  ListTagsForResourceCommand,
   SendTaskFailureCommand,
   SendTaskSuccessCommand,
   SFNClient,
@@ -27,7 +28,7 @@ import type { PoolSessions, SessionScope } from './sessions.ts';
  * Step Functions in the pool account. The deployer role creates and updates state machines and publishes a
  * version per release; the starter role, scoped to the tenant by session tags, starts executions named after the
  * run id (a repeated start of the same run fails instead of starting a second one), stops them, and answers
- * approval task tokens.
+ * approval and operator task tokens.
  */
 
 export interface PoolTarget {
@@ -40,13 +41,16 @@ export class StepFunctionsAdmin implements StateMachineAdmin {
   readonly #target: PoolTarget;
   readonly #client: SFNClient;
 
-  constructor(target: PoolTarget, sessions: PoolSessions) {
+  /** `client` is for tests; in production the client signs with the deployer role. */
+  constructor(target: PoolTarget, sessions: PoolSessions, client?: SFNClient) {
     this.#target = target;
-    this.#client = new SFNClient({
-      region: target.region,
-      credentials: sessions.provider('deployer'),
-      maxAttempts: 3,
-    });
+    this.#client =
+      client ??
+      new SFNClient({
+        region: target.region,
+        credentials: sessions.provider('deployer'),
+        maxAttempts: 3,
+      });
   }
 
   executorAliasArn(environment: Environment): string {
@@ -91,6 +95,20 @@ export class StepFunctionsAdmin implements StateMachineAdmin {
       if (created.stateMachineVersionArn === undefined)
         throw new PlatformError('internal', 'No state machine version was published.');
       return { stateMachineArn: arn, versionArn: created.stateMachineVersionArn };
+    }
+    // Found by name only. The executor takes a run's tenant and environment from these tags, so updating a machine
+    // tagged for anyone else would run this tenant's definition as theirs. A missing tag is a mismatch too.
+    const listed = await this.#client.send(new ListTagsForResourceCommand({ resourceArn: arn }), options);
+    const tags = new Map((listed.tags ?? []).map((tag) => [tag.key, tag.value]));
+    if (
+      tags.get(TAG_KEYS.tenant) !== request.tenantId ||
+      tags.get(TAG_KEYS.environment) !== request.environment
+    ) {
+      throw new PlatformError(
+        'isolation_violation',
+        `The existing state machine ${name} is not tagged for this tenant environment; it was left unchanged.`,
+        { details: { stateMachine: name } },
+      );
     }
     const updated = await this.#client.send(
       new UpdateStateMachineCommand({

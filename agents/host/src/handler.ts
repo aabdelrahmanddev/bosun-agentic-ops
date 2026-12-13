@@ -2,6 +2,8 @@ import {
   type ErrorBody,
   type ErrorCode,
   GATEWAY_HEADERS,
+  type ModelProfileMap,
+  modelProfileArn,
   PlatformError,
   policySessionId,
   type ReleaseBundle,
@@ -12,10 +14,10 @@ import { type Clock, type Sleep, type Verifier, verifyRunContext, withTimeout } 
 import type { FetchLike } from '@modelcontextprotocol/client';
 import type { Model, Tool } from '@strands-agents/sdk';
 import type { ContextGraph } from './adapters/context-mcp.ts';
-import { type AgentRunOutcome, runAgent } from './agent-run.ts';
+import { type AgentRunOutcome, POLICY_SESSION_INVALIDATED, runAgent } from './agent-run.ts';
 import type { BundleStore } from './bundle-store.ts';
 import type { HostConfig } from './config.ts';
-import { openGatewaySession, type ToolSession } from './gateway.ts';
+import { isPolicySessionInvalidated, openGatewaySession, type ToolSession } from './gateway.ts';
 import {
   AGENT_INVOCATION_VERSION,
   type AgentInvocation,
@@ -23,10 +25,19 @@ import {
   type HostInvocationResult,
   HostInvocationResultSchema,
 } from './invocation.ts';
-import type { LaneTokenProvider } from './lane-token.ts';
+import { LaneTokenLifetimeError, type LaneTokenProvider } from './lane-token.ts';
 import { errorName, type Logger } from './logger.ts';
 import type { ModelRetrySettings } from './model.ts';
 import { inSpan, type ParsedTraceparent, parentContext, traceparentOf } from './tracing.ts';
+
+/**
+ * A model to build: the id it is known, priced, recorded and traced by, and the tenant environment's
+ * application inference profile that Bedrock is called through, so that Bedrock attributes the usage (§5.3).
+ */
+export interface ModelTarget {
+  readonly modelId: string;
+  readonly profileArn: string;
+}
 
 /** Everything an invocation needs from outside. `main.ts` wires AWS; tests wire fakes. */
 export interface HostDeps {
@@ -39,7 +50,7 @@ export interface HostDeps {
   readonly laneTokens: LaneTokenProvider;
   /** The fetch of the gateway's MCP transport. The global fetch when absent. */
   readonly gatewayFetch?: FetchLike;
-  readonly createModel: (modelId: string) => Model;
+  readonly createModel: (target: ModelTarget) => Model;
   /** Absent when no context MCP endpoint is configured: the host then runs on the context pack alone. */
   readonly contextGraph: ContextGraph | undefined;
   readonly agentContextArn: (signal: AbortSignal) => Promise<string | undefined>;
@@ -145,13 +156,22 @@ export async function handleInvocation(
       const forward = (): void => controller.abort(callerSignal.reason);
       callerSignal.addEventListener('abort', forward, { once: true });
       // The run context stops working at its expiry and the run at its deadline; the step ends before either.
-      const untilMs = Math.min(claims.exp, claims.deadline) * 1000 - deps.clock.now().getTime();
-      const timer = setTimeout(
-        () => controller.abort(new Error('deadline')),
-        Math.max(0, Math.min(untilMs, deps.maxInvocationMs)),
+      const now = deps.clock.now().getTime();
+      const budgetMs = Math.max(
+        0,
+        Math.min(Math.min(claims.exp, claims.deadline) * 1000 - now, deps.maxInvocationMs),
       );
+      const timer = setTimeout(() => controller.abort(new Error('deadline')), budgetMs);
       try {
-        return await invoke(deps, request, claims, logger, controller.signal, traceparentOf(span), traceId);
+        return await invoke(
+          deps,
+          request,
+          claims,
+          logger,
+          { signal: controller.signal, endsAt: now + budgetMs },
+          traceparentOf(span),
+          traceId,
+        );
       } finally {
         clearTimeout(timer);
         callerSignal.removeEventListener('abort', forward);
@@ -160,15 +180,22 @@ export async function handleInvocation(
   );
 }
 
+/** The invocation's bound: its signal, and the time (epoch ms, on `deps.clock`) at which that signal aborts. */
+interface InvocationBound {
+  readonly signal: AbortSignal;
+  readonly endsAt: number;
+}
+
 async function invoke(
   deps: HostDeps,
   request: AgentInvocation,
   claims: RunContextClaims,
   logger: Logger,
-  signal: AbortSignal,
+  invocation: InvocationBound,
   traceparent: string | undefined,
   traceId: string,
 ): Promise<InvocationResponse> {
+  const { signal } = invocation;
   const startedAt = deps.clock.now().getTime();
   let bundle: ReleaseBundle;
   try {
@@ -185,11 +212,27 @@ async function invoke(
   }
   const { config, timeoutSeconds } = bound;
   const stepSignal = AbortSignal.any([signal, AbortSignal.timeout(timeoutSeconds * 1000)]);
+  // The session ends at the first of the invocation's bound and the step's time-out. Its headers, the lane
+  // token among them, are fixed for its whole life, so the token must stay valid until then.
+  const sessionEndsAt = Math.min(invocation.endsAt, deps.clock.now().getTime() + timeoutSeconds * 1000);
 
   const sessions: ToolSession[] = [];
   const result = (
     outcome: Pick<AgentRunOutcome, 'stopReason' | 'output' | 'error'> & Partial<AgentRunOutcome>,
   ) => finish(logger, deps.clock, startedAt, traceId, outcome);
+
+  // Every model of the agent goes through its profile. One without a profile is a deployment fault: nothing is
+  // called, not the gateway and not a model.
+  const models = modelTargets(deps.config.MODEL_PROFILES, config);
+  if (!models.ok) {
+    logger.error('no application inference profile is deployed for a model of the agent', {
+      modelId: models.missing,
+    });
+    return result({
+      stopReason: 'error',
+      error: { code: 'internal', message: 'No model profile is deployed for a model of the agent.' },
+    });
+  }
   try {
     const signedTools = new Set<string>(claims.tools);
     const allowed = config.tools.filter((tool) => signedTools.has(tool));
@@ -200,7 +243,7 @@ async function invoke(
           async (openSignal) =>
             openGatewaySession({
               url: deps.config.GATEWAY_URL,
-              laneToken: await deps.laneTokens.token(openSignal),
+              laneToken: await deps.laneTokens.token(openSignal, sessionEndsAt),
               headers: {
                 [GATEWAY_HEADERS.runContext]: request.runContext,
                 [GATEWAY_HEADERS.stepId]: claims.step,
@@ -209,6 +252,7 @@ async function invoke(
               },
               allowed,
               ...(deps.gatewayFetch === undefined ? {} : { fetch: deps.gatewayFetch }),
+              signal: openSignal,
             }),
           {
             timeoutMs: SESSION_OPEN_TIMEOUT_MS,
@@ -220,6 +264,22 @@ async function invoke(
         sessions.push(session);
         gatewayTools = session.tools;
       } catch (error) {
+        if (error instanceof LaneTokenLifetimeError) {
+          // Not an outage: every retry would get a token as short-lived, so the step fails instead of retrying.
+          logger.error('lane token would expire before the session ends', {
+            lifetimeSeconds: error.lifetimeSeconds,
+            neededSeconds: error.neededSeconds,
+          });
+          return result({
+            stopReason: 'error',
+            error: { code: 'internal', message: 'The lane token would expire before the step ends.' },
+          });
+        }
+        if (isPolicySessionInvalidated(error)) {
+          // Refused before any model call: the executor renews the session and invokes the host again.
+          logger.warn('gateway refused the policy session while the session opened');
+          return result({ stopReason: 'error', error: POLICY_SESSION_INVALIDATED });
+        }
         logger.error('gateway session could not be opened', { error: errorName(error) });
         return result({
           stopReason: 'error',
@@ -251,12 +311,8 @@ async function invoke(
       input: request.input,
       gatewayTools,
       contextTools,
-      primaryModel: deps.createModel(config.modelId),
-      // A fallback equal to the primary is no fallback: a switch to it would meet the same outage.
-      fallbackModel:
-        config.fallbackModelId === undefined || config.fallbackModelId === config.modelId
-          ? undefined
-          : deps.createModel(config.fallbackModelId),
+      primaryModel: deps.createModel(models.primary),
+      fallbackModel: models.fallback === undefined ? undefined : deps.createModel(models.fallback),
       modelRetry: deps.modelRetry,
       clock: deps.clock,
       logger,
@@ -276,6 +332,31 @@ async function invoke(
   } finally {
     await Promise.all(sessions.map((session) => session.close().catch(() => undefined)));
   }
+}
+
+type ModelTargets =
+  | { readonly ok: true; readonly primary: ModelTarget; readonly fallback: ModelTarget | undefined }
+  | { readonly ok: false; readonly missing: string };
+
+/** The agent's models with their profiles, or the first model the map has no profile for. */
+function modelTargets(profiles: ModelProfileMap, config: ReleaseBundle['agents'][number]): ModelTargets {
+  // A fallback equal to the primary is no fallback: a switch to it would meet the same outage.
+  const fallbackId =
+    config.fallbackModelId === undefined || config.fallbackModelId === config.modelId
+      ? undefined
+      : config.fallbackModelId;
+  const primaryArn = modelProfileArn(profiles, config.modelId);
+  if (primaryArn === undefined) return { ok: false, missing: config.modelId };
+  if (fallbackId === undefined) {
+    return { ok: true, primary: { modelId: config.modelId, profileArn: primaryArn }, fallback: undefined };
+  }
+  const fallbackArn = modelProfileArn(profiles, fallbackId);
+  if (fallbackArn === undefined) return { ok: false, missing: fallbackId };
+  return {
+    ok: true,
+    primary: { modelId: config.modelId, profileArn: primaryArn },
+    fallback: { modelId: fallbackId, profileArn: fallbackArn },
+  };
 }
 
 type Binding =

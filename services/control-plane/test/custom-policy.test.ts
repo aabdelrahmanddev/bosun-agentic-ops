@@ -88,7 +88,7 @@ describe('a rule within the ceiling', () => {
       withinCeiling: true,
       hasProperty: true,
     });
-    expect(drafted.pipeline.replayReport?.synthetic).toBe(true);
+    expect(drafted.pipeline.replayReport).toMatchObject({ synthetic: true, source: 'pack_fixtures' });
     // The two drafts came from two calls, and the second did not see the first's answer.
     const [policyCall, propertyCall] = h.ports.model.calls.slice(-2);
     expect(propertyCall?.prompt).not.toContain(policyCall === undefined ? 'x' : 'forbid');

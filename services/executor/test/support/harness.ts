@@ -3,8 +3,10 @@ import {
   bundleObjectKey,
   ConnectionIdSchema,
   deploymentRecordObjectKey,
+  GATEWAY_HEADERS,
   type JsonObject,
   JsonObjectSchema,
+  type ModelRole,
   type OperatorRequestMessage,
   type ReleaseBundle,
   type RunEvent,
@@ -14,6 +16,8 @@ import {
 } from '@bosun/contracts';
 import { compileWorkflow, GATEWAY_DENIAL_TEXT, PriceTableSchema, StepError } from '@bosun/core';
 import { compileInput, specCopy, stepOf } from '../../../../libs/core/test/support/fixtures.ts';
+import { runIntercepted } from '../../../interceptor/src/invoke.ts';
+import { interceptRequest, requestFailure } from '../../../interceptor/src/request.ts';
 import {
   type Harness,
   harness,
@@ -48,11 +52,14 @@ export const TRACE_ID = '4bf92f3577b34da6a3ce929d0e0e4736';
 export const AUTHOR = 'user-author';
 
 /** The extraction step reads the manifest text from the trigger, as the real workflow does. */
-function testBundle(): ReleaseBundle {
+function testBundle(fallbackEvaluatedRoles?: readonly ModelRole[]): ReleaseBundle {
   const spec = specCopy();
   stepOf(spec, 'extract').input = { manifest_text: '{{trigger.manifestText}}' };
   stepOf(spec, 'booking').input = { reference: '{{trigger.shipmentRef}}' };
-  const result = compileWorkflow(compileInput(spec));
+  const result = compileWorkflow({
+    ...compileInput(spec),
+    ...(fallbackEvaluatedRoles === undefined ? {} : { fallbackEvaluatedRoles }),
+  });
   if (!result.ok) throw new Error(`compile failed: ${JSON.stringify(result.issues)}`);
   return result.bundle;
 }
@@ -92,6 +99,12 @@ export const PRICES = PriceTableSchema.parse({
   },
 });
 
+/** The tenant environment's application inference profiles, as the `model-profiles` parameter holds them. */
+export const MODEL_PROFILES: Readonly<Record<string, string>> = {
+  'model-small': 'arn:aws:bedrock:eu-central-1:111122223333:application-inference-profile/smallhansetest',
+  'model-large': 'arn:aws:bedrock:eu-central-1:111122223333:application-inference-profile/largehansetest',
+};
+
 export interface ExecutorHarness {
   readonly h: Harness;
   readonly tms: FakeTms;
@@ -105,7 +118,29 @@ export interface ExecutorHarness {
   readonly operators: OperatorRequestMessage[];
   readonly gatewayCalls: GatewayRequest[];
   readonly scopesOpened: TenantId[];
-  readonly policy: { denyChargesAbove: number };
+  readonly policy: FakePolicyEngine;
+}
+
+/** The stand-in for Policy in AgentCore in front of the target. */
+export interface FakePolicyEngine {
+  /** A charge above this is denied, the target unseen. */
+  denyChargesAbove: number;
+  /** Policy sessions the engine answers HTTP 409 for, as after a change of a temporal policy (§10.3). */
+  readonly invalidSessions: Set<string>;
+  /**
+   * Where the engine refuses a stale session: before the request interceptor runs; after it, when it has
+   * already reserved the write, with no response interceptor run (`after_request_interceptor`); or between the
+   * two, so the response interceptor sees the 409 (`between_interceptors`). The order is not documented for
+   * MCP targets, so every one must be safe.
+   */
+  sessionCheck: 'before_interceptor' | 'after_request_interceptor' | 'between_interceptors';
+  /**
+   * A Dogwood-like temporal limit: the sum of `tms___postCharge` amounts allowed in one policy session. Its
+   * history is per session, so a new session starts from 0, as on AgentCore.
+   */
+  sessionFeeLimitMinor: number;
+  /** The allowed charge amounts, per policy session. */
+  readonly sessionFees: Map<string, number>;
 }
 
 export interface HarnessOptions {
@@ -113,6 +148,10 @@ export interface HarnessOptions {
   readonly agentRuntime?: AgentRuntime;
   readonly withoutPrices?: boolean;
   readonly tags?: Readonly<Record<string, Readonly<Record<string, string>>>>;
+  /** The `model-profiles` parameter's text; `MODEL_PROFILES` as JSON when absent. */
+  readonly modelProfiles?: string;
+  /** Model roles whose fallback model the bundle names (the compiler's `fallbackEvaluatedRoles`); none when absent. */
+  readonly fallbackEvaluatedRoles?: readonly ModelRole[];
 }
 
 const unused = (): never => {
@@ -125,7 +164,9 @@ export function executorHarness(options: HarnessOptions = {}): ExecutorHarness {
   const tms = new FakeTms();
   tms.shipment = SHIPMENT;
   const objects = h.objects.objects;
-  objects.set(bundleObjectKey(TENANT, BUNDLE.bundleHash), JSON.stringify(BUNDLE));
+  const bundle =
+    options.fallbackEvaluatedRoles === undefined ? BUNDLE : testBundle(options.fallbackEvaluatedRoles);
+  objects.set(bundleObjectKey(TENANT, bundle.bundleHash), JSON.stringify(bundle));
   objects.set(
     deploymentRecordObjectKey(TENANT, 'test'),
     JSON.stringify({
@@ -136,7 +177,7 @@ export function executorHarness(options: HarnessOptions = {}): ExecutorHarness {
         slack: ConnectionIdSchema.parse('con_01JF4ZKF0W2T4Y6A8C0E3G5J7N'),
         mail: ConnectionIdSchema.parse('con_01JF4ZKF0W2T4Y6A8C0E3G5J7P'),
       },
-      bundles: { [BUNDLE.bundleHash]: { workflow: BUNDLE.manifest.workflow, authoredBy: AUTHOR } },
+      bundles: { [bundle.bundleHash]: { workflow: bundle.manifest.workflow, authoredBy: AUTHOR } },
       updatedAt: '2026-12-13T09:00:00.000Z',
     }),
   );
@@ -155,18 +196,32 @@ export function executorHarness(options: HarnessOptions = {}): ExecutorHarness {
   const operators: OperatorRequestMessage[] = [];
   const gatewayCalls: GatewayRequest[] = [];
   const scopesOpened: TenantId[] = [];
-  const policy = { denyChargesAbove: Number.POSITIVE_INFINITY };
-
-  // The policy engine in front of the target: a charge above the threshold is denied, the target unseen.
-  const target: Target = (name, args) => {
-    if (name === 'tms___postCharge' && Number(args.amountMinor) > policy.denyChargesAbove) {
-      return {
-        status: 200,
-        result: { content: [{ type: 'text', text: GATEWAY_DENIAL_TEXT }], isError: true },
-      };
-    }
-    return tms.target(name, args);
+  const policy: FakePolicyEngine = {
+    denyChargesAbove: Number.POSITIVE_INFINITY,
+    invalidSessions: new Set(),
+    sessionCheck: 'before_interceptor',
+    sessionFeeLimitMinor: Number.POSITIVE_INFINITY,
+    sessionFees: new Map(),
   };
+  const denial = {
+    status: 200,
+    result: { content: [{ type: 'text', text: GATEWAY_DENIAL_TEXT }], isError: true },
+  };
+  const sessionInvalidated = { kind: 'transport', status: 409, timedOut: false } as const;
+
+  // The policy engine in front of the target, for one policy session: a charge above the threshold, or one
+  // that takes the session's sum past its limit, is denied, the target unseen.
+  const target =
+    (session: string): Target =>
+    (name, args) => {
+      if (name !== 'tms___postCharge') return tms.target(name, args);
+      const amount = Number(args.amountMinor);
+      const spent = policy.sessionFees.get(session) ?? 0;
+      if (amount > policy.denyChargesAbove || spent + amount > policy.sessionFeeLimitMinor) return denial;
+      const answer = tms.target(name, args);
+      if (answer.result?.isError !== true) policy.sessionFees.set(session, spent + amount);
+      return answer;
+    };
   let id = 0;
   const gateway: Gateway = {
     async callTool(request) {
@@ -185,7 +240,28 @@ export function executorHarness(options: HarnessOptions = {}): ExecutorHarness {
           gatewayRequest: { path: '/mcp', httpMethod: 'POST', headers: { ...request.headers }, body },
         },
       };
-      const call = await viaGateway(h, event, target);
+      const session = request.headers[GATEWAY_HEADERS.policySessionId] ?? '';
+      const stale = policy.invalidSessions.has(session);
+      if (stale && policy.sessionCheck === 'before_interceptor') return sessionInvalidated;
+      if (stale && policy.sessionCheck === 'after_request_interceptor') {
+        // The request interceptor runs, and may reserve the write; then the engine refuses the session.
+        const output = await runIntercepted(event, undefined, () => h.deps, interceptRequest, requestFailure);
+        const own = JsonObjectSchema.safeParse(
+          JsonObjectSchema.safeParse(output.mcp.transformedGatewayResponse?.body).data?.result,
+        );
+        return own.success ? { kind: 'result', result: own.data } : sessionInvalidated;
+      }
+      const engine: Target = stale
+        ? () => ({
+            status: 409,
+            body: {
+              jsonrpc: '2.0',
+              id: body.id,
+              error: { code: -32_000, message: 'Policy session invalidated' },
+            },
+          })
+        : target(session);
+      const call = await viaGateway(h, event, engine);
       const result = JsonObjectSchema.safeParse(call.body.result);
       return result.success
         ? { kind: 'result', result: result.data }
@@ -227,6 +303,7 @@ export function executorHarness(options: HarnessOptions = {}): ExecutorHarness {
               if (name === 'agent-runtime-arn') {
                 return 'arn:aws:bedrock-agentcore:eu-central-1:111122223333:runtime/bosun_dev_hanse_test-abc';
               }
+              if (name === 'model-profiles') return options.modelProfiles ?? JSON.stringify(MODEL_PROFILES);
               return unused();
             },
           },
@@ -258,7 +335,7 @@ export function executorHarness(options: HarnessOptions = {}): ExecutorHarness {
     h,
     tms,
     deps,
-    bundle: BUNDLE,
+    bundle,
     stores,
     steps: storeOf(TENANT),
     events,

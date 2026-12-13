@@ -9,6 +9,7 @@ import {
   TenantIdSchema,
   TriggerAcceptedSchema,
   WEBHOOK,
+  webhookSecretName,
 } from '@bosun/contracts';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -20,7 +21,7 @@ const HookRow = z.object({
   tenant_id: TenantIdSchema,
   workflow: z.string(),
   environment: EnvironmentSchema,
-  secret: z.string(),
+  secret_name: z.string().nullable(),
   revoked_at: isoColumnOrNull,
 });
 
@@ -47,6 +48,9 @@ export function signWebhook(secret: string, timestamp: string, body: Buffer | st
  * `POST /hooks/:hookId`: the signed trigger of one workflow in one environment. The tenant comes from the hook
  * id, never from the body. The HMAC covers the timestamp and the raw bytes as received, so the body is read as
  * a buffer in this plugin only. A repeated delivery id or a repeated signature answers with the first run.
+ *
+ * The key is the hook's secret in Secrets Manager (D-028). Every way of not having it refuses the delivery: no
+ * name in the registry, a name that is not the one the tenant and hook id give, or no secret under that name.
  */
 export function registerWebhook(app: FastifyInstance, deps: Deps, runs: RunsService): void {
   void app.register(async (hooks) => {
@@ -63,7 +67,7 @@ export function registerWebhook(app: FastifyInstance, deps: Deps, runs: RunsServ
       const hook = await deps.db.system((sql) =>
         sql.maybe(
           HookRow,
-          'SELECT tenant_id, workflow, environment, secret, revoked_at FROM webhooks WHERE hook_id = $1',
+          'SELECT tenant_id, workflow, environment, secret_name, revoked_at FROM webhooks WHERE hook_id = $1',
           [hookId],
         ),
       );
@@ -81,7 +85,8 @@ export function registerWebhook(app: FastifyInstance, deps: Deps, runs: RunsServ
         throw unauthenticated('The signature header is missing.');
       }
       const given = signature.slice(WEBHOOK.signaturePrefix.length);
-      if (!signatureMatches(signWebhook(hook.secret, timestamp, body), given))
+      const secret = await signingSecret(deps, request, hookId, hook);
+      if (!signatureMatches(signWebhook(secret, timestamp, body), given))
         throw unauthenticated('The signature does not match.');
       if (delivery !== undefined && !/^[A-Za-z0-9._:-]{1,128}$/.test(delivery)) {
         throw new PlatformError('validation', 'The delivery id is malformed.');
@@ -118,6 +123,29 @@ export function registerWebhook(app: FastifyInstance, deps: Deps, runs: RunsServ
       return reply.status(202).send(TriggerAcceptedSchema.parse({ runId: run.runId }));
     });
   });
+}
+
+/** The hook's signing secret. Anything short of the secret under the expected name refuses the delivery. */
+async function signingSecret(
+  deps: Deps,
+  request: FastifyRequest,
+  hookId: string,
+  hook: z.infer<typeof HookRow>,
+): Promise<string> {
+  const expected = webhookSecretName(deps.settings.stage, hook.tenant_id, hookId);
+  if (hook.secret_name !== expected) {
+    request.log.error(
+      { code: 'isolation_violation', hookId, tenantId: hook.tenant_id },
+      'webhook secret name does not match its tenant and hook',
+    );
+    throw new PlatformError('isolation_violation', 'The hook cannot verify deliveries.');
+  }
+  const secret = await deps.ports.webhookSecrets.read({ tenantId: hook.tenant_id, hookId });
+  if (secret === undefined) {
+    request.log.error({ hookId, tenantId: hook.tenant_id }, 'webhook signing secret is missing');
+    throw new PlatformError('internal', 'The hook cannot verify deliveries.');
+  }
+  return secret;
 }
 
 async function previousRun(

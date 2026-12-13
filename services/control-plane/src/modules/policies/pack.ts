@@ -4,6 +4,7 @@ import {
   type McpToolName,
   McpToolNameSchema,
   type PackRef,
+  PlatformError,
   type PolicyVariant,
   PolicyVariantSchema,
 } from '@bosun/contracts';
@@ -64,6 +65,39 @@ export class Pack {
       template: policy.template,
       tools: toolsOf(policy.template),
     }));
+    for (const policy of this.policies) {
+      if (policy.language === 'dogwood' && policy.kind !== 'ceiling') this.assertDurableTwin(policy.id);
+    }
+  }
+
+  /**
+   * Refuses a Dogwood (temporal) policy that has no durable limit twin: a variant option whose parameters fix
+   * `perRunMinor` or `perRunCount` for the tool the policy names, which the compiler turns into the interceptor
+   * ledger's limit (TD-07). Dogwood history lives in one policy session, and the executor renews the session
+   * (a new generation) after a policy change answers 409; without the ledger twin, renewal would reset the limit
+   * and a run could escape it. The ceiling set is exempt: it is checked against, never enforced.
+   */
+  assertDurableTwin(policyId: string): void {
+    const policy = this.policy(policyId);
+    if (policy === undefined || policy.language !== 'dogwood') return;
+    const refuse: (why: string) => never = (why) => {
+      throw new PlatformError(
+        'validation',
+        `Pack ${this.ref.name}: the temporal policy ${policyId} ${why}. A temporal limit needs a durable twin in ` +
+          'the interceptor ledger, because renewing the policy session resets its history.',
+        { details: { pack: this.ref.name, policyId } },
+      );
+    };
+    const group = this.groupOf(policyId);
+    if (group === undefined)
+      refuse('is not an option of a variant group, so nothing fixes a durable limit for it');
+    if (!policy.tools.some((tool) => tool === group.tool))
+      refuse(`does not name ${group.tool}, the tool its variant group limits`);
+    const parameters = variantParameters(group.id, policyId);
+    const isLimit = (value: unknown) =>
+      typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+    if (!isLimit(parameters.perRunMinor) && !isLimit(parameters.perRunCount))
+      refuse('has no perRunMinor or perRunCount in its variant parameters');
   }
 
   get verificationStatus(): 'not_run' | 'verified' | 'failed' {

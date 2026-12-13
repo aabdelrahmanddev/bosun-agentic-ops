@@ -134,10 +134,18 @@ export interface BedrockSettings {
   readonly guardrail: { readonly id: string; readonly version: string } | undefined;
 }
 
-/** A Bedrock model through the Converse stream API, with the guardrail when one is configured. */
-export function createBedrockModel(modelId: string, settings: BedrockSettings): Model {
-  return new BedrockModel({
-    modelId,
+/**
+ * A Bedrock model through the Converse stream API, called through the tenant environment's application
+ * inference profile of `target.modelId`, with the guardrail when one is configured.
+ *
+ * The SDK reads what it knows about a model (context window, prompt caching, reasoning) from the model id it
+ * is given, and a profile ARN names no model; so that knowledge is read for the model id and handed over.
+ */
+export function createBedrockModel(
+  target: { readonly modelId: string; readonly profileArn: string },
+  settings: BedrockSettings,
+): BedrockModel {
+  const common = {
     region: settings.region,
     maxTokens: settings.maxTokens,
     stream: true,
@@ -150,5 +158,7 @@ export function createBedrockModel(modelId: string, settings: BedrockSettings): 
             guardrailVersion: settings.guardrail.version,
           },
         }),
-  });
+  };
+  const modelInfo = new BedrockModel({ ...common, modelId: target.modelId }).modelInfo;
+  return new BedrockModel({ ...common, modelId: target.profileArn, modelInfo });
 }

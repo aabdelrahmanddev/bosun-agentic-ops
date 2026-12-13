@@ -348,7 +348,10 @@ export const ResetResultSchema = z.strictObject({
   shipments: z.int().min(0),
   containers: z.int().min(0),
   events: z.int().min(0),
+  /** The seed's charges, restored. */
   charges: z.int().min(0),
+  /** Charges callers had posted that the reset voided; they stay on their shipments. */
+  voidedCharges: z.int().min(0),
   changeId: z.string(),
 });
 

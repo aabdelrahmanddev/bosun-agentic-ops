@@ -1,6 +1,8 @@
 import {
   type Environment,
+  isPlatformError,
   PlatformError,
+  type TenantId,
   versionedRef,
   type Workflow,
   WorkflowSpecSchema,
@@ -16,6 +18,7 @@ import { newId } from '../../lib/ids.ts';
 import { conflict, notFound } from '../common.ts';
 import { connectedTools } from '../connections/service.ts';
 import type { PoliciesService } from '../policies/service.ts';
+import { lockEnvironment, writeDeploymentRecord } from './deployment-record.ts';
 import { findVersion, findWorkflow, stateMachineArnOf, toVersion, type VersionRow } from './repository.ts';
 import { bundleOf } from './service.ts';
 
@@ -27,8 +30,10 @@ function gate(message: string): PlatformError {
 /**
  * Takes a workflow version live in an environment (SYSTEM_DESIGN.md section 6.2): checks the gates, deploys the
  * state machine version in the pool account, brings the environment's policy engine in line with the tenant's
- * selections, and moves the registry's pointer of the environment. Rollback moves the pointer back to the
- * version that was live before; the state machine versions stay as they are, so a rollback is immediate.
+ * selections, writes the environment's deployment record, and moves the registry's pointer of the environment.
+ * Rollback moves the pointer back to the version that was live before; the state machine versions stay as they
+ * are, so a rollback is immediate. Both write the deployment record in the transaction that moves the pointer
+ * (see `deployment-record.ts` for why there).
  */
 export class Deployer {
   readonly #deps: Deps;
@@ -58,18 +63,27 @@ export class Deployer {
       executorFunctionArn: stateMachines.executorAliasArn(to),
       bundleHash: bundle.bundleHash,
     });
-    const deployed = await stateMachines.deploy({
-      tenantId,
-      environment: to,
-      workflow: WorkflowSpecSchema.parse(row.spec).metadata.name,
-      definition,
-      bundleHash: bundle.bundleHash,
-      description: `${versionedRef(name, version)} ${bundle.bundleHash.slice(0, 12)}`,
-      signal,
-    });
+    let deployed: { stateMachineArn: string; versionArn: string };
+    try {
+      deployed = await stateMachines.deploy({
+        tenantId,
+        environment: to,
+        workflow: WorkflowSpecSchema.parse(row.spec).metadata.name,
+        definition,
+        bundleHash: bundle.bundleHash,
+        description: `${versionedRef(name, version)} ${bundle.bundleHash.slice(0, 12)}`,
+        signal,
+      });
+    } catch (error) {
+      if (isPlatformError(error) && error.code === 'isolation_violation') {
+        await this.#auditRefusal(tenantId, auth.userId, versionedRef(name, version), to, error.message);
+      }
+      throw error;
+    }
     await this.#policies.syncEnvironment(tenantId, to, auth.userId, signal);
     const now = this.#deps.clock.now();
     return this.#deps.db.tenant(tenantId, async (sql) => {
+      await lockEnvironment(sql, to);
       const workflow = await findWorkflow(sql, name, true);
       const previous = workflow?.live[to] ?? null;
       await sql.exec(
@@ -86,6 +100,8 @@ export class Deployer {
          VALUES ($1, $2, $3, $4, $5, 'promote', $6, $7, $8)`,
         [tenantId, newId('prm', now), name, version, to, previous, auth.userId, now.toISOString()],
       );
+      // Before the commit: a run can start on this version only once the pointer above is visible.
+      const deploymentRecord = await writeDeploymentRecord(sql, this.#deps, tenantId, to, signal);
       await recordAudit(sql, {
         tenantId,
         actor: auth.userId,
@@ -95,6 +111,7 @@ export class Deployer {
           environment: to,
           bundleHash: bundle.bundleHash,
           stateMachineVersionArn: deployed.versionArn,
+          deploymentRecord,
         },
         at: now,
       });
@@ -102,6 +119,29 @@ export class Deployer {
       if (saved === undefined) throw notFound('The workflow version');
       return toVersion(saved);
     });
+  }
+
+  /**
+   * Records a promotion the state machine adapter refused because the machine found by name is tagged for
+   * another tenant environment. In its own transaction: the refusal is the evidence, and nothing else changed.
+   */
+  async #auditRefusal(
+    tenantId: TenantId,
+    actor: string,
+    subject: string,
+    environment: Environment,
+    reason: string,
+  ): Promise<void> {
+    await this.#deps.db.tenant(tenantId, (sql) =>
+      recordAudit(sql, {
+        tenantId,
+        actor,
+        action: 'workflow.promotion_refused',
+        subject,
+        details: { environment, code: 'isolation_violation', reason },
+        at: this.#deps.clock.now(),
+      }),
+    );
   }
 
   /** The gates of a promotion. Each failure names what is missing. */
@@ -152,10 +192,16 @@ export class Deployer {
   }
 
   /** Points an environment back at the version that was live before the current one. */
-  async rollback(auth: AuthContext, name: string, environment: Environment): Promise<Workflow> {
+  async rollback(
+    auth: AuthContext,
+    name: string,
+    environment: Environment,
+    signal?: AbortSignal,
+  ): Promise<Workflow> {
     const tenantId = auth.tenant.tenantId;
     const now = this.#deps.clock.now();
     return this.#deps.db.tenant(tenantId, async (sql) => {
+      await lockEnvironment(sql, environment);
       const workflow = await findWorkflow(sql, name, true);
       if (workflow === undefined) throw notFound('The workflow');
       const current = workflow.live[environment];
@@ -199,12 +245,15 @@ export class Deployer {
          VALUES ($1, $2, $3, $4, $5, 'rollback', $6, $7, $8)`,
         [tenantId, newId('prm', now), name, current, environment, target, auth.userId, now.toISOString()],
       );
+      // The target was deployed here before, so the record lists it already; writing it again keeps the record
+      // what the registry says even if an earlier write was lost.
+      const deploymentRecord = await writeDeploymentRecord(sql, this.#deps, tenantId, environment, signal);
       await recordAudit(sql, {
         tenantId,
         actor: auth.userId,
         action: 'workflow.rolled_back',
         subject: versionedRef(name, current),
-        details: { environment, to: target },
+        details: { environment, to: target, deploymentRecord },
         at: now,
       });
       const updated = await findWorkflow(sql, name);

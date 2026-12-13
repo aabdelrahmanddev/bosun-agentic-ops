@@ -20,8 +20,8 @@ export function policyRoutes(router: Router, policies: PoliciesService, custom: 
     const body = allRoutes.selectPolicyVariant.body.parse(request.body);
     return policies.select(auth, body, signal);
   });
-  router.route('getEnforcementMode', { roles: 'any' }, async ({ auth }) => ({
-    environments: await policies.enforcement(auth),
+  router.route('getEnforcementMode', { roles: 'any' }, async ({ auth, signal }) => ({
+    environments: await policies.enforcement(auth, signal),
   }));
   router.route('setEnforcementMode', { roles: GOVERNORS }, async ({ auth, request, signal }) => {
     const body = allRoutes.setEnforcementMode.body.parse(request.body);

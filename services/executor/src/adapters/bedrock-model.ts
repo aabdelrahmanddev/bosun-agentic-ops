@@ -33,10 +33,13 @@ export interface GuardrailRef {
   readonly version: string;
 }
 
-/** The Converse request for one model call. Exported so a test can check its shape without a network. */
+/**
+ * The Converse request for one model call, sent to the tenant environment's application inference profile.
+ * Exported so a test can check its shape without a network.
+ */
 export function converseInput(request: ModelRequest, guardrail?: GuardrailRef): ConverseCommandInput {
   return {
-    modelId: request.modelId,
+    modelId: request.profileArn,
     system: [{ text: request.system }],
     messages: request.messages.map((turn) => ({ role: turn.role, content: [{ text: turn.text }] })),
     inferenceConfig: { maxTokens: request.maxTokens },

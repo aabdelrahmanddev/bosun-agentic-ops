@@ -65,12 +65,12 @@ function main(): void {
       sleep: (ms, signal) => sleep(ms, undefined, signal === undefined ? {} : { signal }),
       random: Math.random,
     }),
-    createModel: (modelId) => {
-      // One model (and its Bedrock client) per id for the life of the container, so connections are reused.
-      // A model holds no conversation state: each invocation's agent keeps its own.
-      const known = models.get(modelId);
+    createModel: (target) => {
+      // One model (and its Bedrock client) per profile for the life of the container, so connections are
+      // reused. A model holds no conversation state: each invocation's agent keeps its own.
+      const known = models.get(target.profileArn);
       if (known !== undefined) return known;
-      const model = createBedrockModel(modelId, {
+      const model = createBedrockModel(target, {
         region,
         maxTokens: MAX_OUTPUT_TOKENS_PER_CALL,
         guardrail:
@@ -78,7 +78,7 @@ function main(): void {
             ? undefined
             : { id: config.GUARDRAIL_ID, version: config.GUARDRAIL_VERSION },
       });
-      models.set(modelId, model);
+      models.set(target.profileArn, model);
       return model;
     },
     contextGraph:

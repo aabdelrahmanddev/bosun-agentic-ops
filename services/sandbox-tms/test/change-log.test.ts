@@ -1,5 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { ChangeLogSchema, ResetResultSchema, ShipmentSchema } from '../src/schemas.ts';
+import { RESET_VOID_REASON, resetDataset } from '../src/operations/admin-reset.ts';
+import { ChangeLogSchema, ChargeResultSchema, ResetResultSchema, ShipmentSchema } from '../src/schemas.ts';
+import { bundledSeed } from '../src/seed.ts';
 import type { Harness } from './helpers.ts';
 import { count, createHarness, DEMO_SHIPMENT, hanse, hanseAdmin } from './helpers.ts';
 
@@ -170,8 +173,9 @@ describe('every write appends one entry in the transaction of the change', () =>
 });
 
 describe('reset', () => {
-  it('restores the seed data, clears the fault switch and keeps the change log', async () => {
+  it('restores the seed data, voids the charges callers posted, clears the fault switch and keeps the change log', async () => {
     const seeded = await demoShipment();
+    expect(seeded.charges).toEqual([]);
     await makeChanges();
     await tms.call('POST', `/shipments/${DEMO_SHIPMENT}/cancel`, { claims: hanse, body: { reason: 'test' } });
     await tms.call('POST', '/charges/chg_seed_0006/void', {
@@ -182,7 +186,10 @@ describe('reset', () => {
       claims: hanseAdmin,
       body: { operation: 'correctWeight', mode: 'commit_then_drop_response', remaining: 3 },
     });
-    expect(await demoShipment()).not.toEqual(seeded);
+    const changed = await demoShipment();
+    expect(changed).not.toEqual(seeded);
+    const [fee] = changed.charges;
+    if (fee === undefined) throw new Error('the fee was not posted');
     const logBefore = await count(tms, 'change_log', "dataset = 'hanse'");
 
     const response = await tms.call('POST', '/admin/reset', { claims: hanseAdmin });
@@ -192,9 +199,14 @@ describe('reset', () => {
       shipments: 12,
       containers: 25,
       charges: 6,
+      voidedCharges: 1,
     });
 
-    expect(await demoShipment()).toEqual(seeded);
+    // The booking is the seed's again, except that the fee posted on it is still there, voided.
+    expect(await demoShipment()).toEqual({
+      ...seeded,
+      charges: [{ ...fee, status: 'VOID', voidedAt: expect.any(String), voidReason: RESET_VOID_REASON }],
+    });
     expect(await count(tms, 'exceptions', "dataset = 'hanse'")).toBe(0);
     expect(await count(tms, 'faults', "dataset = 'hanse'")).toBe(0);
     expect(
@@ -202,8 +214,13 @@ describe('reset', () => {
     ).toBe(1);
     expect(await count(tms, 'shipments', "dataset = 'hanse' AND status = 'CANCELLED'")).toBe(0);
 
-    // Nothing was removed from the log; the reset added the disarming of the fault and itself.
-    expect(await count(tms, 'change_log', "dataset = 'hanse'")).toBe(logBefore + 2);
+    // Nothing was removed from the log; the reset added the disarming of the fault, the void and itself.
+    expect(await count(tms, 'change_log', "dataset = 'hanse'")).toBe(logBefore + 3);
+    expect((await changeLog({ limit: '3' })).map((entry) => [entry.operation, entry.actor])).toEqual([
+      ['fault.disarmed', 'hanse-presenter'],
+      ['charge.voided', 'hanse-presenter'],
+      ['admin.reset', 'hanse-presenter'],
+    ]);
     const sinceReset = await changeLog({ sinceLastReset: 'true' });
     expect(sinceReset.map((entry) => [entry.operation, entry.actor])).toEqual([
       ['admin.reset', 'hanse-presenter'],
@@ -240,5 +257,138 @@ describe('reset', () => {
     expect(thisRehearsal.map((entry) => entry.clientRef)).toEqual(['run-4:correct']);
     const everything = await changeLog({ reference: DEMO_SHIPMENT });
     expect(everything.filter((entry) => entry.operation === 'correctWeight')).toHaveLength(2);
+  });
+});
+
+describe('reset keeps every charge a caller posted, voided', () => {
+  /** One re-weigh fee per container of the demo shipment, as a rehearsal's run posts them. */
+  async function postFees(rehearsal: string) {
+    const { containers } = await demoShipment();
+    const posted = [];
+    for (const container of containers) {
+      const response = await tms.call('POST', '/charges', {
+        claims: hanse,
+        body: {
+          reference: DEMO_SHIPMENT,
+          containerNo: container.containerNo,
+          chargeType: 'REWEIGH_FEE',
+          amountMinor: 18000,
+          currency: 'EUR',
+          idempotencyKey: `${rehearsal}:fee:${container.containerNo}`,
+        },
+      });
+      posted.push({ status: response.status, charge: ChargeResultSchema.parse(response.body) });
+    }
+    return posted;
+  }
+
+  async function reset() {
+    const response = await tms.call('POST', '/admin/reset', { claims: hanseAdmin });
+    expect(response.status).toBe(200);
+    return ResetResultSchema.parse(response.body);
+  }
+
+  const demoCharges = (status: 'POSTED' | 'VOID') =>
+    count(tms, 'charges', `dataset = 'hanse' AND reference = '${DEMO_SHIPMENT}' AND status = '${status}'`);
+
+  it('over two rehearsals: keeps the charges, voids each once, and counts them right', async () => {
+    const first = await postFees('r1');
+    expect(first.map((post) => post.status)).toEqual([201, 201, 201]);
+    expect(await demoCharges('POSTED')).toBe(3);
+
+    expect(await reset()).toMatchObject({ charges: 6, voidedCharges: 3 });
+    expect(await demoCharges('POSTED')).toBe(0);
+    expect(await demoCharges('VOID')).toBe(3);
+    const voidedOnce = (await demoShipment()).charges;
+    expect(voidedOnce.map((charge) => charge.chargeId)).toEqual(first.map((post) => post.charge.chargeId));
+    expect(voidedOnce.every((charge) => charge.voidReason === RESET_VOID_REASON)).toBe(true);
+
+    // The first rehearsal's keys stay used: replayed, they post nothing. This is why the fee's key must change.
+    const replayed = await postFees('r1');
+    expect(replayed.map((post) => post.status)).toEqual([200, 200, 200]);
+    expect(await demoCharges('POSTED')).toBe(0);
+
+    // The next rehearsal's keys differ (the fee rule counts one voided fee per container now), so it posts.
+    const second = await postFees('r2');
+    expect(second.map((post) => post.status)).toEqual([201, 201, 201]);
+    expect(await demoCharges('POSTED')).toBe(3);
+    expect(await demoCharges('VOID')).toBe(3);
+
+    // Only the charges still POSTED are voided: the first rehearsal's are not voided a second time.
+    expect(await reset()).toMatchObject({ charges: 6, voidedCharges: 3 });
+    expect(await demoCharges('POSTED')).toBe(0);
+    expect(await demoCharges('VOID')).toBe(6);
+    const shipment = await demoShipment();
+    expect(shipment.charges.map((charge) => charge.chargeId)).toEqual([
+      ...first.map((post) => post.charge.chargeId),
+      ...second.map((post) => post.charge.chargeId),
+    ]);
+    // What the fee rule will read on each container in the third rehearsal: two voided re-weigh fees.
+    for (const container of shipment.containers) {
+      const voided = shipment.charges.filter(
+        (charge) =>
+          charge.containerNo === container.containerNo &&
+          charge.chargeType === 'REWEIGH_FEE' &&
+          charge.voidedAt !== null,
+      );
+      expect(voided, container.containerNo).toHaveLength(2);
+    }
+    expect(
+      (await changeLog({ reference: DEMO_SHIPMENT })).filter((entry) => entry.operation === 'charge.voided'),
+    ).toHaveLength(6);
+
+    // The seed's charges are the seed's after both resets: five posted, one void.
+    expect(await count(tms, 'charges', "dataset = 'hanse' AND charge_id LIKE 'chg_seed_%'")).toBe(6);
+    expect(
+      await count(tms, 'charges', "dataset = 'hanse' AND charge_id LIKE 'chg_seed_%' AND status = 'POSTED'"),
+    ).toBe(5);
+  });
+
+  it('records each void with the charge before and after, the shipment and the admin as the actor', async () => {
+    const [posted] = await postFees('r1');
+    if (posted === undefined) throw new Error('no fee was posted');
+    await reset();
+
+    const voids = (await changeLog({ reference: DEMO_SHIPMENT })).filter(
+      (entry) => entry.operation === 'charge.voided',
+    );
+    expect(voids[0]).toMatchObject({
+      reference: DEMO_SHIPMENT,
+      clientRef: null,
+      actor: 'hanse-presenter',
+      before: { chargeId: posted.charge.chargeId, status: 'POSTED', voidedAt: null, voidReason: null },
+      after: { chargeId: posted.charge.chargeId, status: 'VOID', voidReason: RESET_VOID_REASON },
+    });
+    // The voids close the earlier rehearsal: the next one does not see them.
+    expect(await changeLog({ reference: DEMO_SHIPMENT, sinceLastReset: 'true' })).toEqual([]);
+  });
+
+  it('voids nothing and changes no charge when there is nothing to void', async () => {
+    const before = await tms.pg.query('SELECT * FROM charges ORDER BY dataset, charge_id');
+    expect(await reset()).toMatchObject({ voidedCharges: 0 });
+    expect((await tms.pg.query('SELECT * FROM charges ORDER BY dataset, charge_id')).rows).toEqual(
+      before.rows,
+    );
+    expect(await count(tms, 'change_log', "operation = 'charge.voided'")).toBe(0);
+  });
+
+  it('keeps a shipment that carries a charge even when the seed no longer has it', async () => {
+    await postFees('r1');
+    const seed = bundledSeed('hanse');
+    if (seed === undefined) throw new Error('no hanse seed');
+    // HF-SEA-10022 carries no charge and goes; HF-SEA-10023 carries the fees and stays.
+    const trimmed = {
+      ...seed,
+      shipments: seed.shipments.filter(
+        (shipment) => shipment.reference !== DEMO_SHIPMENT && shipment.reference !== 'HF-SEA-10022',
+      ),
+    };
+    const ctx = { dataset: 'hanse', actor: 'test', newId: (prefix: string) => `${prefix}_${randomUUID()}` };
+
+    const result = await resetDataset(tms.db, ctx, trimmed);
+    expect(result.body).toMatchObject({ shipments: 10, voidedCharges: 3 });
+    expect(await count(tms, 'shipments', "dataset = 'hanse' AND reference = 'HF-SEA-10022'")).toBe(0);
+    expect(await count(tms, 'shipments', `dataset = 'hanse' AND reference = '${DEMO_SHIPMENT}'`)).toBe(1);
+    expect(await demoCharges('VOID')).toBe(3);
   });
 });

@@ -1,14 +1,17 @@
 import {
   type EnforcementMode,
+  EnforcementModeSchema,
   type EnforcementState,
   EnforcementStateSchema,
   type Environment,
+  EnvironmentSchema,
   type McpToolName,
   type PolicyDecisionRecord,
   PolicyDecisionRecordSchema,
   type PolicyKind,
   type PolicyRecord,
   type PolicyVariant,
+  type ReplaySource,
   type TenantId,
   type VariantReport,
   VariantReportSchema,
@@ -16,13 +19,7 @@ import {
   VariantSelectionSchema,
 } from '@bosun/contracts';
 import { loadSessions, toSessionCalls } from '@bosun/policies';
-import {
-  type PolicyDoc,
-  type RecordedSession,
-  RecordedSessionSchema,
-  renderTemplate,
-  replaySession,
-} from '@bosun/policy-kit';
+import { type PolicyDoc, type RecordedSession, renderTemplate, replaySession } from '@bosun/policy-kit';
 import { z } from 'zod';
 import { intColumnOrNull, isoColumn, isoColumnOrNull, type Sql, stripNulls, textArray } from '../../db/db.ts';
 import type { Deps } from '../../deps.ts';
@@ -30,6 +27,7 @@ import type { AuthContext } from '../../http/auth.ts';
 import { recordAudit } from '../../lib/audit.ts';
 import { conflict, decodeCursor, encodeCursor, environmentsOf, invalid, notFound } from '../common.ts';
 import type { Pack } from './pack.ts';
+import { loadRecordedSessions } from './recordings.ts';
 import { ensurePolicy, loadPolicies, upsertActivation } from './repository.ts';
 
 const SelectionRow = z.object({
@@ -62,6 +60,7 @@ const DecisionRow = z.object({
 
 export interface ReplaySessions {
   readonly synthetic: boolean;
+  readonly source: ReplaySource;
   readonly sessions: readonly RecordedSession[];
 }
 
@@ -118,19 +117,23 @@ export class PoliciesService {
   }
 
   /**
-   * The gateway call sessions replays run on: the tenant's recorded sessions of the environment, or, while it
-   * has none, the pack's synthetic sessions, labelled as such.
+   * The gateway call sessions replays run on: the tenant's own recorded calls of the environment, from its 50
+   * most recent recorded runs (`recordings.ts`), or, while it has none, the pack's synthetic sessions, labelled
+   * as such. The index is read in the tenant's transaction, so row-level security alone decides which recordings
+   * exist, and the calls are read from the tenant's own prefix with its `reader` session: never another tenant's.
    */
-  async replaySessions(tenantId: TenantId, environment: Environment): Promise<ReplaySessions> {
-    const rows = await this.#deps.db.tenant(tenantId, (sql) =>
-      sql.many(
-        z.object({ session: RecordedSessionSchema }),
-        'SELECT session FROM recorded_sessions WHERE environment = $1 ORDER BY recorded_at, session_id LIMIT 50',
-        [environment],
-      ),
-    );
-    if (rows.length > 0) return { synthetic: false, sessions: rows.map((row) => row.session) };
-    return { synthetic: true, sessions: loadSessions(this.#pack.sessionsDir) };
+  async replaySessions(
+    tenantId: TenantId,
+    environment: Environment,
+    signal?: AbortSignal,
+  ): Promise<ReplaySessions> {
+    const recorded = await loadRecordedSessions(this.#deps, {
+      tenantId,
+      environment,
+      ...(signal === undefined ? {} : { signal }),
+    });
+    if (recorded.length > 0) return { synthetic: false, source: 'tenant_recordings', sessions: recorded };
+    return { synthetic: true, source: 'pack_fixtures', sessions: loadSessions(this.#pack.sessionsDir) };
   }
 
   /**
@@ -187,7 +190,7 @@ export class PoliciesService {
       includeBaseline: true,
       variantOverride: variantId,
     });
-    const replay = await this.replaySessions(tenantId, 'test');
+    const replay = await this.replaySessions(tenantId, 'test', signal);
     const { manifest } = this.#pack.loaded;
     return VariantReportSchema.parse({
       variant,
@@ -199,6 +202,7 @@ export class PoliciesService {
       },
       replay: {
         synthetic: replay.synthetic,
+        source: replay.source,
         sessions: replay.sessions.map((session) => {
           const result = replaySession(toSessionCalls(session, gatewayArn), policies, this.#pack.schema);
           return {
@@ -221,8 +225,16 @@ export class PoliciesService {
   }
 
   /**
-   * Records the tenant's choice for a tool and applies it to the engines of the tenant's environments: the chosen
-   * variant goes in, the variant it replaces comes out (two run-fee permits side by side would allow the larger).
+   * Records the tenant's choice for a tool and applies it to the test engine at once: the chosen variant goes in,
+   * the variant it replaces comes out (two run-fee permits side by side would allow the larger).
+   *
+   * Prod is not touched here. It takes the choice when a workflow version is next promoted there (the deployer
+   * syncs the engine before the version goes live), as everything else reaches prod: after it ran on test (§6.6,
+   * lifecycle stage 5). The version promoted then was compiled under the same choice, so the engine's temporal
+   * limit and the durable limit in its run context change together.
+   *
+   * The report the person had open must be this variant's own: its verification report once one exists, or, for
+   * a variant labelled `tested`, its replay report. Any other value would record a confirmation nobody gave.
    */
   async select(
     auth: AuthContext,
@@ -230,9 +242,22 @@ export class PoliciesService {
     signal: AbortSignal,
   ): Promise<{ selection: VariantSelection; policy: PolicyRecord }> {
     const group = this.#pack.groupOf(request.variantId);
-    if (group === undefined || group.tool !== request.tool) {
+    const variant = this.#pack.variants().find((candidate) => candidate.variantId === request.variantId);
+    if (group === undefined || group.tool !== request.tool || variant === undefined) {
       throw invalid(`"${request.variantId}" is not a variant for ${request.tool}.`);
     }
+    const shownRefs = [
+      ...(this.#pack.loaded.verificationReportExists ? [variant.verificationReportRef] : []),
+      ...(variant.assurance === 'tested' ? [variant.replayReportRef] : []),
+    ];
+    if (!shownRefs.includes(request.reportShownRef)) {
+      throw invalid(`The report shown must be one of ${request.variantId}'s own reports.`, {
+        reportShownRef: request.reportShownRef,
+        accepted: shownRefs,
+      });
+    }
+    // The pack was checked on load; checked again for the variant chosen, because this is where it starts to bind.
+    this.#pack.assertDurableTwin(request.variantId);
     const tenantId = auth.tenant.tenantId;
     const now = this.#deps.clock.now();
     const environments = await this.#deps.db.tenant(tenantId, async (sql) => {
@@ -259,12 +284,12 @@ export class PoliciesService {
         actor: auth.userId,
         action: 'policy.variant.selected',
         subject: request.variantId,
-        details: { tool: request.tool, reportShownRef: request.reportShownRef },
+        details: { tool: request.tool, reportShownRef: request.reportShownRef, appliedTo: ['test'] },
         at: now,
       });
       return environmentsOf(sql);
     });
-    for (const environment of environments)
+    for (const environment of environments.filter((candidate) => candidate === 'test'))
       await this.syncEnvironment(tenantId, environment, auth.userId, signal);
     return this.#deps.db.tenant(tenantId, async (sql) => {
       const selection = (await this.selections(sql)).find((candidate) => candidate.tool === request.tool);
@@ -363,8 +388,16 @@ export class PoliciesService {
     }
   }
 
-  async enforcement(auth: AuthContext): Promise<EnforcementState[]> {
-    const rows = await this.#deps.db.tenant(auth.tenant.tenantId, (sql) =>
+  /**
+   * Each environment's mode as its gateway reports it now (D-026), not as the registry recorded it: a stack
+   * deploy that touches the gateway sends the template's `ENFORCE` and the registry never hears of it. The
+   * registry's who and when are shown only while they describe the mode the gateway has; after a reset they
+   * would credit a person with a mode they did not set. A gateway that cannot be read fails the request rather
+   * than falling back to the record, which is exactly the value that may be wrong.
+   */
+  async enforcement(auth: AuthContext, signal?: AbortSignal): Promise<EnforcementState[]> {
+    const tenantId = auth.tenant.tenantId;
+    const rows = await this.#deps.db.tenant(tenantId, (sql) =>
       sql.many(
         z.object({
           environment: z.string(),
@@ -376,15 +409,30 @@ export class PoliciesService {
           ORDER BY CASE environment WHEN 'test' THEN 0 ELSE 1 END`,
       ),
     );
-    return rows.map((row) =>
-      EnforcementStateSchema.parse(
-        stripNulls({
-          environment: row.environment,
-          mode: row.enforcement_mode,
-          updatedAt: row.enforcement_updated_at,
-          updatedBy: row.enforcement_updated_by,
-        }),
-      ),
+    return Promise.all(
+      rows.map(async (row) => {
+        const environment = EnvironmentSchema.parse(row.environment);
+        const mode = await this.#deps.ports.policyAdmin.getEnforcementMode({
+          tenantId,
+          environment,
+          ...(signal === undefined ? {} : { signal }),
+        });
+        const recorded = EnforcementModeSchema.safeParse(row.enforcement_mode);
+        const attributed = recorded.success && mode === recorded.data;
+        return EnforcementStateSchema.parse(
+          stripNulls({
+            environment,
+            mode,
+            // Shown beside the gateway's mode so that a reset by a stack deploy is visible as drift.
+            recordedMode: recorded.success ? recorded.data : null,
+            // Who set the recorded mode and when, whether or not the gateway still has it.
+            recordedAt: recorded.success ? row.enforcement_updated_at : null,
+            recordedBy: recorded.success ? row.enforcement_updated_by : null,
+            updatedAt: attributed ? row.enforcement_updated_at : null,
+            updatedBy: attributed ? row.enforcement_updated_by : null,
+          }),
+        );
+      }),
     );
   }
 
@@ -419,7 +467,8 @@ export class PoliciesService {
         at: now,
       });
     });
-    const state = (await this.enforcement(auth)).find(
+    // Read back from the gateway: the answer says what the gateway does now, not what was asked of it.
+    const state = (await this.enforcement(auth, signal)).find(
       (candidate) => candidate.environment === request.environment,
     );
     if (state === undefined) throw notFound(`Environment ${request.environment}`);

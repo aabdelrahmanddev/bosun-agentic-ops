@@ -1,7 +1,7 @@
 import { describeError, withTimeout } from '@bosun/core';
 import { ZodError } from 'zod';
 import { createLogger } from './logger.ts';
-import type { InterceptorDeps } from './ports.ts';
+import type { InterceptorDeps, TimeLeft } from './ports.ts';
 import type { InterceptorOutput } from './wire.ts';
 
 /**
@@ -22,7 +22,12 @@ export async function runIntercepted(
   event: unknown,
   context: LambdaClock | undefined,
   deps: () => InterceptorDeps,
-  logic: (deps: InterceptorDeps, event: unknown, signal: AbortSignal) => Promise<InterceptorOutput>,
+  logic: (
+    deps: InterceptorDeps,
+    event: unknown,
+    signal: AbortSignal,
+    timeLeft: TimeLeft,
+  ) => Promise<InterceptorOutput>,
   failClosed: (event: unknown) => InterceptorOutput,
 ): Promise<InterceptorOutput> {
   let resolved: InterceptorDeps;
@@ -38,8 +43,10 @@ export async function runIntercepted(
   }
   const remaining = context?.getRemainingTimeInMillis() ?? Number.POSITIVE_INFINITY;
   const timeoutMs = Math.max(1, Math.min(resolved.deadlineMs, remaining - RETURN_MARGIN_MS));
+  const started = performance.now();
+  const timeLeft: TimeLeft = () => timeoutMs - (performance.now() - started);
   try {
-    return await withTimeout((signal) => logic(resolved, event, signal), {
+    return await withTimeout((signal) => logic(resolved, event, signal, timeLeft), {
       timeoutMs,
       sleep: resolved.sleep,
       what: 'The interceptor',

@@ -1,6 +1,7 @@
 import type {
   AslDefinition,
   ContextCitation,
+  DeploymentRecord,
   EnforcementMode,
   Environment,
   EvaluationResult,
@@ -80,6 +81,11 @@ export interface PolicyAdmin {
   deletePolicy(request: TenantScope & { enginePolicyId: string; signal?: AbortSignal }): Promise<void>;
   /** The gateway-wide mode: in `LOG_ONLY` every call succeeds whatever the policies say. */
   setEnforcementMode(request: TenantScope & { mode: EnforcementMode; signal?: AbortSignal }): Promise<void>;
+  /**
+   * The mode the gateway has now, read from the gateway itself (D-026): a stack deploy can reset it to `ENFORCE`
+   * behind the registry's back. A gateway without a policy engine is an error, not a mode.
+   */
+  getEnforcementMode(request: TenantScope & { signal?: AbortSignal }): Promise<EnforcementMode>;
   /** The gateway ARN the policies of a tenant environment are rendered for. */
   gatewayArn(request: TenantScope & { signal?: AbortSignal }): Promise<string>;
 }
@@ -89,7 +95,9 @@ export interface PolicyAdmin {
 export interface StateMachineAdmin {
   /**
    * Creates or updates the workflow's state machine in the pool account (deployer role), tagged with project,
-   * stage, tenant and environment, and publishes a version. Returns the version ARN runs start on.
+   * stage, tenant and environment, and publishes a version. Returns the version ARN runs start on. An existing
+   * machine whose tenant or environment tag differs from the request is refused with `isolation_violation`
+   * and left unchanged: the executor takes a run's tenant from those tags.
    */
   deploy(
     request: TenantScope & {
@@ -139,6 +147,11 @@ export interface StoredObject {
 export interface TenantObjects {
   /** Content-addressed bundle (deployer role). Writing the same bundle twice changes nothing. */
   putBundle(request: { tenantId: TenantId; bundle: ReleaseBundle; signal?: AbortSignal }): Promise<string>;
+  /**
+   * The deployment record of a tenant environment (deployer role), at `deploymentRecordObjectKey`, replacing the
+   * previous one. Returns the object key.
+   */
+  putDeploymentRecord(request: { record: DeploymentRecord; signal?: AbortSignal }): Promise<string>;
   /** A payload of a run (starter role, under the run's payload prefix). */
   putPayload(
     request: TenantScope & { key: string; body: Uint8Array; contentType: string; signal?: AbortSignal },
@@ -151,6 +164,33 @@ export interface TenantObjects {
   }): Promise<StoredObject | undefined>;
   /** Lists keys under a prefix of the tenant, in key order (reader role). */
   listKeys(request: { tenantId: TenantId; prefix: string; signal?: AbortSignal }): Promise<string[]>;
+  /** Lists objects under a prefix of the tenant with the time each was written, in key order (reader role). */
+  listObjects(request: { tenantId: TenantId; prefix: string; signal?: AbortSignal }): Promise<ListedObject[]>;
+}
+
+/** An object of a listing: its key and when it was written (ISO 8601). */
+export interface ListedObject {
+  readonly key: string;
+  readonly lastModified: string;
+}
+
+// --- Webhook signing secrets (cell account, the service's own role) -----------------------------------
+
+/**
+ * The HMAC key of each webhook endpoint, one Secrets Manager secret per hook at `webhookSecretName` (D-028). The
+ * registry keeps only the name. The secret lives in the cell account, so the service's task role reaches it
+ * directly: no tenant session is involved, and the name, built from the tenant and the hook id, is the scope.
+ */
+export interface WebhookSecrets {
+  /** Creates the hook's secret, tagged with the project, the stage and the tenant. Returns its name. */
+  create(request: {
+    tenantId: TenantId;
+    hookId: string;
+    secret: string;
+    signal?: AbortSignal;
+  }): Promise<string>;
+  /** The hook's secret, or undefined when there is none (never created, or deleted). */
+  read(request: { tenantId: TenantId; hookId: string; signal?: AbortSignal }): Promise<string | undefined>;
 }
 
 // --- Context graph (persona roles and deployer) ------------------------------------------------------

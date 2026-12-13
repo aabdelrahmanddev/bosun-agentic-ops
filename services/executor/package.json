@@ -23,10 +23,14 @@
     "@aws-sdk/client-kms": "^3.1189.0",
     "@aws-sdk/client-sfn": "^3.1189.0",
     "@aws-sdk/client-eventbridge": "^3.1189.0",
-    "@aws-sdk/client-cognito-identity-provider": "^3.1189.0",
-    "@aws-sdk/client-secrets-manager": "^3.1189.0"
+    "@aws-sdk/client-secrets-manager": "^3.1189.0",
+    "@aws-sdk/client-sqs": "^3.1189.0",
+    "@aws-sdk/client-ssm": "^3.1189.0",
+    "@aws-sdk/client-sts": "^3.1189.0",
+    "@bosun/interceptor": "*"
   },
   "devDependencies": {
-    "@types/aws-lambda": "^8.10.165"
+    "@types/aws-lambda": "^8.10.165",
+    "@smithy/types": "^4.21.0"
   }
 }

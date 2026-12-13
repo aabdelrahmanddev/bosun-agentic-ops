@@ -76,6 +76,12 @@ export interface StepStore {
   nextSequence(runId: RunId): Promise<number>;
   /** The policy-session generation of the run; 0 until a policy change bumps it. */
   generation(runId: RunId): Promise<number>;
+  /**
+   * Moves the generation from `from` to `from + 1` in one conditional write, unless it is no longer `from`;
+   * answers the generation stored afterwards. Callers that all saw `from` move it once between them, and a
+   * caller with a stale `from` never moves it past a generation nobody has used.
+   */
+  advanceGeneration(runId: RunId, from: number): Promise<number>;
   budget(runId: RunId): Promise<BudgetState>;
   /** Reserves `microUsd` unless spent plus reserved would pass `limitMicroUsd`. */
   reserveBudget(runId: RunId, microUsd: number, limitMicroUsd: number): Promise<boolean>;
@@ -166,7 +172,13 @@ export interface ModelTurn {
  * the evaluation harness build theirs, so what is evaluated is what runs.
  */
 export interface ModelRequest {
+  /** What the call is priced, recorded and traced as. */
   readonly modelId: string;
+  /**
+   * The tenant environment's application inference profile for `modelId`: what Bedrock is called with, so
+   * that Bedrock attributes the usage to the tenant (§5.3).
+   */
+  readonly profileArn: string;
   /** Built from the bundle only (`buildSystemPrompt`): nothing a sender supplied is ever in here. */
   readonly system: string;
   /** The untrusted step input in its delimited block first; then, on the re-ask, the reply and the repair. */
@@ -240,5 +252,6 @@ export interface ExecutorDeps {
 
 export interface BundleCache {
   get(scope: TenantScope, bundleHash: string): Promise<ReleaseBundle>;
-  deployment(scope: TenantScope): Promise<DeploymentRecord>;
+  /** The tenant environment's deployment record; `fresh` reads it past the cache and caches what it read. */
+  deployment(scope: TenantScope, options?: { readonly fresh?: boolean }): Promise<DeploymentRecord>;
 }

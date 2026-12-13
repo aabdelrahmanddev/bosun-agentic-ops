@@ -1,12 +1,18 @@
 import { createHmac } from 'node:crypto';
 import {
   bundleObjectKey,
+  type DeploymentRecord,
+  DeploymentRecordSchema,
+  deploymentRecordObjectKey,
   type EnforcementMode,
   type Environment,
   type JsonObject,
   type JsonValue,
+  PlatformError,
+  type StageName,
   stateMachineName,
   type TenantId,
+  webhookSecretName,
 } from '@bosun/contracts';
 import type { Signer, Verifier } from '@bosun/core';
 import type { Ports } from '../../src/deps.ts';
@@ -19,6 +25,7 @@ import type {
   StateMachineAdmin,
   StoredObject,
   TenantObjects,
+  WebhookSecrets,
 } from '../../src/ports/aws.ts';
 import { ScriptedModel } from './model.ts';
 
@@ -78,6 +85,16 @@ export class FakePolicyAdmin implements PolicyAdmin {
     this.modes.set(`${request.tenantId}/${request.environment}`, request.mode);
   }
 
+  /** `<tenant>/<env>` whose gateway cannot be read, as if `GetGateway` failed. */
+  readonly unreadable = new Set<string>();
+
+  /** A gateway nobody switched is in `ENFORCE`, as the tenant stacks declare it. */
+  async getEnforcementMode(request: Parameters<PolicyAdmin['getEnforcementMode']>[0]) {
+    const key = `${request.tenantId}/${request.environment}`;
+    if (this.unreadable.has(key)) throw new Error('GetGateway failed');
+    return this.modes.get(key) ?? 'ENFORCE';
+  }
+
   async gatewayArn(request: { tenantId: TenantId; environment: Environment }) {
     return `arn:aws:bedrock-agentcore:${REGION}:${POOL}:gateway/bosun-dev-${request.tenantId}-${request.environment}-abc123`;
   }
@@ -96,8 +113,17 @@ export class FakeStateMachines implements StateMachineAdmin {
     definition: JsonObject;
     versionArn: string;
   }[] = [];
+  /** Answer the next deploy as the adapter does for a machine tagged for another tenant environment. */
+  refuseNext = false;
 
   async deploy(request: Parameters<StateMachineAdmin['deploy']>[0]) {
+    if (this.refuseNext) {
+      this.refuseNext = false;
+      throw new PlatformError(
+        'isolation_violation',
+        'The existing state machine is not tagged for this tenant environment; it was left unchanged.',
+      );
+    }
     const arn = `arn:aws:states:${REGION}:${POOL}:stateMachine:${stateMachineName('dev', request.tenantId, request.environment, request.workflow)}`;
     const versionArn = `${arn}:${this.deployed.length + 1}`;
     this.deployed.push({
@@ -138,6 +164,9 @@ export class FakeExecutions implements ExecutionStarter {
   }
 }
 
+/** The write time a listing shows for an object the test put without one. */
+export const LISTED_AT = '2026-12-13T08:00:00.000Z';
+
 export class FakeObjects implements TenantObjects {
   readonly objects = new Map<string, StoredObject>();
 
@@ -150,20 +179,52 @@ export class FakeObjects implements TenantObjects {
     return key;
   }
 
+  /** Every deployment record written, in order. */
+  readonly records: DeploymentRecord[] = [];
+  /** Fail the next deployment record write, as S3 would. */
+  failNextRecord = false;
+
+  async putDeploymentRecord(request: Parameters<TenantObjects['putDeploymentRecord']>[0]) {
+    if (this.failNextRecord) {
+      this.failNextRecord = false;
+      throw new Error('PutObject failed');
+    }
+    const record = DeploymentRecordSchema.parse(request.record);
+    const key = deploymentRecordObjectKey(record.tenantId, record.environment);
+    this.records.push(record);
+    this.objects.set(key, {
+      body: new TextEncoder().encode(JSON.stringify(record)),
+      contentType: 'application/json',
+    });
+    return key;
+  }
+
   async putPayload(request: Parameters<TenantObjects['putPayload']>[0]) {
     if (!request.key.startsWith(`${request.tenantId}/`)) throw new Error('key outside the tenant');
     this.objects.set(request.key, { body: request.body, contentType: request.contentType });
   }
 
+  /** Every read and listing, with the tenant whose session made it: what an isolation test checks. */
+  readonly reads: { tenantId: TenantId; key: string }[] = [];
+  /** When each object was written, for listings; objects put without a time show `LISTED_AT`. */
+  readonly modified = new Map<string, string>();
+
   async getObject(request: { tenantId: TenantId; key: string }) {
+    this.reads.push({ tenantId: request.tenantId, key: request.key });
     if (!request.key.startsWith(`${request.tenantId}/`)) return undefined;
     return this.objects.get(request.key);
   }
 
   async listKeys(request: { tenantId: TenantId; prefix: string }) {
+    return (await this.listObjects(request)).map((object) => object.key);
+  }
+
+  async listObjects(request: { tenantId: TenantId; prefix: string }) {
+    this.reads.push({ tenantId: request.tenantId, key: request.prefix });
     return [...this.objects.keys()]
       .filter((key) => key.startsWith(request.prefix) && key.startsWith(`${request.tenantId}/`))
-      .sort();
+      .sort()
+      .map((key) => ({ key, lastModified: this.modified.get(key) ?? LISTED_AT }));
   }
 
   put(key: string, text: string, contentType = 'text/markdown', retainUntil?: string): void {
@@ -232,6 +293,39 @@ export class FakeEvaluations implements EvaluationRunner {
   }
 }
 
+/**
+ * Secrets Manager for webhook signing secrets, in memory, under the names and with the tags the adapter uses.
+ * `delete` stands in for a secret removed outside the platform; `reads` counts the lookups.
+ */
+export class FakeWebhookSecrets implements WebhookSecrets {
+  readonly secrets = new Map<string, { value: string; tags: Record<string, string> }>();
+  reads = 0;
+  readonly #stage: StageName;
+
+  constructor(stage: StageName = 'dev') {
+    this.#stage = stage;
+  }
+
+  async create(request: { tenantId: TenantId; hookId: string; secret: string }): Promise<string> {
+    const name = webhookSecretName(this.#stage, request.tenantId, request.hookId);
+    if (this.secrets.has(name)) throw new PlatformError('conflict', `Secret ${name} exists.`);
+    this.secrets.set(name, {
+      value: request.secret,
+      tags: { project: 'workflow-os', env: this.#stage, 'bosun:tenant': request.tenantId },
+    });
+    return name;
+  }
+
+  async read(request: { tenantId: TenantId; hookId: string }): Promise<string | undefined> {
+    this.reads += 1;
+    return this.secrets.get(webhookSecretName(this.#stage, request.tenantId, request.hookId))?.value;
+  }
+
+  delete(name: string): void {
+    this.secrets.delete(name);
+  }
+}
+
 /** HMAC stands in for KMS signing; the verifier checks the same key. */
 export class FakeSigner implements Signer, Verifier {
   readonly keyId: string;
@@ -261,6 +355,7 @@ export interface FakePorts extends Ports {
   readonly objects: FakeObjects;
   readonly context: FakeContext;
   readonly evaluations: FakeEvaluations;
+  readonly webhookSecrets: FakeWebhookSecrets;
   readonly approvalSigner: FakeSigner;
   readonly manifestSigner: FakeSigner;
 }
@@ -275,6 +370,7 @@ export function fakePorts(): FakePorts {
     objects: new FakeObjects(),
     context: new FakeContext(),
     evaluations: new FakeEvaluations(),
+    webhookSecrets: new FakeWebhookSecrets(),
     approvalSigner: new FakeSigner('approval-key'),
     manifestSigner: new FakeSigner('manifest-key'),
   };

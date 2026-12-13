@@ -1,11 +1,12 @@
-import { AgentHostEnvSchema } from '@bosun/contracts';
+import { AgentHostEnvSchema, ModelProfilesJsonSchema } from '@bosun/contracts';
 import type { z } from 'zod';
 
 /**
  * The host's environment. The guardrail comes with both of its variables or neither: a host that was meant to
- * screen its model calls must not start without screening them.
+ * screen its model calls must not start without screening them. `MODEL_PROFILES` is parsed here, so a host
+ * whose profile map is not one does not start.
  */
-export const HostConfigSchema = AgentHostEnvSchema.refine(
+export const HostConfigSchema = AgentHostEnvSchema.extend({ MODEL_PROFILES: ModelProfilesJsonSchema }).refine(
   (env) => (env.GUARDRAIL_ID === undefined) === (env.GUARDRAIL_VERSION === undefined),
   'GUARDRAIL_ID and GUARDRAIL_VERSION are set together',
 );

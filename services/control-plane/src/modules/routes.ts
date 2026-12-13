@@ -7,6 +7,7 @@ import { connectionRoutes } from './connections/routes.ts';
 import { contextRoutes } from './context/routes.ts';
 import { learnRoutes } from './learn/routes.ts';
 import { ontologyRoutes } from './ontology/routes.ts';
+import { operatorRoutes } from './operator/routes.ts';
 import { policyRoutes } from './policies/routes.ts';
 import { runRoutes } from './runs/routes.ts';
 import { registerWebhook } from './runs/webhook.ts';
@@ -23,6 +24,7 @@ export function registerRoutes(app: FastifyInstance, router: Router, services: S
   policyRoutes(router, services.policies, services.customPolicies);
   runRoutes(router, services.runs, services.streamTiming);
   approvalRoutes(router, services.approvals);
+  operatorRoutes(router, services.operators);
   learnRoutes(router, services.learn);
   registerWebhook(app, deps, services.runs);
 }

@@ -1,8 +1,8 @@
-import { type JsonObject, JsonObjectSchema, payloadObjectPrefix } from '@bosun/contracts';
+import { type JsonObject, JsonObjectSchema, payloadObjectPrefix, policySessionId } from '@bosun/contracts';
 import { DEFAULT_IN_FLIGHT_SECONDS, resolveReconcile } from '@bosun/core';
 import { describe, expect, it } from 'vitest';
 import { interceptRequest } from '../src/request.ts';
-import { interceptResponse } from '../src/response.ts';
+import { interceptResponse, responseFailure } from '../src/response.ts';
 import {
   CHARGE,
   descriptor,
@@ -312,6 +312,102 @@ describe('durable limits', () => {
     expect(
       h.objects.decisions.some((record) => record.source === 'policy_engine' && record.effect === 'deny'),
     ).toBe(true);
+  });
+});
+
+describe('a policy session the engine refused (409, a temporal policy changed)', () => {
+  const refusal = { jsonrpc: '2.0', id: 1, error: { code: -32_000, message: 'Policy session invalidated' } };
+  const limits = { tms___postCharge: { sumMinor: 20_000 } };
+  const passedThrough = (body: JsonObject) => ({
+    interceptorOutputVersion: '1.0',
+    mcp: { transformedGatewayResponse: { statusCode: 409, body } },
+  });
+
+  /** The request interceptor reserves the write; then the engine refuses the session instead of the target. */
+  async function reservedThenRefused(h: Harness) {
+    const token = await runContext(h.clock, { limits });
+    const event = requestEvent('tms___postCharge', CHARGE, { runContext: token, idempotencyKey: STEP_KEY });
+    const forwarded = await interceptRequest(h.deps, event, signal());
+    expect(forwarded.mcp.transformedGatewayRequest).toBeDefined();
+    expect([...h.ledger.counters.values()][0]).toMatchObject({ count: 1, sumMinor: 18_000 });
+    return responseEvent(event, 409, refusal);
+  }
+
+  it('passes the 409 of a write through unchanged and closes the entry as not dispatched, share given back', async () => {
+    const h = harness();
+    const output = await interceptResponse(h.deps, await reservedThenRefused(h), signal());
+    expect(output).toEqual(passedThrough(refusal));
+    expect([...h.ledger.entries.values()][0]?.entry).toMatchObject({
+      state: 'FAILED_DEFINITE',
+      failure: { code: 'policy_session_invalidated' },
+    });
+    expect([...h.ledger.counters.values()][0]).toMatchObject({ count: 0, sumMinor: 0 });
+    expect(h.objects.decisions).toContainEqual(
+      expect.objectContaining({
+        source: 'policy_engine',
+        effect: 'deny',
+        reason: 'policy_session_invalidated',
+      }),
+    );
+
+    // The caller renews its session and sends the same call with the same key: it reaches the target once.
+    const tms = new FakeTms();
+    const renewed = await runContext(h.clock, { limits, gen: 1 });
+    const again = await viaGateway(
+      h,
+      requestEvent('tms___postCharge', CHARGE, {
+        runContext: renewed,
+        idempotencyKey: STEP_KEY,
+        sessionId: policySessionId(RUN_ID, 1),
+        id: 2,
+      }),
+      tms.target,
+    );
+    expect(again.dispatched).toBe(true);
+    expect(tms.effects).toEqual(['charge:chg_1']);
+    expect([...h.ledger.entries.values()][0]?.entry).toMatchObject({ state: 'COMMITTED', attempts: 2 });
+    expect([...h.ledger.counters.values()][0]).toMatchObject({ count: 1, sumMinor: 18_000 });
+  });
+
+  it('passes the 409 of a read through unchanged and records it as the engine’s refusal', async () => {
+    const h = harness();
+    const token = await runContext(h.clock);
+    const event = requestEvent('tms___getShipment', { reference: 'HF-SEA-10023' }, { runContext: token });
+    const output = await interceptResponse(h.deps, responseEvent(event, 409, refusal), signal());
+    expect(output).toEqual(passedThrough(refusal));
+    expect(h.objects.decisions).toEqual([
+      expect.objectContaining({ effect: 'deny', reason: 'policy_session_invalidated' }),
+    ]);
+  });
+
+  it('still passes the 409 through when the ledger cannot record it, or the invocation fails; the entry stays open', async () => {
+    const h = harness();
+    const event = await reservedThenRefused(h);
+    h.ledger.fault = 'error';
+    expect(await interceptResponse(h.deps, event, signal())).toEqual(passedThrough(refusal));
+    expect(responseFailure(event)).toEqual(passedThrough(refusal));
+    // Not closed: the next attempt finds it in flight and reconciles, as for any open write.
+    expect([...h.ledger.entries.values()][0]?.entry.state).toBe('RESERVED');
+  });
+
+  it('leaves alone an entry that another attempt has claimed since', async () => {
+    const h = harness();
+    const stale = await reservedThenRefused(h);
+    h.clock.advanceSeconds(DEFAULT_IN_FLIGHT_SECONDS + 1);
+    // A later attempt resends under the same key (native): the entry is now that attempt's.
+    const renewed = await runContext(h.clock, { limits, gen: 1 });
+    await interceptRequest(
+      h.deps,
+      requestEvent('tms___postCharge', CHARGE, {
+        runContext: renewed,
+        idempotencyKey: STEP_KEY,
+        sessionId: policySessionId(RUN_ID, 1),
+        id: 3,
+      }),
+      signal(),
+    );
+    expect(await interceptResponse(h.deps, stale, signal())).toEqual(passedThrough(refusal));
+    expect([...h.ledger.entries.values()][0]?.entry).toMatchObject({ state: 'RESERVED', attempts: 2 });
   });
 });
 

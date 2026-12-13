@@ -14,7 +14,15 @@ import {
   resolveInput,
   toApprovalRequestMessage,
 } from '@bosun/core';
-import { appendAudit, compiledStep, currentItem, emit, expressionScope, type TaskContext } from './run.ts';
+import {
+  appendAudit,
+  compiledStep,
+  currentItem,
+  deployedBundle,
+  emit,
+  expressionScope,
+  type TaskContext,
+} from './run.ts';
 import { prepareStepCall } from './steps.ts';
 
 /**
@@ -24,10 +32,8 @@ import { prepareStepCall } from './steps.ts';
  * control plane's write is keyed on it.
  */
 
-function authorOf(ctx: TaskContext): UserId {
-  const deployed = Object.hasOwn(ctx.deployment.bundles, ctx.bundle.bundleHash)
-    ? ctx.deployment.bundles[ctx.bundle.bundleHash]
-    : undefined;
+async function authorOf(ctx: TaskContext): Promise<UserId> {
+  const deployed = await deployedBundle(ctx, ctx.bundle.bundleHash);
   if (deployed === undefined) {
     // Without the author the four-eyes rule (the author may not approve) cannot be applied, so no request.
     throw new PlatformError('validation', 'The deployment record does not list the bundle of this run.');
@@ -59,7 +65,7 @@ export async function openApproval(
     stepId: step.id,
     ...(itemKey === undefined ? {} : { itemKey }),
     requestedBy: task.run.initiator,
-    authoredBy: authorOf(ctx),
+    authoredBy: await authorOf(ctx),
   };
   let request: ReturnType<typeof buildGateApprovalRequest>;
   if (task.origin === 'policy_denial') {

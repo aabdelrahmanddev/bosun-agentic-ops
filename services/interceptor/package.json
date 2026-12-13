@@ -15,7 +15,8 @@
     "zod": "^4.6.7",
     "@aws-sdk/client-dynamodb": "^3.1189.0",
     "@aws-sdk/lib-dynamodb": "^3.1189.0",
-    "@aws-sdk/client-kms": "^3.1189.0"
+    "@aws-sdk/client-s3": "^3.1189.0",
+    "@aws-sdk/client-sts": "^3.1189.0"
   },
   "devDependencies": {
     "@types/aws-lambda": "^8.10.165"

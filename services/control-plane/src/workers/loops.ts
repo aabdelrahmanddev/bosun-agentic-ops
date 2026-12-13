@@ -2,7 +2,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { QueueConsumer, QueueMessage } from '../ports/aws.ts';
 
 /**
- * The service's background work: two queue consumers (run events, approval requests) and two timers (the outbox
+ * The service's background work: two queue consumers (run events; approval and operator requests) and two timers (the outbox
  * relay, the approval expiry sweep). Each loop stops when the signal aborts and is awaited at shutdown, so an
  * in-flight message is finished, not cut off.
  */

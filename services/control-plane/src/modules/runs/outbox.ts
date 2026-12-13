@@ -3,6 +3,7 @@ import {
   EnvironmentSchema,
   isPlatformError,
   JsonObjectSchema,
+  OperatorTaskOutputSchema,
   RunExecutionInputSchema,
   RunIdSchema,
   type TenantId,
@@ -45,6 +46,13 @@ export const OutboxPayloadSchema = z.discriminatedUnion('kind', [
       z.object({ success: JsonObjectSchema }),
       z.object({ failure: z.object({ error: z.string().min(1), cause: z.string() }) }),
     ]),
+  }),
+  z.object({
+    kind: z.literal('send_operator_result'),
+    environment: EnvironmentSchema,
+    requestId: z.string().min(1),
+    /** Always a success: every decision, `abandon` included, is an outcome the state machine branches on. */
+    output: OperatorTaskOutputSchema,
   }),
 ]);
 export type OutboxPayload = z.infer<typeof OutboxPayloadSchema>;
@@ -157,6 +165,16 @@ export class OutboxRelay {
           [payload.approvalId],
         );
         await executions.sendTaskResult({ ...scope, taskToken, result: payload.result });
+        return;
+      }
+      case 'send_operator_result': {
+        // Read under the tenant's row-level security: a request id of another tenant finds no token.
+        const { task_token: taskToken } = await sql.one(
+          z.object({ task_token: z.string() }),
+          'SELECT task_token FROM operator_requests WHERE request_id = $1',
+          [payload.requestId],
+        );
+        await executions.sendTaskResult({ ...scope, taskToken, result: { success: payload.output } });
         return;
       }
     }

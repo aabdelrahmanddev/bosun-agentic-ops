@@ -124,6 +124,10 @@ export function secretsStore(client: SecretsManagerClient, signal: AbortSignal):
 const parameterCache = new Map<string, { value: string; until: number }>();
 const PARAMETER_CACHE_MS = 5 * 60 * 1000;
 
+/**
+ * The tenant environment's parameters, read through its tenant session and kept for five minutes by full name
+ * (so per tenant environment): a redeployed gateway URL or model profile is picked up within that time.
+ */
 export function tenantParameters(options: {
   readonly client: SSMClient;
   readonly stage: StageName;

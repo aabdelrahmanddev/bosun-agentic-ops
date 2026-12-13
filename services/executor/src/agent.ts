@@ -3,12 +3,17 @@ import {
   AGENT_INVOCATION_VERSION,
   type AgentConfig,
   type AgentInvocation,
+  type AgentInvocationResult,
   AgentInvocationResultSchema,
   type CompiledAgentStep,
   DEFAULT_PORT,
   type ErrorCode,
   type JsonValue,
+  type ModelProfileMap,
+  ModelProfilesJsonSchema,
+  modelProfileArn,
   PlatformError,
+  STEP_ERRORS,
   type StepTaskOf,
   type StepTaskOutput,
 } from '@bosun/contracts';
@@ -19,6 +24,7 @@ import {
   MAX_OUTPUT_TOKENS_PER_CALL,
   priceModelCall,
   resolveInput,
+  StepError,
   sha256Hex,
   unfence,
   validateAgentOutput,
@@ -36,7 +42,7 @@ import {
   worstCaseModelCost,
 } from './run.ts';
 import { stepTimeoutMs } from './steps.ts';
-import { signStepContext } from './tool-call.ts';
+import { policySessionError, renewPolicySession, signStepContext } from './tool-call.ts';
 import { inSpan, traceparentOf } from './tracing.ts';
 
 /**
@@ -116,8 +122,30 @@ function costOf(ctx: TaskContext, modelId: string, usage: ReportedUsage, fallbac
 }
 
 /**
+ * The tenant environment's application inference profiles by model id (§5.3), from the `model-profiles`
+ * parameter, read through the tenant session; the parameter adapter keeps it for five minutes.
+ */
+async function modelProfiles(ctx: TaskContext): Promise<ModelProfileMap> {
+  const parsed = ModelProfilesJsonSchema.safeParse(await ctx.scope.parameters.get('model-profiles'));
+  if (!parsed.success) {
+    throw new PlatformError('internal', 'The model profiles of the tenant environment are not readable.');
+  }
+  return parsed.data;
+}
+
+/** The profile to call `modelId` through. None deployed is a deployment fault: no call is made. */
+function profileFor(profiles: ModelProfileMap, modelId: string): string {
+  const arn = modelProfileArn(profiles, modelId);
+  if (arn === undefined) {
+    throw new PlatformError('internal', `No application inference profile is deployed for ${modelId}.`);
+  }
+  return arn;
+}
+
+/**
  * One model call with the budget held around it, and the fallback model only when the primary is throttled
- * or out on every try and the bundle names a fallback (§6.9).
+ * or out on every try and the bundle names a fallback (§6.9). Each call goes to the tenant environment's
+ * profile of its model; prices, events and traces name the model.
  */
 async function converseWithFallback(
   ctx: TaskContext,
@@ -126,9 +154,21 @@ async function converseWithFallback(
   request: { system: string; messages: readonly ModelTurn[]; itemKey?: string; timeoutMs: number },
 ): Promise<ModelResponse> {
   const maxTokens = Math.min(MAX_OUTPUT_TOKENS_PER_CALL, config.limits.maxTokens);
+  // Every model the step may call has its profile before the first call, as in the agent host: a fallback
+  // without one is a deployment fault found now, not during an outage of the primary.
+  const profiles = await modelProfiles(ctx);
+  const primaryProfile = profileFor(profiles, config.modelId);
+  const fallbackProfile =
+    config.fallbackModelId === undefined ? undefined : profileFor(profiles, config.fallbackModelId);
   const candidates = [
-    ...Array.from({ length: PRIMARY_TRIES }, () => ({ modelId: config.modelId, fallback: false })),
-    ...(config.fallbackModelId === undefined ? [] : [{ modelId: config.fallbackModelId, fallback: true }]),
+    ...Array.from({ length: PRIMARY_TRIES }, () => ({
+      modelId: config.modelId,
+      profileArn: primaryProfile,
+      fallback: false,
+    })),
+    ...(config.fallbackModelId === undefined || fallbackProfile === undefined
+      ? []
+      : [{ modelId: config.fallbackModelId, profileArn: fallbackProfile, fallback: true }]),
   ];
   let last: ModelCallError | undefined;
   for (const [index, candidate] of candidates.entries()) {
@@ -143,6 +183,7 @@ async function converseWithFallback(
         () =>
           ctx.deps.model.converse({
             modelId: candidate.modelId,
+            profileArn: candidate.profileArn,
             system: request.system,
             // A copy: the caller appends the re-ask to its list after this call.
             messages: [...request.messages],
@@ -222,6 +263,18 @@ const RUNTIME_STATUS: ReadonlyArray<readonly [(status: number) => boolean, Error
   [(status) => status >= 500, 'upstream_timeout'],
 ];
 
+/**
+ * Below this, a session on a renewed policy session could do no useful work in the time the attempt has left;
+ * the next attempt starts on the renewed generation with the step's full time.
+ */
+const MIN_RENEWED_SESSION_MS = 10_000;
+
+/**
+ * A session on the agent host, renewed once if the host reports that the gateway refused the policy session
+ * (`policy_session_invalidated`): the generation moves on with `renewPolicySession`, and the host is invoked
+ * again with a run context signed for the new one, within the time this attempt has left. The session's own
+ * tool calls go through the ledger like any other, so a call the host repeats is not sent twice.
+ */
 async function runSession(
   ctx: TaskContext,
   task: StepTaskOf<'step'>,
@@ -231,10 +284,61 @@ async function runSession(
   itemKey: string | undefined,
   timeoutMs: number,
 ): Promise<JsonValue> {
+  const endsAt = ctx.deps.clock.now().getTime() + timeoutMs;
+  let renewed = false;
+  for (;;) {
+    const generation = await ctx.scope.steps.generation(ctx.task.runId);
+    const left = renewed ? endsAt - ctx.deps.clock.now().getTime() : timeoutMs;
+    const result = await invokeHost(ctx, task, step, config, input, itemKey, left, generation);
+    if (result.stopReason === 'error' && result.error?.code === 'policy_session_invalidated') {
+      if (renewed || !(await renewPolicySession(ctx, generation, step.agent))) {
+        throw policySessionError(generation);
+      }
+      if (endsAt - ctx.deps.clock.now().getTime() < MIN_RENEWED_SESSION_MS) {
+        throw new StepError(
+          STEP_ERRORS.retryable,
+          'policy_session_invalidated: renewed, but this attempt has no time left for another session',
+        );
+      }
+      renewed = true;
+      continue;
+    }
+    switch (result.stopReason) {
+      case 'completed': {
+        const validation = validateAgentOutput(config.outputSchema, result.output);
+        if (!validation.valid)
+          throw new PlatformError('validation', 'The agent output did not match its schema.');
+        return validation.value;
+      }
+      case 'policy_denied':
+        throw new PlatformError('policy_denied', 'Policy refused a call the agent needed.');
+      case 'error':
+        // The host's code tells an outage (retry) from an output that failed its schema (fail).
+        throw new PlatformError(result.error?.code ?? 'internal', 'The agent session ended with an error.');
+      default:
+        throw new PlatformError('validation', `The agent stopped at its limit (${result.stopReason}).`);
+    }
+  }
+}
+
+/**
+ * One invocation of the agent host with a run context of `generation`, the budget held around it, and the
+ * host's account of its model and tool calls put on the timeline. Answers the host's result.
+ */
+async function invokeHost(
+  ctx: TaskContext,
+  task: StepTaskOf<'step'>,
+  step: CompiledAgentStep,
+  config: AgentConfig,
+  input: Record<string, JsonValue>,
+  itemKey: string | undefined,
+  timeoutMs: number,
+  generation: number,
+): Promise<AgentInvocationResult> {
   const runtimeArn = await ctx.scope.parameters.get('agent-runtime-arn');
   const invocation: AgentInvocation = {
     v: AGENT_INVOCATION_VERSION,
-    runContext: await signStepContext(ctx, step.id, 'agent', Math.ceil(timeoutMs / 1000) + 60),
+    runContext: await signStepContext(ctx, step.id, 'agent', Math.ceil(timeoutMs / 1000) + 60, generation),
     bundleHash: ctx.bundle.bundleHash,
     agent: step.agent,
     stepId: step.id,
@@ -305,24 +409,7 @@ async function runSession(
         }),
       ),
     ]);
-    switch (result.data.stopReason) {
-      case 'completed': {
-        const validation = validateAgentOutput(config.outputSchema, result.data.output);
-        if (!validation.valid)
-          throw new PlatformError('validation', 'The agent output did not match its schema.');
-        return validation.value;
-      }
-      case 'policy_denied':
-        throw new PlatformError('policy_denied', 'Policy refused a call the agent needed.');
-      case 'error':
-        // The host's code tells an outage (retry) from an output that failed its schema (fail).
-        throw new PlatformError(
-          result.data.error?.code ?? 'internal',
-          'The agent session ended with an error.',
-        );
-      default:
-        throw new PlatformError('validation', `The agent stopped at its limit (${result.data.stopReason}).`);
-    }
+    return result.data;
   } finally {
     if (!settled) await ctx.scope.steps.settleBudget(ctx.task.runId, reserved, 0);
   }

@@ -29,10 +29,9 @@ COPY demo/package.json demo/
 COPY infra/package.json infra/
 COPY web/package.json web/
 
-# The service's tree plus the root's dev dependencies (esbuild). `@bosun/agent-host` is listed only because it
-# declares `@aws-sdk/client-ssm`, which the service uses but does not declare yet; nothing of the host is built.
+# The service's tree plus the root's dev dependencies (esbuild).
 RUN npm ci --workspace @bosun/control-plane --workspace @bosun/contracts --workspace @bosun/core \
-      --workspace @bosun/policy-kit --workspace @bosun/policies --workspace @bosun/agent-host \
+      --workspace @bosun/policy-kit --workspace @bosun/policies \
       --include-workspace-root --ignore-scripts --no-audit --no-fund
 
 COPY tsconfig.base.json ./

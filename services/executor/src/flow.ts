@@ -14,6 +14,7 @@ import { prepareCompensation, resolveForeach, resolveInput } from '@bosun/core';
 import {
   appendAudit,
   compiledStep,
+  deployedConnection,
   emit,
   expressionScope,
   itemKeyOf,
@@ -58,9 +59,7 @@ export async function compensateStep(
   if (tool === undefined)
     throw new PlatformError('validation', `The tool ${compensate.tool} is not in the catalogue.`);
   const { target } = splitMcpToolName(compensate.tool);
-  const connectionId = Object.hasOwn(ctx.deployment.connections, target)
-    ? ctx.deployment.connections[target]
-    : undefined;
+  const connectionId = await deployedConnection(ctx, target);
   if (connectionId === undefined)
     throw new PlatformError('validation', `No connection is deployed for "${target}".`);
 

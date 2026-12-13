@@ -17,7 +17,8 @@ import {
 import { type ResolvedCall, requestTag, resolveCall } from './call.ts';
 import { recordDecision } from './decisions.ts';
 import type { Logger } from './logger.ts';
-import type { InterceptorDeps, ObjectAccess } from './ports.ts';
+import type { InterceptorDeps, ObjectAccess, TimeLeft } from './ports.ts';
+import { recordCall } from './recordings.ts';
 import {
   answer,
   errorResult,
@@ -71,12 +72,31 @@ async function recordedResult(
   return parsed.success ? parsed.data : undefined;
 }
 
+/**
+ * Lets a call through to the policy engine and the target, after recording it for replay. The decision is
+ * taken before this runs. The recording is best effort and bounded by the time left (`recordings.ts`): a
+ * failed or slow recording is logged and the call goes on, so it can neither change the decision nor hold the
+ * call, and it cannot run the invocation into its fail-closed deadline.
+ */
+async function letThrough(
+  deps: InterceptorDeps,
+  body: JsonRpcRequest,
+  call: ResolvedCall,
+  logger: Logger,
+  signal: AbortSignal,
+  timeLeft: TimeLeft,
+): Promise<InterceptorOutput> {
+  await recordCall(deps, logger, signal, timeLeft, call, 'request_interceptor');
+  return forwardRequest(withArguments(body, call.input));
+}
+
 async function handleWrite(
   deps: InterceptorDeps,
   body: JsonRpcRequest,
   call: ResolvedCall,
   logger: Logger,
   signal: AbortSignal,
+  timeLeft: TimeLeft,
 ): Promise<InterceptorOutput> {
   const { write } = call;
   if (write === undefined) throw new Error('handleWrite called for a read');
@@ -134,7 +154,7 @@ async function handleWrite(
       tool: call.tool.mcpName,
       attempt: claimed.entry.attempts,
     });
-    return forwardRequest(withArguments(body, call.input));
+    return letThrough(deps, body, call, logger, signal, timeLeft);
   }
 
   const decision = await beginCall(ledger, deps.clock, {
@@ -152,7 +172,7 @@ async function handleWrite(
   switch (decision.kind) {
     case 'proceed':
       logger.info('write let through', { ...fields, attempt: decision.entry.attempts });
-      return forwardRequest(withArguments(body, call.input));
+      return letThrough(deps, body, call, logger, signal, timeLeft);
     case 'replay': {
       const recorded = await recordedResult(deps, objects, decision.resultRef);
       if (recorded === undefined) {
@@ -176,7 +196,7 @@ async function handleWrite(
     case 'reconcile':
       if (decision.method === 'resend') {
         logger.info('write sent again with the same key', { ...fields, attempt: decision.entry.attempts });
-        return forwardRequest(withArguments(body, call.input));
+        return letThrough(deps, body, call, logger, signal, timeLeft);
       }
       logger.info('write needs reconciling', { ...fields, method: decision.method });
       return refusal(body, decision.method === 'lookup' ? 'reconcile_required' : 'tool_outcome_unknown', {
@@ -241,6 +261,7 @@ export async function interceptRequest(
   deps: InterceptorDeps,
   event: unknown,
   signal: AbortSignal,
+  timeLeft: TimeLeft = () => deps.deadlineMs,
 ): Promise<InterceptorOutput> {
   const parsed = InterceptorInputSchema.safeParse(event);
   if (!parsed.success) {
@@ -287,10 +308,10 @@ export async function interceptRequest(
   const logger = deps.logger.child({ runId: call.claims.run, stepId: call.claims.step });
   if (call.write === undefined) {
     logger.debug('read let through', { tool: call.tool.mcpName, lane: call.lane });
-    return forwardRequest(withArguments(body, call.input));
+    return letThrough(deps, body, call, logger, signal, timeLeft);
   }
   try {
-    return await handleWrite(deps, body, call, logger, signal);
+    return await handleWrite(deps, body, call, logger, signal, timeLeft);
   } catch (error) {
     logger.error('write check failed', { error: describeError(error).slice(0, 200) });
     return refusal(body, 'upstream_timeout', { reason: 'internal', idempotencyKey: call.write.key });

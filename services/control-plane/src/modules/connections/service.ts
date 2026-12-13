@@ -17,6 +17,7 @@ import type { AuthContext } from '../../http/auth.ts';
 import { recordAudit } from '../../lib/audit.ts';
 import { newId } from '../../lib/ids.ts';
 import { invalid, notFound, requireEnvironment } from '../common.ts';
+import { lockEnvironment, writeDeploymentRecord } from '../workflows/deployment-record.ts';
 import { connectorById, toolDescriptor } from './catalogue.ts';
 
 const ConnectionRow = z.object({
@@ -128,7 +129,10 @@ export class ConnectionsService {
     }
     const now = this.#deps.clock.now();
     const status = registered.hasCredential ? 'connected' : 'pending';
+    // A tool target is what the executor's deployment record maps to a connection; nothing else is in it.
+    const changesRecord = connector.type === 'tool_target';
     const row = await this.#deps.db.tenant(tenantId, async (sql) => {
+      if (changesRecord) await lockEnvironment(sql, request.environment);
       const counts = await sourceCounts(sql, connector.type);
       const saved = await sql.one(
         ConnectionRow,
@@ -160,12 +164,20 @@ export class ConnectionsService {
           auth.userId,
         ],
       );
+      // Written before the commit and under the environment's lock, as a promotion writes it.
+      const deploymentRecord = changesRecord
+        ? await writeDeploymentRecord(sql, this.#deps, tenantId, request.environment, signal)
+        : undefined;
       await recordAudit(sql, {
         tenantId,
         actor: auth.userId,
         action: 'connection.created',
         subject: saved.connection_id,
-        details: { connector: connector.connector, environment: request.environment },
+        details: {
+          connector: connector.connector,
+          environment: request.environment,
+          ...(deploymentRecord === undefined ? {} : { deploymentRecord }),
+        },
         at: now,
       });
       return saved;

@@ -84,6 +84,9 @@ const DRAFT_SYSTEM = [
   'Use only the tools listed, cite business rules by the ontology IRIs listed, and pin the ontology version given.',
   'Deterministic work (lookups, rule checks, writes whose values a rule fixes) is a tool or rule step; an agent',
   'step is for reading unstructured text or judgement, and its output is typed. Money is in minor units.',
+  // The validator's Rule of Two gate (D-029) refuses a draft that breaks this; the model is told so up front.
+  'An agent step that holds a write tool receives only typed fields from rule steps and tool reads, never the',
+  "trigger payload or another agent's output; an agent step that reads untrusted text holds only read tools.",
   'Writes of money or deletions need an approval point. Give each agent step an SOP path under',
   '"../../agents/sops/" and the SOP text in "sops". The trigger is a webhook whose schema is "trigger.schema.json".',
   'The person will review and edit your draft; nothing you write runs before that.',
@@ -546,29 +549,46 @@ export class WorkflowsService {
     });
   }
 
-  /** Creates a signed trigger endpoint. The secret is shown once, here, and never again. */
+  /**
+   * Creates a signed trigger endpoint. The secret is shown once, here, and never again: it is stored only in
+   * Secrets Manager (D-028), and the registry keeps its name.
+   *
+   * The secret is created before the row, so a row never exists without its secret. If the insert then fails, the
+   * secret names a hook that does not exist and nobody can call; it carries the stage's tags, so `make destroy`
+   * removes it.
+   */
   async createHook(
     auth: AuthContext,
     name: string,
     environment: Environment,
+    signal?: AbortSignal,
   ): Promise<{ hook: Webhook; secret: string }> {
     const tenantId = auth.tenant.tenantId;
     const now = this.#deps.clock.now();
-    return this.#deps.db.tenant(tenantId, async (sql) => {
+    await this.#deps.db.tenant(tenantId, async (sql) => {
       if ((await findWorkflow(sql, name)) === undefined) throw notFound('The workflow');
-      const hookId = newId('hk', now);
-      const secret = newSecret();
+    });
+    const hookId = newId('hk', now);
+    const secret = newSecret();
+    const secretName = await this.#deps.ports.webhookSecrets.create({
+      tenantId,
+      hookId,
+      secret,
+      ...(signal === undefined ? {} : { signal }),
+    });
+    return this.#deps.db.tenant(tenantId, async (sql) => {
       const row = await sql.one(
         WebhookRow,
-        `INSERT INTO webhooks (tenant_id, hook_id, workflow, environment, secret, created_by, created_at)
+        `INSERT INTO webhooks (tenant_id, hook_id, workflow, environment, secret_name, created_by, created_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING hook_id, workflow, environment, created_by, created_at`,
-        [tenantId, hookId, name, environment, secret, auth.userId, now.toISOString()],
+        [tenantId, hookId, name, environment, secretName, auth.userId, now.toISOString()],
       );
       await recordAudit(sql, {
         tenantId,
         actor: auth.userId,
         action: 'workflow.hook.created',
         subject: hookId,
+        details: { workflow: name, environment, secretName },
         at: now,
       });
       return { hook: toWebhook(row), secret };

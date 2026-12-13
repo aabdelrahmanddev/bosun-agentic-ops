@@ -10,6 +10,7 @@ const APPEND_ONLY = [
   'audit_pointers',
   'audit_log',
   'approval_decisions',
+  'operator_decisions',
   'workflow_promotions',
   'model_calls',
 ];

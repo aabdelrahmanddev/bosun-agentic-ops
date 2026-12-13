@@ -51,12 +51,23 @@ const MAX_CALL_MS = 60_000;
 /** A write and its reconcile read, at most twice, within one task attempt. */
 const MAX_PASSES = 3;
 
-/** Signs the run context of one step attempt. Agent sessions get the `agent` lane, which the host requires. */
+/**
+ * How many times one run may move to a new policy session. Each move starts Dogwood's session history from
+ * nothing; the ledger's durable counters carry over, and this bound keeps a gateway that answers 409 again
+ * and again from turning sessions over without end. Past it a 409 fails closed.
+ */
+export const MAX_POLICY_GENERATION = 5;
+
+/**
+ * Signs the run context of one step attempt. Agent sessions get the `agent` lane, which the host requires.
+ * A caller that also sends the policy session header passes the generation it put there, so the two agree.
+ */
 export async function signStepContext(
   ctx: TaskContext,
   stepId: StepId,
   lane: Lane,
   ttlSeconds: number,
+  generation?: number,
 ): Promise<string> {
   const input = buildRunContextInput({
     issuer: ctx.deps.issuer,
@@ -68,7 +79,7 @@ export async function signStepContext(
     initiator: ctx.task.run.initiator,
     connections: ctx.deployment.connections,
     startedAt: ctx.task.run.startedAt,
-    generation: await ctx.scope.steps.generation(ctx.task.runId),
+    generation: generation ?? (await ctx.scope.steps.generation(ctx.task.runId)),
   });
   const { token } = await signRunContext(
     ctx.deps.runContextSigner,
@@ -186,21 +197,25 @@ export type GovernedResult =
     }
   | { readonly kind: 'denied'; readonly code: ErrorCode; readonly reason: string };
 
-/** One call through the gateway, with the headers of the wire contract, inside a span. */
+/**
+ * One call through the gateway, with the headers of the wire contract, inside a span. The generation is read
+ * once and goes into both the signed run context and the policy session header: read twice, a concurrent
+ * move between the reads would make them disagree, which the interceptor refuses.
+ */
 async function send(
   ctx: TaskContext,
   call: Pick<
     GovernedCall,
     'stepId' | 'tool' | 'input' | 'idempotencyKey' | 'lane' | 'approvalToken' | 'timeoutMs'
   >,
-): Promise<{ outcome: CallOutcome; latencyMs: number }> {
+): Promise<{ outcome: CallOutcome; latencyMs: number; generation: number }> {
   const { deps, scope } = ctx;
   const timeoutMs = Math.max(1000, Math.min(MAX_CALL_MS, call.timeoutMs - CALL_MARGIN_MS));
-  const [url, token, runContext, generation] = await Promise.all([
+  const generation = await scope.steps.generation(ctx.task.runId);
+  const [url, token, runContext] = await Promise.all([
     scope.parameters.get('gateway-url'),
     deps.laneTokens.tokenFor(scope, call.lane, ctx.signal),
-    signStepContext(ctx, call.stepId, call.lane, Math.ceil(timeoutMs / 1000) + 60),
-    scope.steps.generation(ctx.task.runId),
+    signStepContext(ctx, call.stepId, call.lane, Math.ceil(timeoutMs / 1000) + 60, generation),
   ]);
   return inSpan(
     'bosun.tool.call',
@@ -228,7 +243,11 @@ async function send(
         timeoutMs,
         signal: ctx.signal,
       });
-      return { outcome: interpret(answer), latencyMs: Math.max(0, deps.clock.now().getTime() - started) };
+      return {
+        outcome: interpret(answer),
+        latencyMs: Math.max(0, deps.clock.now().getTime() - started),
+        generation,
+      };
     },
   );
 }
@@ -373,16 +392,72 @@ async function reconcile(
 }
 
 /**
+ * The gateway's status when a change of a temporal policy invalidated the policy session (§6.6, §10.3). The
+ * request interceptor never answers with it: its refusals are MCP results.
+ */
+const SESSION_INVALIDATED = 409;
+
+/**
+ * After the session of generation `used` was refused (a 409, or the agent host's `policy_session_invalidated`),
+ * moves the run to the next generation unless it is at the bound. True when the store now holds a later
+ * generation than `used`, moved by this caller or a concurrent one, so the work may go out again on that
+ * session. Nothing else carries over or resets: the idempotency key, the action hash and the ledger's durable
+ * counters do not depend on the generation. `subject` names the tool or agent, for the log line.
+ */
+export async function renewPolicySession(ctx: TaskContext, used: number, subject: string): Promise<boolean> {
+  if (used >= MAX_POLICY_GENERATION) return false;
+  const now = await ctx.scope.steps.advanceGeneration(ctx.task.runId, used);
+  ctx.logger.warn('policy session invalidated, continuing on the next one', { subject, from: used, to: now });
+  return now > used;
+}
+
+/**
+ * The step error when a refused policy session cannot be got past: at the bound the step fails for good, since
+ * no later attempt may renew; otherwise the renewed session was refused as well, and a later attempt may renew
+ * once more.
+ */
+export function policySessionError(generation: number): StepError {
+  return generation >= MAX_POLICY_GENERATION
+    ? new StepError(
+        STEP_ERRORS.fatal,
+        `policy_session_invalidated: the run has renewed its policy session ${MAX_POLICY_GENERATION} times`,
+      )
+    : new StepError(
+        STEP_ERRORS.retryable,
+        'policy_session_invalidated: the gateway refused the renewed policy session as well',
+      );
+}
+
+/**
+ * A 409 the call cannot get past: the renewed session was refused as well, or the run is at the bound. A read
+ * had no effect and fails, terminally at the bound. A write is an open write, so whatever comes next goes
+ * through the ledger; at the bound it is parked for a person at once, since no later attempt can renew.
+ */
+async function sessionRefused(
+  ctx: TaskContext,
+  call: GovernedCall,
+  write: boolean,
+  generation: number,
+): Promise<never> {
+  const atBound = generation >= MAX_POLICY_GENERATION;
+  ctx.logger.error('policy session refused', { tool: call.tool.mcpName, generation, atBound });
+  if (write) return openWrite(ctx, atBound ? { ...call, lastAttempt: true } : call);
+  throw policySessionError(generation);
+}
+
+/**
  * Makes one governed call and maps every answer to a result or to the step error the state machine expects.
  * A denial is a result (the step answers the port `denied`); an open write is never retried here except
- * through the ledger's own reconcile protocol.
+ * through the ledger's own reconcile protocol. A 409 renews the policy session once per call; the call that
+ * goes out again carries the same idempotency key, so the ledger decides whether it may reach the target.
  */
 export async function governedCall(ctx: TaskContext, call: GovernedCall): Promise<GovernedResult> {
   const write = isSideEffecting(call.tool);
+  let renewed = false;
   for (let pass = 0; pass < MAX_PASSES; pass += 1) {
     checkDeadline(ctx);
     const reserved = await reserveBudget(ctx, ctx.deps.prices?.toolCallMicroUsd ?? 0);
-    const { outcome, latencyMs } = await send(ctx, call);
+    const { outcome, latencyMs, generation } = await send(ctx, call);
     if (reserved > 0) await ctx.scope.steps.settleBudget(ctx.task.runId, reserved, reserved);
     await emit(ctx, [toolCalledEvent(call, outcome, latencyMs)]);
     switch (outcome.kind) {
@@ -415,6 +490,13 @@ export async function governedCall(ctx: TaskContext, call: GovernedCall): Promis
         if (write && outcome.ledger?.ledgerState !== 'FAILED_DEFINITE') return openWrite(ctx, call);
         throw new PlatformError('tool_failed', 'The tool rejected the call.');
       case 'transport':
+        if (outcome.status === SESSION_INVALIDATED) {
+          if (!renewed && (await renewPolicySession(ctx, generation, call.tool.mcpName))) {
+            renewed = true;
+            continue;
+          }
+          return sessionRefused(ctx, call, write, generation);
+        }
         if (outcome.status === 429) throw new PlatformError('rate_limited', 'The gateway is throttling.');
         if (write) return openWrite(ctx, call);
         throw new PlatformError('upstream_timeout', 'The gateway did not answer the read.');

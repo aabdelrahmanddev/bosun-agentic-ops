@@ -14,7 +14,8 @@ import type { BundleCache, TenantScope } from '../ports.ts';
 /**
  * Release bundles from the tenant's bundle prefix, checked with `checkBundleIntegrity` against their own
  * hash before first use and then kept for the life of the execution environment (a bundle never changes:
- * its key is its hash). The deployment record of a tenant environment is kept for a minute.
+ * its key is its hash). The deployment record of a tenant environment is kept for a minute; a task that
+ * misses a bundle or a target in it asks for a fresh read before it refuses (`deployedBundle` in run.ts).
  */
 
 const BUNDLES_KEPT = 16;
@@ -42,10 +43,10 @@ export function bundleCache(options: { readonly now?: () => number } = {}): Bund
       bundles.set(key, bundle);
       return bundle;
     },
-    async deployment(scope: TenantScope) {
+    async deployment(scope: TenantScope, options: { readonly fresh?: boolean } = {}) {
       const key = deploymentRecordObjectKey(scope.tenantId, scope.environment);
       const cached = deployments.get(key);
-      if (cached !== undefined && cached.until > now()) return cached.record;
+      if (options.fresh !== true && cached !== undefined && cached.until > now()) return cached.record;
       const text = await scope.objects.getText(key);
       if (text === undefined) {
         throw new PlatformError('not_found', 'The tenant environment has no deployment record.');

@@ -27,7 +27,8 @@ import type { ObjectStore, StepRecord, StepStore } from '../ports.ts';
  *
  * - `STEP#<statePath>`: a step's record, written once (first writer wins).
  * - `ITEMS#<stepId>`: the elements a `foreach` resolved, written once; by object key when large.
- * - `SEQ`: the run's event counter. `COST`: spent and reserved micro-USD. `GEN`: policy-session generation.
+ * - `SEQ`: the run's event counter. `COST`: spent and reserved micro-USD. `GEN`: policy-session generation,
+ *   absent for 0 and moved only by the conditional write of `advanceGeneration` after a 409.
  * - `MARK#<name>`: once-only markers. `AUDIT`: the head of the audit chain.
  */
 
@@ -190,6 +191,30 @@ export function dynamoStepStore(options: {
     async generation(runId) {
       const item = await get(runId, 'GEN');
       return item === undefined ? 0 : z.object({ generation: z.int().nonnegative() }).parse(item).generation;
+    },
+
+    async advanceGeneration(runId, from) {
+      if (!Number.isSafeInteger(from) || from < 0) throw new Error('A generation is a whole number.');
+      try {
+        await client.send(
+          new UpdateCommand({
+            TableName,
+            Key: { pk: pk(runId), sk: 'GEN' },
+            UpdateExpression: 'SET #generation = :next, #expiresAt = :expires',
+            // Generation 0 is the absent item; any later one must be the very value the caller used, so a
+            // stale caller can neither move it twice nor skip one.
+            ConditionExpression:
+              from === 0 ? 'attribute_not_exists(#generation) OR #generation = :from' : '#generation = :from',
+            ExpressionAttributeNames: { '#generation': 'generation', '#expiresAt': 'expiresAt' },
+            ExpressionAttributeValues: { ':from': from, ':next': from + 1, ':expires': expiresAt() },
+          }),
+          opts(),
+        );
+        return from + 1;
+      } catch (error) {
+        if (error instanceof ConditionalCheckFailedException) return this.generation(runId);
+        throw error;
+      }
     },
 
     async budget(runId) {

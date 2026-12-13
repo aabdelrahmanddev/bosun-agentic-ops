@@ -44,6 +44,15 @@ export class MemoryStepStore implements StepStore {
   async generation(runId: RunId) {
     return this.generations.get(runId) ?? 0;
   }
+  /** Successful moves of a generation, to show that concurrent callers moved it once. */
+  generationMoves = 0;
+  async advanceGeneration(runId: RunId, from: number) {
+    const current = this.generations.get(runId) ?? 0;
+    if (current !== from) return current;
+    this.generations.set(runId, from + 1);
+    this.generationMoves += 1;
+    return from + 1;
+  }
   async budget() {
     return this.cost;
   }

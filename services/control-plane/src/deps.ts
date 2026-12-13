@@ -11,6 +11,7 @@ import type {
   PolicyAdmin,
   StateMachineAdmin,
   TenantObjects,
+  WebhookSecrets,
 } from './ports/aws.ts';
 import type { ModelPort } from './ports/model.ts';
 
@@ -24,6 +25,8 @@ export interface Ports {
   readonly objects: TenantObjects;
   readonly context: ContextGraph;
   readonly evaluations: EvaluationRunner;
+  /** Signing secrets of webhook endpoints (D-028). */
+  readonly webhookSecrets: WebhookSecrets;
   /** KMS key that signs approval tokens. */
   readonly approvalSigner: Signer;
   /** KMS key that signs bundle manifests at promotion. */

@@ -58,19 +58,19 @@ export function workflowRoutes(router: Router, workflows: WorkflowsService, depl
     const { to } = allRoutes.promoteWorkflowVersion.body.parse(request.body);
     return { version: await deployer.promote(auth, name, version, to, signal) };
   });
-  router.route('rollbackWorkflow', { roles: AUTHORS }, async ({ auth, request }) => {
+  router.route('rollbackWorkflow', { roles: AUTHORS }, async ({ auth, request, signal }) => {
     const { name } = allRoutes.rollbackWorkflow.params.parse(request.params);
     const { environment } = allRoutes.rollbackWorkflow.body.parse(request.body);
-    return { workflow: await deployer.rollback(auth, name, environment) };
+    return { workflow: await deployer.rollback(auth, name, environment, signal) };
   });
   router.route('getWorkflowTrigger', { roles: 'any' }, async ({ auth, request }) => {
     const { name } = allRoutes.getWorkflowTrigger.params.parse(request.params);
     const { environment } = allRoutes.getWorkflowTrigger.query.parse(request.query);
     return workflows.trigger(auth, name, environment);
   });
-  router.route('createWorkflowHook', { roles: AUTHORS }, async ({ auth, request }) => {
+  router.route('createWorkflowHook', { roles: AUTHORS }, async ({ auth, request, signal }) => {
     const { name } = allRoutes.createWorkflowHook.params.parse(request.params);
     const { environment } = allRoutes.createWorkflowHook.body.parse(request.body);
-    return workflows.createHook(auth, name, environment);
+    return workflows.createHook(auth, name, environment, signal);
   });
 }

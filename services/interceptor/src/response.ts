@@ -18,7 +18,8 @@ import {
 import { catalogueTool, type ResolvedCall, resolveCall } from './call.ts';
 import { recordDecision } from './decisions.ts';
 import type { Logger } from './logger.ts';
-import type { InterceptorDeps } from './ports.ts';
+import type { InterceptorDeps, TimeLeft } from './ports.ts';
+import { type CallAnswer, recordAnswer, recordExchange } from './recordings.ts';
 import {
   answer,
   errorResult,
@@ -37,7 +38,15 @@ import {
  * result under the tenant's prefix (its key is the SHA-256 of its bytes), and settles the ledger entry and
  * the durable counter with `completeCall`. A response that does not establish the outcome reaches the caller
  * as "outcome unknown", never as "failed", so the caller goes back through the ledger instead of resending.
+ * The one exception is the policy engine's 409 for an invalidated policy session, which passes unchanged.
  */
+
+/**
+ * The gateway's status when a change of a temporal policy invalidated the policy session (§6.6, §10.3). The
+ * policy engine answers it in place of the target, so the call was not dispatched; the caller renews the
+ * session and sends the call again with the same key, through the ledger. This interceptor never answers 409.
+ */
+const SESSION_INVALIDATED = 409;
 
 /**
  * How long after its expiry a run context still identifies the call it was sent with. The call was let
@@ -71,6 +80,17 @@ function idOf(
     if (typeof id === 'string' || typeof id === 'number') return id;
   }
   return fallback;
+}
+
+/**
+ * What the gateway's answer says about a call, for its replay record. Only a tool result without an error is a
+ * success; an exchange that failed says nothing about the policy engine's verdict either.
+ */
+function callAnswerOf(status: number, result: JsonObject | undefined): CallAnswer {
+  if (result !== undefined && isGatewayDenial(result)) return { verdict: 'deny', outcome: 'not_sent' };
+  if (result === undefined || status >= 500 || status === 408)
+    return { verdict: 'unknown', outcome: 'unknown' };
+  return { verdict: 'allow', outcome: result.isError === true ? 'failed' : 'success' };
 }
 
 /** How the ledger will settle an open outcome of this tool, as core's `completeCall` decides it. */
@@ -213,6 +233,67 @@ async function settleWrite(
   return outcomeUnknown(id, next, { reason: `ledger.unknown_${next}`, idempotencyKey: write.key, attempt });
 }
 
+/**
+ * The policy engine refused the policy session: the target was not called. The 409 goes back exactly as it
+ * came, so the caller learns to renew its session, and the entry of this attempt closes as a policy denial
+ * closes it (`definite_failure`): `FAILED_DEFINITE`, its share of the durable limit given back, so a later
+ * attempt with the same key may send the call once. An entry another attempt has claimed is left alone, and
+ * a failure to record leaves the entry as it was, which the next attempt reconciles; the 409 passes either way.
+ */
+async function settleSessionInvalidated(
+  deps: InterceptorDeps,
+  input: InterceptorInput,
+  call: ResolvedCall,
+  logger: Logger,
+  signal: AbortSignal,
+): Promise<InterceptorOutput> {
+  const response = input.mcp.gatewayResponse;
+  const passThrough = answer(response?.body ?? null, response?.statusCode ?? SESSION_INVALIDATED);
+  await recordDecision(deps, deps.objects(signal), logger, {
+    requestTag: call.claimTag,
+    claims: call.claims,
+    lane: call.lane,
+    tool: call.tool.mcpName,
+    effect: 'deny',
+    source: 'policy_engine',
+    reason: 'policy_session_invalidated',
+  });
+  const { write } = call;
+  if (write === undefined) return passThrough;
+  const fields = { tool: call.tool.mcpName, lane: call.lane };
+  try {
+    const ledger = deps.ledger({ claimTag: call.claimTag, signal });
+    const key = {
+      tenantId: write.action.tenantId,
+      environment: write.action.environment,
+      idempotencyKey: write.key,
+    };
+    const claimed = await ledger.readClaim(key);
+    if (claimed === undefined || claimed.claimTag !== call.claimTag) {
+      logger.info('policy session invalidated; no entry of this attempt to close', fields);
+      return passThrough;
+    }
+    const completed = await completeCall(ledger, deps.clock, {
+      key,
+      actionHash: write.actionHash,
+      attempt: claimed.entry.attempts,
+      tool: call.tool,
+      response: 'definite_failure',
+      failure: {
+        code: 'policy_session_invalidated',
+        message: 'The policy session was invalidated before the call was sent.',
+      },
+    });
+    logger.info('write not sent: policy session invalidated', { ...fields, outcome: completed.outcome });
+  } catch (error) {
+    logger.error('policy session refusal not recorded', {
+      ...fields,
+      error: describeError(error).slice(0, 200),
+    });
+  }
+  return passThrough;
+}
+
 /** A listing made with a valid run context shows only the tools of that step. */
 async function filterListing(
   deps: InterceptorDeps,
@@ -266,6 +347,7 @@ export async function interceptResponse(
   deps: InterceptorDeps,
   event: unknown,
   signal: AbortSignal,
+  timeLeft: TimeLeft = () => deps.deadlineMs,
 ): Promise<InterceptorOutput> {
   const parsed = InterceptorInputSchema.safeParse(event);
   const response = parsed.success ? parsed.data.mcp.gatewayResponse : undefined;
@@ -302,14 +384,47 @@ export async function interceptResponse(
     deps.logger.warn('response of an unresolvable call', { reason: resolution.reason });
     const tool = resolution.tool;
     // Without a verified call there is nothing to record against; a write's answer must not read as final.
-    if (tool !== undefined && isSideEffecting(tool)) {
+    // A refused policy session is final whatever the call: nothing was sent.
+    if (tool !== undefined && isSideEffecting(tool) && response.statusCode !== SESSION_INVALIDATED) {
       return outcomeUnknown(idOf(response.body, request.id), nextStepOf(tool), { reason: 'call.unresolved' });
     }
     return passThrough;
   }
   const { call } = resolution;
   const logger = deps.logger.child({ runId: call.claims.run, stepId: call.claims.step });
+  // The replay records (`recordings.ts`) are written beside the decision record and the ledger work, never
+  // before them: bounded and best effort, they can neither delay nor change how the call is settled. A call of
+  // an invalidated policy session belongs to no session's history, so only its answer is recorded and a replay
+  // leaves it out.
+  const recording =
+    response.statusCode === SESSION_INVALIDATED
+      ? recordAnswer(deps, logger, signal, timeLeft, call, {
+          verdict: 'session_invalidated',
+          outcome: 'not_sent',
+        })
+      : recordExchange(deps, logger, signal, timeLeft, call, callAnswerOf(response.statusCode, result));
+  try {
+    return await settle(deps, input, call, logger, signal);
+  } finally {
+    await recording;
+  }
+}
+
+async function settle(
+  deps: InterceptorDeps,
+  input: InterceptorInput,
+  call: ResolvedCall,
+  logger: Logger,
+  signal: AbortSignal,
+): Promise<InterceptorOutput> {
+  const response = input.mcp.gatewayResponse;
+  const request = input.mcp.gatewayRequest.body;
+  if (response === undefined) throw new Error('settle needs a response');
+  if (response.statusCode === SESSION_INVALIDATED) {
+    return settleSessionInvalidated(deps, input, call, logger, signal);
+  }
   if (call.write === undefined) {
+    const result = resultOf(response.body);
     await recordDecision(deps, deps.objects(signal), logger, {
       requestTag: call.claimTag,
       claims: call.claims,
@@ -318,7 +433,7 @@ export async function interceptResponse(
       effect: result !== undefined && isGatewayDenial(result) ? 'deny' : 'allow',
       source: 'policy_engine',
     });
-    return passThrough;
+    return answer(response.body ?? null, response.statusCode);
   }
   try {
     return await settleWrite(deps, input, call, logger, signal);
@@ -333,7 +448,8 @@ export async function interceptResponse(
 
 /**
  * The answer when the whole invocation ran out of time or failed. For a write nothing was recorded, so the
- * caller is told the outcome is unknown; any other answer passes unchanged.
+ * caller is told the outcome is unknown; any other answer passes unchanged, as does a refused policy session,
+ * which says the call was not sent (the entry stays as it was and the next attempt reconciles it).
  */
 export function responseFailure(event: unknown): InterceptorOutput {
   const parsed = InterceptorInputSchema.safeParse(event);
@@ -348,7 +464,13 @@ export function responseFailure(event: unknown): InterceptorOutput {
   const name = request.params?.name;
   const tool = typeof name === 'string' ? catalogueTool(name) : undefined;
   const ownAnswer = result !== undefined && isOwnAnswer(result);
-  if (request.method !== 'tools/call' || tool === undefined || !isSideEffecting(tool) || ownAnswer) {
+  if (
+    request.method !== 'tools/call' ||
+    tool === undefined ||
+    !isSideEffecting(tool) ||
+    ownAnswer ||
+    response.statusCode === SESSION_INVALIDATED
+  ) {
     return answer(response.body ?? null, response.statusCode);
   }
   return outcomeUnknown(idOf(response.body, request.id), nextStepOf(tool), { reason: 'deadline' });

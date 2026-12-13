@@ -3,7 +3,7 @@ import { buildInputMessage, unfence } from '@bosun/core';
 import { describe, expect, it } from 'vitest';
 import { loadHostConfig } from '../src/config.ts';
 import { createAgentContextArnSource } from '../src/context-arn.ts';
-import { createLaneTokenProvider, REFRESH_MARGIN_SECONDS } from '../src/lane-token.ts';
+import { createLaneTokenProvider, EXPIRY_MARGIN_SECONDS, LaneTokenLifetimeError } from '../src/lane-token.ts';
 import { parseTraceparent } from '../src/tracing.ts';
 import { HOST_ENV, TestClock } from './support/harness.ts';
 
@@ -35,12 +35,18 @@ const realSleep = (ms: number, abort?: AbortSignal) =>
 describe('the lane token', () => {
   const secret = JSON.stringify({ clientId: 'client-1', clientSecret: 'shh' });
 
-  it('asks for the agent lane scope with client credentials and caches the token until shortly before expiry', async () => {
+  /** A provider whose endpoint issues `token-1`, `token-2`, ... valid for `lifetimeSeconds`. */
+  function issuingProvider(lifetimeSeconds: number, onRequest: (clock: TestClock) => void = () => undefined) {
     const clock = new TestClock();
     let issued = 0;
     const { seen, fetchImpl } = recordingFetch(() => {
       issued += 1;
-      return Response.json({ access_token: `token-${issued}`, expires_in: 900, token_type: 'Bearer' });
+      onRequest(clock);
+      return Response.json({
+        access_token: `token-${issued}`,
+        expires_in: lifetimeSeconds,
+        token_type: 'Bearer',
+      });
     });
     const provider = createLaneTokenProvider({
       tokenEndpoint: 'https://lanes.test.example/oauth2/token',
@@ -50,15 +56,72 @@ describe('the lane token', () => {
       sleep: realSleep,
       random: () => 0.5,
     });
-    expect(await provider.token(signal())).toBe('token-1');
-    expect(await provider.token(signal())).toBe('token-1');
+    /** The end of a session that starts now and lasts `seconds`. */
+    const sessionOf = (seconds: number) => clock.now().getTime() + seconds * 1000;
+    return { clock, seen, provider, sessionOf };
+  }
+
+  it('asks for the agent lane scope with client credentials and caches the token while it outlasts the session', async () => {
+    const { clock, seen, provider, sessionOf } = issuingProvider(900);
+    expect(await provider.token(signal(), sessionOf(300))).toBe('token-1');
+    expect(await provider.token(signal(), sessionOf(300))).toBe('token-1');
+    expect(seen).toHaveLength(1);
     const body = new URLSearchParams(seen[0]?.body);
     expect(body.get('grant_type')).toBe('client_credentials');
     expect(body.get('scope')).toBe('bosun-gateway/lane.agent');
     expect(seen[0]?.headers.authorization).toBe(`Basic ${Buffer.from('client-1:shh').toString('base64')}`);
 
-    clock.advance((900 - REFRESH_MARGIN_SECONDS) * 1000);
-    expect(await provider.token(signal())).toBe('token-2');
+    // The last moment token-1 still covers a 300 s session and its margin...
+    clock.advance((900 - 300 - EXPIRY_MARGIN_SECONDS) * 1000);
+    expect(await provider.token(signal(), sessionOf(300))).toBe('token-1');
+    // ...and one millisecond later it would not.
+    clock.advance(1);
+    expect(await provider.token(signal(), sessionOf(300))).toBe('token-2');
+    expect(seen).toHaveLength(2);
+  });
+
+  it('does not hand a token with 121 s left to a session of 300 s', async () => {
+    const { clock, provider, sessionOf } = issuingProvider(900);
+    expect(await provider.token(signal(), sessionOf(60))).toBe('token-1');
+    clock.advance((900 - 121) * 1000);
+    // Still good for a short session...
+    expect(await provider.token(signal(), sessionOf(30))).toBe('token-1');
+    // ...but a step of 300 s would outlive it, so a fresh token is fetched for that session.
+    expect(await provider.token(signal(), sessionOf(300))).toBe('token-2');
+  });
+
+  it('fails closed when even a fresh token would expire before the session ends', async () => {
+    const { seen, provider, sessionOf } = issuingProvider(900);
+    const failure = provider.token(signal(), sessionOf(900));
+    await expect(failure).rejects.toBeInstanceOf(LaneTokenLifetimeError);
+    await expect(failure).rejects.toMatchObject({
+      code: 'internal',
+      lifetimeSeconds: 900,
+      neededSeconds: 900 + EXPIRY_MARGIN_SECONDS,
+    });
+    // The fresh token is kept for sessions it does cover: no second request.
+    expect(await provider.token(signal(), sessionOf(600))).toBe('token-1');
+    expect(seen).toHaveLength(1);
+  });
+
+  it('counts the lifetime from before the request, so a slow answer does not stretch it', async () => {
+    // The endpoint takes 10 s to answer; the session end is fixed before the request is sent.
+    const slow = (clock: TestClock) => clock.advance(10_000);
+    const covered = issuingProvider(900, slow);
+    expect(await covered.provider.token(signal(), covered.sessionOf(900 - EXPIRY_MARGIN_SECONDS))).toBe(
+      'token-1',
+    );
+    // Counted from the answer, the token would seem to cover this session too.
+    const uncovered = issuingProvider(900, slow);
+    await expect(
+      uncovered.provider.token(signal(), uncovered.sessionOf(900 - EXPIRY_MARGIN_SECONDS + 1)),
+    ).rejects.toBeInstanceOf(LaneTokenLifetimeError);
+  });
+
+  it('refuses to issue a token for a session without a valid end', async () => {
+    const { seen, provider } = issuingProvider(900);
+    await expect(provider.token(signal(), Number.NaN)).rejects.toThrow(/valid session end/);
+    expect(seen).toHaveLength(0);
   });
 
   it('does not retry a refused client and fails on a malformed secret', async () => {
@@ -72,12 +135,13 @@ describe('the lane token', () => {
       sleep: realSleep,
       random: () => 0.5,
     };
+    const sessionEnd = deps.clock.now().getTime() + 300_000;
     await expect(
-      createLaneTokenProvider({ ...deps, readSecret: async () => secret }).token(signal()),
+      createLaneTokenProvider({ ...deps, readSecret: async () => secret }).token(signal(), sessionEnd),
     ).rejects.toThrow(/answered 401/);
     expect(seen).toHaveLength(1);
     await expect(
-      createLaneTokenProvider({ ...deps, readSecret: async () => 'not json' }).token(signal()),
+      createLaneTokenProvider({ ...deps, readSecret: async () => 'not json' }).token(signal(), sessionEnd),
     ).rejects.toThrow(/not well-formed/);
   });
 });

@@ -3,6 +3,7 @@ import {
   AuditRecordSchema,
   auditObjectKey,
   type CompiledStep,
+  type ConnectionId,
   canonicalJson,
   type DeploymentRecord,
   type ExecutionPlan,
@@ -19,6 +20,7 @@ import {
   stateMachineName,
   TAG_KEYS,
   TenantIdSchema,
+  type ToolTarget,
   triggerObjectKey,
   WorkflowNameSchema,
 } from '@bosun/contracts';
@@ -53,7 +55,11 @@ export interface TaskContext {
   readonly scope: TenantScope;
   readonly bundle: ReleaseBundle;
   readonly plan: ExecutionPlan;
-  readonly deployment: DeploymentRecord;
+  /**
+   * The tenant environment's deployment record, from a cache of a minute. Replaced by a fresh read when a
+   * lookup misses (`deployedBundle`, `deployedConnection`), so that what is signed later in the task agrees.
+   */
+  deployment: DeploymentRecord;
   readonly logger: Logger;
   readonly signal: AbortSignal;
   readonly traceId: string;
@@ -121,13 +127,7 @@ export async function openTask(
   if (task.run.triggerRef !== triggerObjectKey(identity.tenantId, identity.environment, task.runId)) {
     throw new PlatformError('forbidden', 'The trigger is not the run’s own trigger object.');
   }
-  const deployment = await deps.bundles.deployment(scope);
-  if (deployment.tenantId !== identity.tenantId || deployment.environment !== identity.environment) {
-    throw new PlatformError(
-      'isolation_violation',
-      'The deployment record belongs to another tenant environment.',
-    );
-  }
+  const deployment = ownDeployment(identity, await deps.bundles.deployment(scope));
   const started = Date.parse(task.run.startedAt);
   const logger = deps.logger.child({
     tenantId: identity.tenantId,
@@ -149,6 +149,50 @@ export async function openTask(
     traceId: task.run.traceId,
     deadlineMs: started + plan.deadlineSeconds * 1000,
   };
+}
+
+function ownDeployment(identity: StateMachineIdentity, record: DeploymentRecord): DeploymentRecord {
+  if (record.tenantId !== identity.tenantId || record.environment !== identity.environment) {
+    throw new PlatformError(
+      'isolation_violation',
+      'The deployment record belongs to another tenant environment.',
+    );
+  }
+  return record;
+}
+
+/**
+ * Looks something up in the deployment record, and on a miss reads the record again, once, before answering
+ * undefined: the cached record can be up to a minute older than a promotion or a newly connected target.
+ */
+async function lookUpDeployed<T>(
+  ctx: TaskContext,
+  what: string,
+  pick: (record: DeploymentRecord) => T | undefined,
+): Promise<T | undefined> {
+  const cached = pick(ctx.deployment);
+  if (cached !== undefined) return cached;
+  ctx.deployment = ownDeployment(ctx.identity, await ctx.deps.bundles.deployment(ctx.scope, { fresh: true }));
+  const fresh = pick(ctx.deployment);
+  ctx.logger.info('deployment record read again after a miss', { what, found: fresh !== undefined });
+  return fresh;
+}
+
+/** The deployment record's entry for a bundle, reading the record again once if the cached one lacks it. */
+export function deployedBundle(
+  ctx: TaskContext,
+  bundleHash: string,
+): Promise<DeploymentRecord['bundles'][string] | undefined> {
+  return lookUpDeployed(ctx, 'bundle', (record) =>
+    Object.hasOwn(record.bundles, bundleHash) ? record.bundles[bundleHash] : undefined,
+  );
+}
+
+/** The connection deployed for a target, reading the record again once if the cached one lacks it. */
+export function deployedConnection(ctx: TaskContext, target: ToolTarget): Promise<ConnectionId | undefined> {
+  return lookUpDeployed(ctx, 'connection', (record) =>
+    Object.hasOwn(record.connections, target) ? record.connections[target] : undefined,
+  );
 }
 
 export function compiledStep(ctx: TaskContext, stepId: string): CompiledStep {

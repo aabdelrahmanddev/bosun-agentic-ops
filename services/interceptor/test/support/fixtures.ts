@@ -124,6 +124,8 @@ export interface ContextOptions {
   readonly ttlSeconds?: number;
   readonly signer?: Signer;
   readonly deadline?: number;
+  /** The policy-session generation; 0 when absent. */
+  readonly gen?: number;
 }
 
 const DEFAULT_TOOLS = [
@@ -155,7 +157,7 @@ export async function runContext(clock: FakeClock, options: ContextOptions = {})
     limits: options.limits ?? {},
     budget: 500,
     deadline: options.deadline ?? now + 3600,
-    gen: 0,
+    gen: options.gen ?? 0,
   });
   const { token } = await signRunContext(options.signer ?? runContextKeys.signer, clock, input, {
     ttlSeconds: options.ttlSeconds ?? 900,
