@@ -218,5 +218,19 @@ test('the page is self-contained and accessible', () => {
     assert.match(section, /<desc id="desc-/);
     assert.match(section, /<ol>/);
   }
-  assert.ok(html.includes(`Model ${REV} of the infrastructure code, stage dev/demo`));
+  assert.ok(
+    html.includes(
+      `Diagram fingerprint ${REV} · checked against the CDK code by infra/test/architecture.test.ts · stages dev and demo`,
+    ),
+  );
+  for (const [id, label] of [
+    ['step-prev', 'Previous step'],
+    ['step-next', 'Next step'],
+  ]) {
+    assert.match(
+      html,
+      new RegExp(`id="${id}"[^>]*aria-label="${label}"[^>]*><svg class="chevron" width="16" height="16"`),
+      `${id} keeps its label and shows a 16 px chevron`,
+    );
+  }
 });

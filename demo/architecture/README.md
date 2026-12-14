@@ -27,7 +27,10 @@ node --test demo/architecture/build.test.mjs
 
 The build fails, and writes nothing, if a view does not pass the lint: a node or a bend off the grid, two
 labels that overlap, a connector through an icon, a label or a group label, two connectors that cross or
-overlap, or a callout that covers something. `--force` writes the page anyway, to look at a broken layout.
+overlap, a callout that covers something, a callout within 3 px of a group's border (it would read as a
+marker on the border), a group label that ends less than 8 px inside its own group's right border, or a
+connector that runs beside a group border closer than 16 px for more than 24 px (it would read as one more
+boundary). `--force` writes the page anyway, to look at a broken layout.
 Commit `index.html` together with the sources; the test fails when the committed page is stale.
 
 To look at the page while working on it, start the `architecture` entry of `.claude/launch.json` (a static
@@ -56,15 +59,23 @@ no longer matches anything fails as well.
 How it looks:
 
 - A node that stands only for optional constructs (an optional condition such as `mail`; `slack` for an external
-  service) is drawn with a dashed frame and `optional: true`; a `runtime(...)` node with a dotted frame. Each
-  view with such a node has a `key: { x, y }`, where the page draws what the frames mean (inside the SVG, so an
-  export keeps it). `build.test.mjs` checks that `optional` follows from the conditions.
+  service) is drawn with a dash-dot frame and `optional: true`; a `runtime(...)` node with a dotted frame. Both
+  patterns differ from the long dashes of a `generic` group. Each view with such a node has a `key: { x, y }`,
+  where the page draws what the frames mean, each around a small generic-application icon (inside the SVG, so
+  an export keeps it). `build.test.mjs` checks that `optional` follows from the conditions.
+- The sandbox (Sandbox stack) is an AWS account of its own, in the same Region as the cell and pool. It is
+  drawn as `Sandbox account`, "stands in for company systems", either inside the platform's Region or, where
+  there is no room, with `sandboxCloud(...)`: an AWS Cloud group of its own with the Region `us-east-1` nested
+  inside. Only what the company owns outside AWS, such as its documents, goes in a `generic` group named
+  `Company`.
 - A change in `infra/` that adds, removes or renames a resource, a stack or an account boundary fails the infra
   test until `src/model.mjs` follows it; rebuild `index.html` in the same commit.
 - Nothing is drawn that the infrastructure code does not create. If the build differs from `SYSTEM_DESIGN.md`,
   the drawing follows the build.
-- The footer line `Model <fingerprint> of the infrastructure code, stage dev/demo` carries the first 12 hex
-  digits of the SHA-256 of `src/model.mjs`, so it changes only when the drawing changes.
+- The footer line `Diagram fingerprint <fingerprint> · checked against the CDK code by
+  infra/test/architecture.test.ts · stages dev and demo` carries the first 12 hex digits of the SHA-256 of
+  `src/model.mjs`, so it changes only when the drawing changes. It is deliberately not a commit hash, which
+  went stale with every commit.
 
 `src/model.d.mts` types the model for the TypeScript test; keep it in step with the helpers in `src/model.mjs`.
 
@@ -87,7 +98,8 @@ How it looks:
 5. Rebuild, fix what the lint reports, then look at the view at 1920×1080.
 
 Group styles follow the AWS conventions: `cloud`, `account`, `region`, `vpc`, `public`, `private`, `corporate`
-(company systems), `server` (a workstation) and `generic` (a dashed logical group such as a tenant slice).
+(a corporate data center), `server` (a workstation) and `generic` (a dashed logical group such as a tenant
+slice). A callout goes inside a group or in the gap between two, never on a border.
 
 ## The page
 

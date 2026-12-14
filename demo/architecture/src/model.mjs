@@ -36,9 +36,11 @@ const ICON = {
   stepfunctions: `${S}AWS-Step-Functions_48`,
   iam: `${S}AWS-Identity-and-Access-Management_48`,
   apigateway: `${S}Amazon-API-Gateway_48`,
-  // AWS Context and AWS Greenlight have no icon in the 31 July 2026 release: the official category icon
-  // with a text label stands in for both (see icons/NOTICE.md).
+  // AWS Context and AWS Greenlight have no icon in the 31 July 2026 release. Each is shown with the closest
+  // official category icon and a text label (see icons/NOTICE.md): Artificial Intelligence for AWS Context,
+  // Security, Identity & Compliance for AWS Greenlight, a policy verification service.
   ai: 'category/Arch-Category_Artificial-Intelligence_48',
+  security: 'category/Arch-Category_Security-Identity_48',
   user: `${G}User_48_Light`,
   users: `${G}Users_48_Light`,
   client: `${G}Client_48_Light`,
@@ -106,6 +108,24 @@ function group(id, kind, label, x, y, w, h, sub, options = {}) {
   return { id, kind, label, sub, x, y, w, h, ...options };
 }
 
+/**
+ * The sandbox account (Sandbox stack, §13.2): an AWS account of its own, deployed to the same Region as the
+ * cell and pool (infra/lib/app.ts), whose transport-management system and identity provider stand in for a
+ * company's systems. Where the layout has no room for it beside the pool, it is drawn in an AWS Cloud group of
+ * its own, with the same Region nested inside. Its first node goes at y + 136 or lower, below the labels.
+ */
+const SANDBOX_SUB = 'stands in for company systems';
+
+function sandboxCloud(x, y, w, h) {
+  return [
+    group('sandboxcloud', 'cloud', 'AWS Cloud', x, y, w, h),
+    group('sandboxregion', 'region', 'Region', x + 8, y + 40, w - 16, h - 48, 'us-east-1'),
+    group('sandbox', 'account', 'Sandbox account', x + 16, y + 80, w - 32, h - 96, SANDBOX_SUB, {
+      subBelow: true,
+    }),
+  ];
+}
+
 // Names the deployer gives what it creates (libs/contracts/src/deployment.ts).
 const STATE_MACHINE = 'bosun-<stage>-<tenant>-<env>-<workflow>';
 const AGENT_CONTEXT = 'bosun-<stage>-<tenant>-<env>';
@@ -135,57 +155,84 @@ const C = {
 // ---------------------------------------------------------------------------------------------------------
 
 function overview() {
-  const c = [336, 512, 688, 864, 1040, 1216];
+  const c = [456, 632, 808, 984, 1160, 1336];
   const r1 = 128;
   const r2 = 264;
-  const p1 = 464;
-  const p2 = 608;
-  const p3 = 752;
-  const x0 = 104;
+  const p1 = 472;
+  const p2 = 616;
+  const p3 = 760;
+  // The line from the interceptors to the ledger and the data bucket: inside the tenant slice, 20 px above
+  // its bottom border, so that it does not read as one more boundary.
+  const channel = 868;
+  const x0 = 152;
+  // The gap between the left column and the platform's AWS Cloud, where connectors fork.
+  const gap = 320;
   return {
     id: 'overview',
     title: 'Overview',
     subtitle: 'Agents propose; deterministic controls outside the agent decide and execute.',
     desc:
-      'The whole platform. Tenant users reach the control plane in the cell account through CloudFront. ' +
-      'Runs execute in a pool account: a shared stack holds the executor, ledgers, data bucket and guardrail; ' +
-      "each tenant's stack holds its slice: gateway, policy engine, interceptors, agent host and model " +
-      'profiles per environment. Every tool call leaves through Amazon Bedrock AgentCore Gateway, where Policy in ' +
-      'AgentCore and the interceptors decide.',
+      'The whole platform. Tenant users reach the control plane in the cell account through CloudFront; the ' +
+      "load balancer, the control plane's tasks and the registry are in the cell's VPC. Runs execute in a pool " +
+      'account: a shared stack holds the executor, ledgers, data bucket and guardrail; each tenant has one ' +
+      'stack with its gateway, policy engine, interceptors, agent host and model profiles per environment. ' +
+      'Every tool call leaves through Amazon Bedrock AgentCore Gateway, where Policy in AgentCore and the ' +
+      "interceptors decide. A sandbox account stands in for the company's systems.",
     size: [1440, 960],
-    key: { x: 224, y: 916 },
+    key: { x: 344, y: 920 },
     groups: [
-      group('cloud', 'cloud', 'AWS Cloud', 224, 8, 1088, 896),
-      group('region', 'region', 'Region', 232, 48, 1072, 848, 'us-east-1'),
-      group('cell', 'account', 'Cell account', 240, 88, 1056, 280, 'stacks Cell, Web, Build, Guardrails'),
-      group('pool', 'account', 'Pool account', 240, 384, 1056, 504, 'stack Pool, shared by all tenants'),
-      group('slice', 'generic', 'Tenant slice', 264, 424, 696, 432, 'stack Tenant-<tenant>: test and prod'),
-      group('workstation', 'server', 'Workstation', 8, 240, 200, 264),
-      group('company', 'corporate', 'Company systems', 8, 552, 200, 160, 'Sandbox stack', { subBelow: true }),
-      group('saas', 'generic', 'External SaaS', 8, 728, 200, 152),
+      group('cloud', 'cloud', 'AWS Cloud', 344, 8, 1088, 904),
+      group('region', 'region', 'Region', 352, 48, 1072, 856, 'us-east-1'),
+      group(
+        'cell',
+        'account',
+        'Cell account',
+        360,
+        88,
+        1056,
+        288,
+        'stacks Cell, Web, Build, Guardrails (budget alerts)',
+        // On the right, so that the VPC below the left part of the label line does not underline it.
+        { align: 'right' },
+      ),
+      group('vpc', 'vpc', 'VPC', 552, 120, 336, 248),
+      group('pool', 'account', 'Pool account', 360, 392, 1056, 504, 'stack Pool, shared by all tenants'),
+      group(
+        'slice',
+        'generic',
+        'Tenant slice',
+        384,
+        432,
+        696,
+        456,
+        'one stack per tenant, with test and prod',
+      ),
+      group('workstation', 'server', 'Workstation', 8, 264, 288, 144),
+      ...sandboxCloud(8, 456, 288, 280),
+      group('saas', 'generic', 'External SaaS', 8, 744, 288, 160),
     ],
     nodes: [
       ext('users', 'users', 'Tenant users', 'owner, approver, expert', x0, r1, 'people of the tenant'),
       ext(
         'greenlight',
-        'ai',
+        'security',
         'AWS Greenlight',
         'plugin (preview)',
-        x0,
-        280,
+        224,
+        304,
         'coding-agent plugin, not deployed',
       ),
-      ext('engineer', 'user', 'Pack engineer', 'ours', x0, 400, 'person on our side'),
+      ext('engineer', 'user', 'Pack engineer', 'Bosun team', 80, 304, 'person on our side'),
 
       aws('web', 'cloudfront', 'Amazon CloudFront', 'web app, /api/*', c[0], r1, 'Web', C.web),
-      aws('cognito', 'cognito', 'Amazon Cognito', 'users', c[1], r1, 'Cell', ['Users']),
-      aws('keys', 'kms', 'AWS KMS', '3 signing keys, data key', c[2], r1, 'Cell', [
+      aws('cognito', 'cognito', 'Amazon Cognito', 'users', c[0], r2, 'Cell', ['Users']),
+      aws('registry', 'aurora', 'Amazon Aurora', 'registry (RLS)', c[2], r1, 'Cell', ['Registry']),
+      aws('keys', 'kms', 'AWS KMS', '3 signing keys, data key', c[3], r1, 'Cell', [
         'RunContextKey',
         'ApprovalKey',
         'ManifestKey',
         'DataKey',
       ]),
-      aws('registry', 'aurora', 'Amazon Aurora', 'registry (RLS)', c[3], r1, 'Cell', ['Registry']),
       // No construct of its own: the task role holds the grant on the pinned cross-Region profiles.
       aws('drafting', 'bedrock', 'Amazon Bedrock', 'drafting (task role)', c[4], r1, 'Cell', ['TaskRole']),
       aws('cellwatch', 'cloudwatch', 'Amazon CloudWatch', 'logs, alarms', c[5], r1, 'Cell', [
@@ -193,8 +240,8 @@ function overview() {
         'Alarms',
         'Dashboard',
       ]),
-      aws('alb', 'elb', 'Application\nLoad Balancer', undefined, c[0], r2, 'Cell', ['LoadBalancer']),
-      aws('control', 'ecs', 'Amazon ECS', 'control-plane (Fargate)', c[3], r2, 'Cell', C.controlPlane),
+      aws('alb', 'elb', 'Application\nLoad Balancer', undefined, c[1], r2, 'Cell', ['LoadBalancer']),
+      aws('control', 'ecs', 'Amazon ECS', 'control-plane (Fargate)', c[2], r2, 'Cell', C.controlPlane),
       aws('queues', 'sqs', 'Amazon SQS', 'run events, approvals', c[4], r2, 'Cell', [
         ...C.runQueue,
         ...C.approvalQueue,
@@ -212,8 +259,7 @@ function overview() {
         C.identity,
       ),
       aws('policy', 'agentcore', 'Policy in AgentCore', 'policy engine', c[1], p1, 'Tenant', C.policyEngine),
-      aws('lanes', 'cognito', 'Amazon Cognito', 'lane pool', c[2], p1, 'Tenant', ['LanePool']),
-      runtime('sfn', 'stepfunctions', 'AWS Step Functions', 'one per workflow', c[3], p1, STATE_MACHINE),
+      runtime('sfn', 'stepfunctions', 'AWS Step Functions', 'one per workflow', c[2], p1, STATE_MACHINE),
       aws('gateway', 'agentcore', 'AgentCore Gateway', 'MCP endpoint', c[1], p2, 'Tenant', [
         ...C.gateway,
         only('tms', '<env>/TmsTarget'),
@@ -227,13 +273,14 @@ function overview() {
         'AWS Lambda',
         'mail target (SES)',
         c[0],
-        p2,
+        p3,
         'Tenant',
         [only('mail', 'MailTarget'), only('mail', 'MailTargetRole'), only('mail', '<env>/MailTarget')],
         { optional: true },
       ),
       aws('interceptors', 'lambda', 'AWS Lambda', 'interceptors', c[1], p3, 'Tenant', C.interceptors),
       runtime('context', 'ai', 'AWS Context', 'Agent Contexts', c[2], p3, AGENT_CONTEXT),
+      aws('lanes', 'cognito', 'Amazon Cognito', 'lane pool', c[3], p3, 'Tenant', ['LanePool']),
 
       aws('executor', 'lambda', 'AWS Lambda', 'executor', c[4], p1, 'Pool', C.executor),
       aws('session', 'iam', 'AWS IAM', 'tenant-session role', c[5], p1, 'Pool', ['TenantSessionRole']),
@@ -258,51 +305,51 @@ function overview() {
         'Slack',
         'bot token',
         x0,
-        776,
+        792,
         'third-party SaaS, reached through the slack target',
-        {
-          optional: true,
-        },
+        { optional: true },
       ),
     ],
     edges: [
-      { from: 'users.r', to: 'web.l', step: 1 },
-      { from: 'web.r', to: 'cognito.l', steps: [1] },
-      { from: 'web.b', to: 'alb.t', steps: [2] },
-      { from: 'alb.r', to: 'control.l', step: 2 },
+      { from: 'users.r', to: 'web.l', step: 1, calloutAt: [248, r1 + 24] },
+      { from: 'web.b', to: 'cognito.t', steps: [1] },
+      { from: 'web.r+8', to: 'alb.t', via: [[c[1], r1 + 32]], steps: [2] },
+      { from: 'alb.r', to: 'control.l', step: 2, calloutAt: [720, r2 + 24] },
       { from: 'control.t', to: 'registry.b', steps: [2] },
       {
         from: 'control.t+16',
         to: 'drafting.b',
         via: [
-          [880, 244],
+          [c[2] + 16, 244],
           [c[4], 244],
         ],
         step: 3,
+        calloutAt: [944, 244],
       },
-      { from: 'control.b', to: 'sfn.t', step: 4 },
-      { from: 'sfn.r', to: 'executor.l', step: 5 },
+      { from: 'control.b', to: 'sfn.t', step: 4, calloutAt: [c[2], 412] },
+      { from: 'sfn.r', to: 'executor.l', step: 5, calloutAt: [960, p1 + 24] },
       { from: 'executor.r', to: 'session.l', steps: [5] },
       {
         from: 'executor.b',
         to: 'host.t',
         via: [
-          [c[4], 592],
-          [c[2], 592],
+          [c[4], 600],
+          [c[2], 600],
         ],
         step: 6,
+        calloutAt: [896, 600],
       },
       { from: 'host.r', to: 'profiles.l', step: 7 },
       { from: 'profiles.r', to: 'models.l', steps: [7] },
       { from: 'host.b', to: 'context.t', step: 8 },
-      { from: 'host.l', to: 'gateway.r', step: 9 },
+      { from: 'host.l', to: 'gateway.r', step: 9, calloutAt: [748, p2 + 24] },
       {
         from: 'executor.b-16',
         to: 'gateway.r',
         via: [
-          [1024, 572],
-          [600, 572],
-          [600, p2 + 24],
+          [c[4] - 16, 580],
+          [720, 580],
+          [720, p2 + 24],
         ],
         steps: [9],
       },
@@ -312,8 +359,8 @@ function overview() {
         from: 'interceptors.b',
         to: 'ledger.b',
         via: [
-          [c[1], 872],
-          [c[4], 872],
+          [c[1], channel],
+          [c[4], channel],
         ],
         steps: [10],
       },
@@ -321,71 +368,54 @@ function overview() {
         from: 'interceptors.b',
         to: 'bucket.b',
         via: [
-          [c[1], 872],
-          [c[5], 872],
+          [c[1], channel],
+          [c[5], channel],
         ],
         steps: [10],
       },
-      {
-        from: 'gateway.l',
-        to: 'tms.r',
-        via: [
-          [424, p2 + 24],
-          [424, 580],
-          [220, 580],
-          [220, p2 + 24],
-        ],
-        step: 11,
-      },
-      {
-        from: 'gateway.l',
-        to: 'identity.b',
-        via: [
-          [424, p2 + 24],
-          [424, 580],
-          [c[0], 580],
-        ],
-        steps: [11],
-      },
-      { from: 'gateway.l', to: 'mail.r', steps: [11] },
+      // Step 11 leaves the gateway as one line and forks to each target: the system of record straight on,
+      // AgentCore Identity for the credential, and the optional mail and Slack targets.
+      { from: 'gateway.l', to: 'tms.r', step: 11, calloutAt: [532, p2 + 24] },
+      { from: 'gateway.l', to: 'identity.b', via: [[c[0], p2 + 24]], steps: [11] },
+      { from: 'gateway.l', to: 'mail.t', via: [[c[0], p2 + 24]], steps: [11] },
       {
         from: 'gateway.l',
         to: 'slack.r',
         via: [
-          [424, p2 + 24],
-          [424, 800],
+          [gap, p2 + 24],
+          [gap, 816],
         ],
         steps: [11],
       },
-      { from: 'executor.t', to: 'queues.b', step: 12, calloutAt: [c[4], 408] },
+      { from: 'executor.t', to: 'queues.b', step: 12, calloutAt: [c[4], 412] },
       {
         from: 'executor.t',
         to: 'events.b',
         via: [
-          [c[4], 432],
-          [c[5], 432],
+          [c[4], 440],
+          [c[5], 440],
         ],
         steps: [12],
       },
       { from: 'events.l', to: 'queues.r', steps: [12] },
       { from: 'queues.l', to: 'control.r', steps: [12] },
-      { from: 'engineer.t', to: 'greenlight.b', steps: [13] },
+      { from: 'engineer.r', to: 'greenlight.l', steps: [13] },
       {
         from: 'greenlight.r',
         to: 'web.l',
         via: [
-          [256, 304],
-          [256, r1 + 24],
+          [gap, 328],
+          [gap, r1 + 24],
         ],
         step: 13,
-        calloutAt: [256, 264],
+        calloutAt: [gap, 240],
       },
     ],
     steps: [
       { n: 1, text: 'Tenant users load the web app from Amazon CloudFront and sign in with Amazon Cognito.' },
       {
         n: 2,
-        text: 'CloudFront reaches the internal load balancer through a VPC origin. The control plane on Fargate keeps specs, releases, policies and runs in the registry.',
+        text: "CloudFront reaches the internal load balancer in the cell's VPC through a VPC origin. The control plane on Fargate keeps specs, releases, policies and runs in the registry.",
       },
       {
         n: 3,
@@ -421,7 +451,7 @@ function overview() {
       },
       {
         n: 11,
-        text: 'With a credential from AgentCore Identity the gateway calls the target: the transport system and, if configured, mail through Amazon SES or Slack.',
+        text: "With a credential from AgentCore Identity the gateway calls the target: the transport system (the sandbox account's API in the demo) and, if configured, mail through Amazon SES or Slack.",
       },
       {
         n: 12,
@@ -429,7 +459,7 @@ function overview() {
       },
       {
         n: 13,
-        text: 'Our pack engineer verifies policy variants with AWS Greenlight on a workstation and submits them to the control plane through CloudFront.',
+        text: "The Bosun team's pack engineer verifies policy variants with AWS Greenlight on a workstation and submits them to the control plane through CloudFront.",
       },
     ],
   };
@@ -440,13 +470,19 @@ function overview() {
 // ---------------------------------------------------------------------------------------------------------
 
 function workflowRun() {
-  const c = [336, 512, 688, 864, 1040, 1216];
+  const c = [456, 632, 808, 984, 1160, 1336];
   const r1 = 128;
   const r2 = 264;
-  const p1 = 464;
-  const p2 = 608;
-  const p3 = 752;
-  const x0 = 104;
+  const p1 = 472;
+  const p2 = 616;
+  const p3 = 760;
+  // The line from the interceptors to the ledger and the data bucket: inside the tenant slice, 20 px above
+  // its bottom border, so that it does not read as one more boundary.
+  const channel = 868;
+  const x0 = 152;
+  const gap = 320;
+  // Load balancer and registry share a column in the VPC, clear of the VPC's label.
+  const vpcCol = 840;
   return {
     id: 'run',
     title: 'Workflow run',
@@ -454,18 +490,19 @@ function workflowRun() {
     desc:
       'The path of one run of tenant hanse in its test environment. A signed webhook starts a Step Functions ' +
       'execution. Steps run in the shared executor and the agent host. Every tool call passes the gateway, ' +
-      'the policy engine and the interceptors with their ledger before it reaches the system of record. A ' +
-      'blocked call waits for a human approval, and a lost response is resumed from the ledger without ' +
-      'repeating the write.',
+      'the policy engine and the interceptors with their ledger before it reaches the system of record in ' +
+      'the sandbox account. A blocked call waits for a human approval, and a lost response is resumed from ' +
+      'the ledger without repeating the write.',
     size: [1440, 960],
-    key: { x: 224, y: 916 },
+    key: { x: 344, y: 920 },
     groups: [
-      group('cloud', 'cloud', 'AWS Cloud', 224, 8, 1088, 896),
-      group('region', 'region', 'Region', 232, 48, 1072, 848, 'us-east-1'),
-      group('cell', 'account', 'Cell account', 240, 88, 1056, 280, 'control plane'),
-      group('pool', 'account', 'Pool account', 240, 384, 1056, 504, 'data plane'),
-      group('slice', 'generic', 'Tenant slice: hanse, test', 264, 424, 696, 432),
-      group('company', 'corporate', 'Company systems', 8, 368, 200, 488, 'Sandbox stack', { subBelow: true }),
+      group('cloud', 'cloud', 'AWS Cloud', 344, 8, 1088, 904),
+      group('region', 'region', 'Region', 352, 48, 1072, 856, 'us-east-1'),
+      group('cell', 'account', 'Cell account', 360, 88, 1056, 288, 'control plane'),
+      group('vpc', 'vpc', 'VPC', 696, 120, 368, 248),
+      group('pool', 'account', 'Pool account', 360, 392, 1056, 504, 'data plane'),
+      group('slice', 'generic', 'Tenant slice: hanse, test', 384, 432, 696, 456),
+      ...sandboxCloud(8, 352, 288, 528),
     ],
     nodes: [
       ext('carrier', 'client', 'Carrier system', 'signed webhook', x0, r1, 'client outside the platform'),
@@ -473,9 +510,9 @@ function workflowRun() {
 
       aws('web', 'cloudfront', 'Amazon CloudFront', '/hooks/*, web inbox', c[0], r1, 'Web', C.web),
       aws('keys', 'kms', 'AWS KMS', 'signing keys', c[1], r1, 'Cell', ['RunContextKey', 'ApprovalKey']),
-      aws('registry', 'aurora', 'Amazon Aurora', 'registry (run index)', c[2], r1, 'Cell', ['Registry']),
+      aws('registry', 'aurora', 'Amazon Aurora', 'registry (run index)', vpcCol, r1, 'Cell', ['Registry']),
       aws('runq', 'sqs', 'Amazon SQS', 'run events (+ DLQ)', c[4], r1, 'Cell', C.runQueue),
-      aws('alb', 'elb', 'Application\nLoad Balancer', undefined, c[0], r2, 'Cell', ['LoadBalancer']),
+      aws('alb', 'elb', 'Application\nLoad Balancer', undefined, vpcCol, r2, 'Cell', ['LoadBalancer']),
       aws('control', 'ecs', 'Amazon ECS', 'control-plane', c[3], r2, 'Cell', C.controlPlane),
       aws('approvalq', 'sqs', 'Amazon SQS', 'approval requests (+ DLQ)', c[4], r2, 'Cell', C.approvalQueue),
       aws('events', 'eventbridge', 'Amazon EventBridge', 'run-events bus', c[5], r2, 'Cell', C.runEvents),
@@ -512,45 +549,46 @@ function workflowRun() {
       aws('ledger', 'dynamodb', 'Amazon DynamoDB', 'ledger', c[4], p3, 'Pool', ['Ledger-test']),
       aws('bucket', 's3', 'Amazon S3', 'decision records', c[5], p3, 'Pool', ['DataBucket']),
 
-      aws('tms', 'apigateway', 'Amazon API Gateway', 'HTTP API', x0, p1, 'Sandbox', C.tmsApi),
-      aws('tmsfn', 'lambda', 'AWS Lambda', 'sandbox-tms', x0, p2, 'Sandbox', ['Service']),
+      aws('tms', 'apigateway', 'Amazon API Gateway', 'HTTP API', x0, 488, 'Sandbox', C.tmsApi),
+      aws('tmsfn', 'lambda', 'AWS Lambda', 'sandbox-tms', x0, 624, 'Sandbox', ['Service']),
       aws('tmsdb', 'aurora', 'Amazon Aurora', 'system of record', x0, p3, 'Sandbox', ['Database']),
     ],
     edges: [
-      { from: 'carrier.r', to: 'web.l', step: 1 },
-      { from: 'web.b', to: 'alb.t', steps: [1, 12] },
+      { from: 'carrier.r', to: 'web.l', step: 1, calloutAt: [248, r1 + 24] },
+      { from: 'web.b', to: 'alb.l', via: [[c[0], r2 + 24]], steps: [1, 12] },
       { from: 'alb.r', to: 'control.l', steps: [1, 12] },
       {
         from: 'control.t-16',
         to: 'registry.b',
         via: [
-          [848, 240],
-          [c[2], 240],
+          [c[3] - 16, 240],
+          [vpcCol, 240],
         ],
         steps: [1],
       },
-      { from: 'control.b', to: 'sfn.t', step: 2, steps: [2, 12] },
-      { from: 'sfn.r-12', to: 'executor.l-12', step: 3, calloutOn: [0, 0.3] },
-      { from: 'sfn.r+12', to: 'executor.l+12', step: 13, dashed: true, calloutOn: [0, 0.7] },
+      { from: 'control.b', to: 'sfn.t', step: 2, steps: [2, 12], calloutAt: [c[3], 412] },
+      { from: 'sfn.r-12', to: 'executor.l-12', step: 3, calloutAt: [1040, p1 + 12] },
+      { from: 'sfn.r+12', to: 'executor.l+12', step: 13, dashed: true, calloutAt: [1096, p1 + 36] },
       {
         from: 'executor.b',
         to: 'host.t',
         via: [
-          [c[4], 592],
-          [c[3], 592],
+          [c[4], 600],
+          [c[3], 600],
         ],
         step: 4,
+        calloutAt: [1120, 600],
       },
-      { from: 'host.r', to: 'models.l', step: 5 },
+      { from: 'host.r', to: 'models.l', step: 5, calloutAt: [1040, p2 + 24] },
       { from: 'executor.b+16', to: 'models.t+16', steps: [5] },
-      { from: 'host.l', to: 'gateway.r', step: 6 },
+      { from: 'host.l', to: 'gateway.r', step: 6, calloutAt: [920, p2 + 24] },
       {
         from: 'executor.b-16',
         to: 'gateway.r',
         via: [
-          [1024, 572],
-          [776, 572],
-          [776, p2 + 24],
+          [c[4] - 16, 580],
+          [896, 580],
+          [896, p2 + 24],
         ],
         steps: [6],
       },
@@ -559,10 +597,11 @@ function workflowRun() {
         from: 'gateway.b+16',
         to: 'request.t',
         via: [
-          [704, 728],
+          [c[2] + 16, 728],
           [c[3], 728],
         ],
         step: 8,
+        calloutAt: [904, 728],
       },
       { from: 'request.r', to: 'ledger.l', steps: [8] },
       {
@@ -570,9 +609,10 @@ function workflowRun() {
         to: 'tms.r',
         via: [
           [c[0], p2 + 24],
-          [c[0], p1 + 24],
+          [c[0], 512],
         ],
         step: 9,
+        calloutAt: [620, p2 + 24],
       },
       { from: 'gateway.l', to: 'identity.t', via: [[c[0], p2 + 24]], steps: [9] },
       { from: 'tms.b', to: 'tmsfn.t', steps: [9] },
@@ -581,17 +621,18 @@ function workflowRun() {
         from: 'gateway.b-16',
         to: 'response.t',
         via: [
-          [672, 728],
+          [c[2] - 16, 728],
           [c[1], 728],
         ],
         step: 10,
+        calloutAt: [712, 728],
       },
       {
         from: 'response.b',
         to: 'ledger.b',
         via: [
-          [c[1], 872],
-          [c[4], 872],
+          [c[1], channel],
+          [c[4], channel],
         ],
         steps: [10],
       },
@@ -599,33 +640,35 @@ function workflowRun() {
         from: 'response.b',
         to: 'bucket.b',
         via: [
-          [c[1], 872],
-          [c[5], 872],
+          [c[1], channel],
+          [c[5], channel],
         ],
         steps: [10],
       },
-      { from: 'executor.t', to: 'approvalq.b', step: 11, calloutAt: [c[4], 408] },
+      { from: 'executor.t', to: 'approvalq.b', step: 11, calloutAt: [c[4], 412] },
       { from: 'approvalq.l', to: 'control.r', steps: [11] },
       {
         from: 'approver.r',
         to: 'web.l',
         via: [
-          [256, 272],
-          [256, r1 + 24],
+          [gap, 272],
+          [gap, r1 + 24],
         ],
         step: 12,
+        calloutAt: [248, 272],
       },
       {
         from: 'executor.t',
         to: 'events.b',
         via: [
-          [c[4], 432],
-          [c[5], 432],
+          [c[4], 440],
+          [c[5], 440],
         ],
         step: 14,
+        calloutAt: [1248, 440],
       },
       { from: 'events.t', to: 'runq.r', via: [[c[5], r1 + 24]], steps: [14] },
-      { from: 'runq.l', to: 'control.t+16', via: [[880, r1 + 24]], steps: [14] },
+      { from: 'runq.l', to: 'control.t+16', via: [[c[3] + 16, r1 + 24]], steps: [14] },
     ],
     steps: [
       {
@@ -659,7 +702,7 @@ function workflowRun() {
       },
       {
         n: 9,
-        text: 'Allowed: the gateway adds the credential from AgentCore Identity and calls the system of record.',
+        text: "Allowed: the gateway adds the credential from AgentCore Identity and calls the system of record, here the sandbox account's transport system.",
       },
       {
         n: 10,
@@ -690,33 +733,37 @@ function workflowRun() {
 // ---------------------------------------------------------------------------------------------------------
 
 function governance() {
-  const k = [584, 744, 896, 1048, 1200];
-  const dy = 88;
-  const rowA = 144 + dy;
-  const rowB = 328 + dy;
-  const rowP = 576 + dy;
+  const rowA = 232;
+  const rowB = 448;
+  const rowP = 696;
+  // Column between the workstation and the AWS Cloud: the people who use the web app, and step 8's return.
+  const gap = 464;
+  const cf = 760;
+  const ecs = 968;
   return {
     id: 'governance',
     title: 'Governance',
     subtitle: "The policy lifecycle of a pack (1 to 8) and a tenant's own rule (9 to 14).",
     desc:
-      'How a policy reaches enforcement. Our pack engineer drafts, verifies and replays policy variants with ' +
-      "AWS Greenlight on a workstation; two people approve; the deployer enforces them at the tenant's " +
-      "gateway; the decision records are monitored and feed the next round. A tenant's own rule is drafted " +
-      "from a sentence, validated, checked against the pack's ceiling, replayed, soaked in log-only mode and " +
-      'enforced.',
+      'How a policy reaches enforcement. The pack engineer drafts, verifies and replays policy variants with ' +
+      'AWS Greenlight on a workstation; two people approve in the web app, which they reach through ' +
+      "CloudFront; the deployer enforces them at the tenant's gateway; the decision records are monitored and " +
+      "feed the next round. A tenant's own rule is drafted from a sentence, validated, checked against the " +
+      "pack's ceiling, replayed, soaked in log-only mode and enforced.",
     size: [1440, 960],
     groups: [
-      group('workstation', 'server', 'Workstation', 8, 280 + dy, 384, 416),
-      group('cloud', 'cloud', 'AWS Cloud', 408, 8 + dy, 896, 768),
-      group('region', 'region', 'Region', 416, 48 + dy, 880, 720, 'us-east-1'),
-      group('cell', 'account', 'Cell account', 424, 88 + dy, 864, 352, 'control plane'),
-      group('pool', 'account', 'Pool account', 424, 472 + dy, 864, 280),
-      group('test', 'generic', 'Tenant slice: test', 664, 528 + dy, 304, 160),
-      group('prod', 'generic', 'Tenant slice: prod', 976, 528 + dy, 304, 160),
+      group('workstation', 'server', 'Workstation', 8, 400, 384, 416),
+      group('cloud', 'cloud', 'AWS Cloud', 536, 96, 896, 800),
+      group('region', 'region', 'Region', 544, 136, 880, 752, 'us-east-1'),
+      group('cell', 'account', 'Cell account', 552, 176, 864, 384, 'control plane'),
+      group('pool', 'account', 'Pool account', 552, 592, 864, 288),
+      group('test', 'generic', 'Tenant environment: test', 744, 648, 304, 160),
+      group('prod', 'generic', 'Tenant environment: prod', 1088, 648, 320, 160),
     ],
     nodes: [
-      ext('engineer', 'user', 'Pack engineer', 'ours', 288, rowA, 'person on our side'),
+      ext('engineer', 'user', 'Pack engineer', 'Bosun team', 288, rowA, 'person on our side'),
+      ext('reviewer', 'user', 'Second reviewer', 'Bosun team', gap, 216, 'person on our side'),
+      ext('owner', 'user', 'Business owner', 'tenant', gap, 328, 'person of the tenant'),
       ext(
         'procedures',
         'documents',
@@ -747,77 +794,73 @@ function governance() {
       ext('agent', 'sdk', 'Coding agent', 'drafts Dogwood', 288, rowB, 'coding agent on the workstation'),
       ext(
         'greenlight',
-        'ai',
+        'security',
         'AWS Greenlight',
         'plugin (preview)',
         288,
         rowP,
         'coding-agent plugin, not deployed',
       ),
-      ext('reviewer', 'user', 'Second reviewer', 'ours', 1376, rowA + 72, 'person on our side'),
-      ext('owner', 'user', 'Business owner', 'tenant', 1376, rowB + 104, 'person of the tenant'),
 
-      aws('drafting', 'bedrock', 'Amazon Bedrock', 'drafting (task role)', k[1], rowA, 'Cell', ['TaskRole']),
-      aws('registry', 'aurora', 'Amazon Aurora', 'policy registry', k[2], rowA, 'Cell', ['Registry']),
-      aws('control', 'ecs', 'Amazon ECS', 'control-plane', k[2], rowB, 'Cell', C.controlPlane),
+      aws('web', 'cloudfront', 'Amazon CloudFront', 'web app', cf, rowB, 'Web', C.web),
+      aws('drafting', 'bedrock', 'Amazon Bedrock', 'drafting (task role)', ecs, rowA, 'Cell', ['TaskRole']),
+      aws('control', 'ecs', 'Amazon ECS', 'control-plane', ecs, rowB, 'Cell', C.controlPlane),
+      aws('registry', 'aurora', 'Amazon Aurora', 'policy registry', 1264, rowB, 'Cell', ['Registry']),
 
-      aws('calls', 's3', 'Amazon S3', 'decision records', k[0], rowP, 'Pool', ['DataBucket']),
-      aws('gwtest', 'agentcore', 'AgentCore Gateway', 'test', k[1], rowP, 'Tenant', ['test/Gateway']),
-      aws('petest', 'agentcore', 'Policy engine', 'test: ENFORCE', k[2], rowP, 'Tenant', [
+      aws('calls', 's3', 'Amazon S3', 'decision records', 680, rowP, 'Pool', ['DataBucket']),
+      aws('gwtest', 'agentcore', 'AgentCore Gateway', 'test', 824, rowP, 'Tenant', ['test/Gateway']),
+      aws('petest', 'agentcore', 'Policy in AgentCore', 'test engine', ecs, rowP, 'Tenant', [
         'test/PolicyEngine',
         'test/Policy-*',
       ]),
-      aws('peprod', 'agentcore', 'Policy engine', 'prod: ENFORCE', k[3], rowP, 'Tenant', [
+      aws('peprod', 'agentcore', 'Policy in AgentCore', 'prod engine', 1176, rowP, 'Tenant', [
         'prod/PolicyEngine',
         'prod/Policy-*',
       ]),
-      aws('gwprod', 'agentcore', 'AgentCore Gateway', 'prod', k[4], rowP, 'Tenant', ['prod/Gateway']),
+      aws('gwprod', 'agentcore', 'AgentCore Gateway', 'prod', 1328, rowP, 'Tenant', ['prod/Gateway']),
     ],
     edges: [
-      { from: 'procedures.r', to: 'agent.l', step: 1 },
+      { from: 'procedures.r', to: 'agent.l', step: 1, calloutAt: [168, rowB + 24] },
       { from: 'ontology.r', to: 'agent.l+12', mid: 200, steps: [1] },
-      { from: 'engineer.b', to: 'agent.t', step: 2 },
+      { from: 'engineer.b', to: 'agent.t', step: 2, calloutAt: [288, 364] },
       { from: 'agent.b', to: 'greenlight.t', step: 3 },
       { from: 'sessions.r', to: 'greenlight.l', step: 4 },
-      { from: 'agent.r-12', to: 'control.l-12', step: 5, calloutAt: [488, rowB + 12] },
-      {
-        from: 'reviewer.l',
-        to: 'control.r-12',
-        via: [
-          [1000, rowA + 96],
-          [1000, rowB + 12],
-        ],
-        steps: [5],
-      },
-      { from: 'control.b', to: 'petest.t', step: 6, calloutOn: [0, 0.36] },
+      // Every way into the control plane passes CloudFront: the agent's submission from the left, the
+      // reviewer's approval and the owner's rule from above.
+      { from: 'agent.r-16', to: 'web.l-16', step: 5, calloutAt: [672, rowB + 8] },
+      { from: 'reviewer.r', to: 'web.t', via: [[cf, 240]], steps: [5] },
+      { from: 'owner.r', to: 'web.t', via: [[cf, 352]], step: 9, calloutAt: [648, 352] },
+      { from: 'web.r', to: 'control.l', steps: [5, 9] },
+      { from: 'control.b-16', to: 'petest.t-16', step: 6, calloutAt: [ecs - 16, 620] },
       { from: 'gwtest.r', to: 'petest.l', both: true, steps: [6] },
       { from: 'peprod.r', to: 'gwprod.l', both: true, steps: [6, 14] },
-      { from: 'gwtest.l', to: 'calls.r', step: 7 },
+      { from: 'gwtest.l', to: 'calls.r', steps: [7] },
       {
         from: 'gwprod.b',
         to: 'calls.b',
         via: [
-          [k[4], rowP + 144],
-          [k[0], rowP + 144],
+          [1328, 840],
+          [680, 840],
         ],
-        steps: [7],
+        step: 7,
+        calloutAt: [904, 840],
       },
-      { from: 'calls.t', to: 'agent.r+12', via: [[k[0], rowB + 36]], step: 8, calloutAt: [k[0], rowB + 132] },
       {
-        from: 'owner.l',
-        to: 'control.r+12',
+        from: 'calls.l',
+        to: 'agent.r+16',
         via: [
-          [1040, rowB + 128],
-          [1040, rowB + 36],
+          [gap, rowP + 24],
+          [gap, rowB + 40],
         ],
-        step: 9,
-        calloutOn: [0],
+        step: 8,
+        calloutAt: [gap, 600],
       },
-      { from: 'control.t-16', to: 'drafting.b', step: 10, calloutOn: [1] },
-      { from: 'control.b+20', to: 'petest.t+20', step: 11, calloutOn: [0, 0.7] },
-      { from: 'control.t', to: 'registry.b', step: 12, calloutAt: [k[2], rowA + 158] },
-      { from: 'registry.b+16', to: 'control.t+16', step: 13, calloutAt: [k[2] + 16, rowA + 118] },
-      { from: 'petest.r', to: 'peprod.l', step: 14 },
+      { from: 'control.t', to: 'drafting.b', step: 10 },
+      { from: 'control.b+16', to: 'petest.t+16', step: 11, calloutAt: [ecs + 16, 620] },
+      // The ceiling check and the replay run side by side, 32 px apart.
+      { from: 'control.r-16', to: 'registry.l-16', step: 12, calloutAt: [1088, rowB + 8] },
+      { from: 'registry.l+16', to: 'control.r+16', step: 13, calloutAt: [1144, rowB + 40] },
+      { from: 'petest.r', to: 'peprod.l', step: 14, calloutAt: [1068, rowP + 24] },
     ],
     steps: [
       {
@@ -838,7 +881,7 @@ function governance() {
       },
       {
         n: 5,
-        text: 'Approve: the engineer submits variants with their reports, and a second reviewer approves in the platform.',
+        text: 'Approve: the engineer submits variants with their reports through CloudFront, and a second reviewer approves in the web app.',
       },
       {
         n: 6,
@@ -849,7 +892,10 @@ function governance() {
         text: "Monitor: the gateway's interceptors write a decision record for every allow and deny to the pool's data bucket.",
       },
       { n: 8, text: 'Refine: the decision records of new calls start the next draft.' },
-      { n: 9, text: 'Custom rule: the business owner states a rule in one sentence and picks its tools.' },
+      {
+        n: 9,
+        text: 'Custom rule: the business owner states a rule in one sentence in the web app and picks its tools.',
+      },
       {
         n: 10,
         text: 'Draft: Claude Sonnet 5.5 writes the policy and, separately, the property it must have.',
@@ -864,7 +910,7 @@ function governance() {
       },
       {
         n: 13,
-        text: "Replay: the candidate set runs against the tenant's recorded sessions in the registry, or the pack's fixture sessions while it has none, and shows what would change.",
+        text: "Replay: the candidate set runs against the tenant's recorded calls (indexed in the registry, read from the data bucket), or the pack's fixture sessions while it has none, and shows what would change.",
       },
       {
         n: 14,
@@ -889,15 +935,17 @@ function context() {
     title: 'Context',
     subtitle: "From the company's sources to a reviewed context graph that agents query.",
     desc:
-      'How company context is built and used. Documents and the system of record are connected to the ' +
-      "tenant's test Agent Context in AWS Context. A domain expert reviews what the models propose. The " +
-      'approved ontology version is uploaded to test, evaluated, and only then promoted to prod. Agents query ' +
-      'the graph over MCP under a persona role, as does a person in the context explorer, and traces of runs ' +
-      'come back as proposals.',
+      "How company context is built and used. The company's documents and the system of record in the " +
+      "sandbox account are connected to the tenant's test Agent Context in AWS Context. A domain expert " +
+      'reviews what the models propose. The approved ontology version is uploaded to test, evaluated, and ' +
+      'only then promoted to prod. The agent host queries the graph over MCP, signed as a persona role it ' +
+      'assumes, as does the control plane for a person in the context explorer, and traces of runs come back ' +
+      'as proposals.',
     size: [1440, 960],
     key: { x: 336, y: 872 },
     groups: [
-      group('company', 'corporate', 'Company systems', 8, 336 + dy, 288, 296, 'Sandbox stack'),
+      group('company', 'generic', 'Company', 8, 344, 288, 144, 'outside AWS'),
+      ...sandboxCloud(8, 504, 288, 256),
       group('cloud', 'cloud', 'AWS Cloud', 336, 8 + dy, 984, 744),
       group('region', 'region', 'Region', 344, 48 + dy, 968, 696, 'us-east-1'),
       group('cell', 'account', 'Cell account', 352, 88 + dy, 952, 168, 'control plane'),
@@ -912,10 +960,10 @@ function context() {
         'Documents',
         'procedures, contracts',
         152,
-        rowS,
-        'document source of the company',
+        384,
+        "the company's own documents, uploaded to the pool's data bucket",
       ),
-      aws('tms', 'aurora', 'Amazon Aurora', 'sandbox-tms data', 152, rowS + 136, 'Sandbox', ['Database']),
+      aws('tms', 'aurora', 'Amazon Aurora', 'sandbox-tms data', 152, 640, 'Sandbox', ['Database']),
 
       aws('web', 'cloudfront', 'Amazon CloudFront', 'web: review queue', m[0], rowC, 'Web', C.web),
       aws('control', 'ecs', 'Amazon ECS', 'control-plane', m[1], rowC, 'Cell', C.controlPlane),
@@ -933,16 +981,43 @@ function context() {
       aws('host', 'agentcore', 'AgentCore Runtime', 'agent-host', m[3], rowH, 'Tenant', C.agentHost),
     ],
     edges: [
-      { from: 'docs.r', to: 'bucket.l', step: 1 },
-      { from: 'tms.r', to: 'ctxtest.b', steps: [1] },
-      { from: 'bucket.r', to: 'ctxtest.l', step: 2 },
-      { from: 'ctxtest.t-12', to: 'control.b-12', step: 3, calloutAt: [m[1] - 12, 408] },
-      { from: 'expert.r', to: 'web.l', step: 4 },
+      {
+        from: 'docs.r',
+        to: 'bucket.l',
+        via: [
+          [316, 408],
+          [316, rowS + 24],
+        ],
+        step: 1,
+        calloutAt: [396, rowS + 24],
+      },
+      { from: 'tms.r', to: 'ctxtest.b', via: [[m[1], 664]], steps: [1] },
+      { from: 'bucket.r', to: 'ctxtest.l', step: 2, calloutAt: [616, rowS + 24] },
+      { from: 'ctxtest.t-12', to: 'control.b-12', step: 3, calloutAt: [m[1] - 12, 456] },
+      { from: 'expert.r', to: 'web.l', step: 4, calloutAt: [248, rowC + 24] },
       { from: 'web.r', to: 'control.l', steps: [4] },
       { from: 'control.r', to: 'registry.l', step: 5 },
-      { from: 'control.b+12', to: 'ctxtest.t+12', step: 6, calloutAt: [m[1] + 12, 368] },
+      { from: 'control.b+12', to: 'ctxtest.t+12', step: 6, calloutAt: [m[1] + 12, 408] },
       { from: 'ctxtest.r', to: 'ctxprod.l', step: 7 },
-      { from: 'host.t', to: 'persona.b', step: 8 },
+      // Step 8: the MCP traffic goes from the agent host straight to AWS Context, signed with the persona
+      // role's credentials. The role is not a hop: the host and the control plane assume it.
+      {
+        from: 'host.t-16',
+        to: 'ctxprod.b+16',
+        via: [
+          [m[3] - 16, 640],
+          [m[2] + 16, 640],
+        ],
+        step: 8,
+        calloutAt: [m[3] - 16, 664],
+        label: { text: 'MCP, SigV4 as persona role', x: 1076, y: 630 },
+      },
+      {
+        from: 'host.t+16',
+        to: 'persona.b+16',
+        steps: [8],
+        label: { text: 'assumes', x: m[3] + 28, y: 644, anchor: 'start' },
+      },
       {
         from: 'control.t',
         to: 'persona.t',
@@ -951,20 +1026,21 @@ function context() {
           [m[3], rowC - 24],
         ],
         steps: [8],
-      },
-      {
-        from: 'persona.l',
-        to: 'ctxprod.r',
-        steps: [8],
-        label: { text: 'MCP, SigV4', x: 1076, y: rowS + 14 },
+        label: { text: 'assumes', x: 1100, y: rowC - 30 },
       },
       { from: 'executor.r+12', to: 'host.l+12', steps: [8] },
-      { from: 'executor.r-12', to: 'ctxprod.b', via: [[m[2], rowH + 12]], step: 9 },
+      {
+        from: 'executor.r-12',
+        to: 'ctxprod.b-16',
+        via: [[m[2] - 16, rowH + 12]],
+        step: 9,
+        calloutAt: [720, rowH + 12],
+      },
     ],
     steps: [
       {
         n: 1,
-        text: "Connect: documents go to the tenant's prefix in the pool's data bucket, and the system of record is connected as a structured source, to the test graph first.",
+        text: "Connect: the company's documents go to the tenant's prefix in the pool's data bucket, and the system of record (in the sandbox account) is connected as a structured source, to the test graph first.",
       },
       { n: 2, text: "Build: AWS Context builds the tenant's test context graph from the connected sources." },
       {
@@ -989,7 +1065,7 @@ function context() {
       },
       {
         n: 8,
-        text: 'Query: the agent host assumes the persona role named in the signed run context and queries the graph over MCP; the control plane assumes a persona role when a person asks in the context explorer. Neither can write to the graph.',
+        text: 'Query: the agent host assumes the persona role named in the signed run context and queries the graph over MCP, signed as that role; the control plane assumes a persona role when a person asks in the context explorer. Neither can write to the graph.',
       },
       {
         n: 9,
@@ -1007,12 +1083,14 @@ function security() {
   const s = [352, 672, 824, 1016];
   const rowP = 192;
   const rowI = 344;
-  const h = [520, 680, 840, 1000, 1160];
-  const nw = 312;
+  const h = [504, 648, 792, 936, 1072];
+  const nw = 304;
   const b1 = 560;
   const b2 = 680;
   const rowA = 832;
-  const xc = 1344;
+  const xc = 1280;
+  // Where AgentCore Identity's one line forks to the identity provider and to the client secrets.
+  const fork = 1184;
   return {
     id: 'security',
     title: 'Security and multi-tenancy',
@@ -1021,22 +1099,21 @@ function security() {
       'Identity and isolation. Users sign in with Amazon Cognito and the registry enforces row-level security. ' +
       'The load balancer and the registry sit in isolated subnets; the only way in is CloudFront. In the pool ' +
       'account, platform code works under a tenant-scoped session, calls the gateway with a lane token, and ' +
-      'only AgentCore Identity holds credentials for company systems. Signing keys are in AWS KMS, secrets in ' +
-      'AWS Secrets Manager in the stack that owns them, and the audit record in an S3 bucket with Object Lock.',
+      "only AgentCore Identity holds credentials for the company's systems, played by the sandbox account. " +
+      'Signing keys are in AWS KMS, secrets in AWS Secrets Manager in the stack that owns them, and the audit ' +
+      'record in an S3 bucket with Object Lock.',
     size: [1440, 960],
     groups: [
-      group('cloud', 'cloud', 'AWS Cloud', 184, 8, 1056, 944),
-      group('region', 'region', 'Region', 192, 48, 1040, 896, 'us-east-1'),
-      group('cell', 'account', 'Cell account', 200, 88, 1024, 376, 'control plane'),
+      group('cloud', 'cloud', 'AWS Cloud', 184, 8, 1248, 944),
+      group('region', 'region', 'Region', 192, 48, 1232, 896, 'us-east-1'),
+      group('cell', 'account', 'Cell account', 200, 88, 1216, 376, 'control plane'),
       group('vpc', 'vpc', 'VPC', 440, 120, 472, 336, 'no NAT gateway'),
       group('public', 'public', 'Public subnet', 448, 160, 456, 136),
       group('isolated', 'private', 'Isolated subnet', 448, 304, 456, 144),
-      group('pool', 'account', 'Pool account', 200, 480, 1024, 456),
-      group('northwind', 'generic', 'Tenant slice', 216, 520, 200, 264, 'northwind'),
-      group('hanse', 'generic', 'Tenant slice', 432, 520, 648, 264, 'hanse'),
-      group('company', 'corporate', 'Company systems', 1248, 496, 184, 440, 'Sandbox stack', {
-        subBelow: true,
-      }),
+      group('pool', 'account', 'Pool account', 200, 480, 928, 456),
+      group('northwind', 'generic', 'Tenant slice', 216, 520, 184, 264, 'northwind'),
+      group('hanse', 'generic', 'Tenant slice', 416, 520, 592, 264, 'hanse'),
+      group('sandbox', 'account', 'Sandbox account', 1144, 480, 272, 456, SANDBOX_SUB, { subBelow: true }),
     ],
     nodes: [
       ext('user', 'user', 'Tenant user', 'Carla', 88, rowP, 'person of the tenant'),
@@ -1153,13 +1230,14 @@ function security() {
         ],
         steps: [9],
       },
-      { from: 'identity.r', to: 'idp.l', step: 9 },
+      // One line leaves AgentCore Identity and forks inside the sandbox account.
+      { from: 'identity.r', to: 'idp.l', step: 9, calloutAt: [1088, b2 + 24] },
       {
-        from: 'identity.r+12',
+        from: 'identity.r',
         to: 'clientsecrets.l',
         via: [
-          [1208, b2 + 36],
-          [1208, rowA + 24],
+          [fork, b2 + 24],
+          [fork, rowA + 24],
         ],
         steps: [9],
       },
@@ -1194,7 +1272,7 @@ function security() {
       },
       {
         n: 4,
-        text: 'Each secret is in Secrets Manager in the stack that owns it: registry credentials in the cell, lane client secrets in the tenant stack, identity-provider client secrets in the sandbox.',
+        text: 'Each secret is in Secrets Manager in the stack that owns it: registry credentials in the cell, lane client secrets in the tenant stack, identity-provider client secrets in the sandbox account.',
       },
       {
         n: 5,
@@ -1232,7 +1310,7 @@ export const views = [overview(), workflowRun(), governance(), context(), securi
 
 /** The stage line of the page footer. */
 export const BUILT = {
-  stages: 'dev/demo',
+  stages: 'dev and demo',
   region: 'us-east-1',
-  accounts: 'demo: cell, pool and sandbox accounts; dev: one account plays all three roles',
+  accounts: 'demo: cell, pool and sandbox accounts; dev: one account for all three',
 };

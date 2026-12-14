@@ -126,6 +126,20 @@ button {
   font-weight: 700;
 }
 
+#step-prev,
+#step-next {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink);
+}
+
+.chevron {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
 #presenter {
   margin-left: 10px;
   font-weight: 700;
@@ -271,6 +285,10 @@ main {
 
 .foot .keys {
   margin-left: auto;
+  /* The least important line: on a narrow screen it shortens instead of pushing the others out. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Stepping: the current step stays, the rest steps back. */

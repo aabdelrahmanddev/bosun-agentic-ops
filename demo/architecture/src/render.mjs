@@ -24,21 +24,26 @@ export const STYLE = {
   anchorGap: 4,
   arrowLength: 8,
   arrowHalfWidth: 3.5,
-  // The frame around the icon of an optional or run-time node. It sits on the anchor gap, so a connector
-  // ends on the frame.
-  frameGap: 4,
+  // The frame around the icon of an optional or run-time node, 8 px out so that it does not merge with the
+  // border some icons draw themselves (the category icons). A connector ends on the frame, and the label
+  // moves down by the same 8 px.
+  frameGap: 8,
   keySize: 14,
 };
 
 /**
  * Node kinds that are drawn with a frame around the icon, and the line of the key that explains them.
  * `optional`: deployed only when the owner configures it. `runtime`: created by the control plane's
- * deployer while the platform runs, not by a stack.
+ * deployer while the platform runs, not by a stack. Both patterns differ from the long dashes of a generic
+ * group (GROUP_KINDS.generic), so a framed node never reads as a group.
  */
 export const FRAMES = {
-  optional: { dash: '6 4', text: 'optional: deployed only when configured' },
+  optional: { dash: '8 3 2 3', text: 'optional: deployed only when configured' },
   runtime: { dash: '2 3', text: "run time: created by the control plane's deployer, not by a stack" },
 };
+
+/** The icon the key draws inside its frame samples: an official general icon, scaled down. */
+export const KEY_ICON = 'general/Res_Generic-Application_48_Light';
 
 function frameOf(node) {
   if (node.optional && node.runtime) throw new Error(`Node "${node.id}" cannot be optional and run-time`);
@@ -66,7 +71,7 @@ const GROUP_KINDS = {
   public: { stroke: '#7AA116', icon: 'group/Public-subnet_32', fill: '#F2F6E8' },
   corporate: { stroke: '#7D8998', icon: 'group/Corporate-data-center_32' },
   server: { stroke: '#7D8998', icon: 'group/Server-contents_32' },
-  generic: { stroke: '#7D8998', dash: '6 4' },
+  generic: { stroke: '#7D8998', dash: '12 6' },
 };
 
 export function groupIcon(kind) {
@@ -115,9 +120,11 @@ function nodeGeometry(node) {
   // 24 px for one line, 44 px for two: with the 4 px anchor gap a connector leaves the bottom on the grid.
   const labelHeight = lines.length * STYLE.lineGap + (lines.length === 1 ? 6 : 8);
   const half = STYLE.icon / 2;
-  const bottom = node.y + STYLE.icon + labelHeight;
   const frame = frameOf(node);
   const pad = frame ? STYLE.frameGap : 0;
+  // The label starts below the frame; frameGap is a multiple of 8, so the bottom stays on the grid.
+  const labelTop = node.y + STYLE.icon + pad;
+  const bottom = labelTop + labelHeight;
   const iconBox = {
     x1: node.x - half - pad,
     y1: node.y - pad,
@@ -126,7 +133,7 @@ function nodeGeometry(node) {
   };
   const labelBox = {
     x1: node.x - labelWidth / 2,
-    y1: node.y + STYLE.icon,
+    y1: labelTop,
     x2: node.x + labelWidth / 2,
     y2: bottom,
   };
@@ -134,6 +141,9 @@ function nodeGeometry(node) {
     id: node.id,
     lines,
     frame,
+    labelTop,
+    // Connectors end on the frame of a framed node, otherwise 4 px from the icon.
+    gap: frame ? STYLE.frameGap : STYLE.anchorGap,
     cx: node.x,
     top: node.y,
     cy: node.y + half,
@@ -150,22 +160,31 @@ function nodeGeometry(node) {
 
 /**
  * The key of a view: one entry per frame kind its nodes use, in a row from `view.key` (top-left corner).
- * Drawn inside the SVG so that an exported view keeps it.
+ * Each entry is a small icon in the frame it explains, as a node draws it. Drawn inside the SVG so that an
+ * exported view keeps it.
  */
 export function keyGeometry(view) {
   const kinds = Object.keys(FRAMES).filter((kind) => view.nodes.some((node) => frameOf(node) === kind));
   if (kinds.length === 0 || !view.key) return null;
-  const sample = 20;
+  const icon = 20;
+  const inset = 4;
+  const sample = icon + 2 * inset;
   const gap = 8;
   const spacing = 24;
+  const pad = 6;
   let x = view.key.x + 8;
-  const y = view.key.y + 8;
+  const y = view.key.y + pad;
   const entries = kinds.map((kind) => {
-    const entry = { kind, sample: { x, y, size: sample }, text: { x: x + sample + gap, y: y + 15 } };
+    const entry = {
+      kind,
+      sample: { x, y, size: sample },
+      icon: { x: x + inset, y: y + inset, size: icon },
+      text: { x: x + sample + gap, y: y + 19 },
+    };
     x += sample + gap + textWidth(FRAMES[kind].text, STYLE.keySize) + spacing;
     return entry;
   });
-  const box = { x1: view.key.x, y1: view.key.y, x2: x - spacing + 8, y2: y + sample + 8 };
+  const box = { x1: view.key.x, y1: view.key.y, x2: x - spacing + 8, y2: y + sample + pad };
   return { kinds, entries, box };
 }
 
@@ -208,14 +227,15 @@ function parseEnd(spec) {
 }
 
 function anchor(end, nodes, groups) {
-  const gap = STYLE.anchorGap;
   const node = nodes.get(end.id);
   if (node) {
     const half = STYLE.icon / 2;
+    const gap = node.gap;
     if (end.side === 'l') return [node.cx - half - gap, node.cy + end.offset];
     if (end.side === 'r') return [node.cx + half + gap, node.cy + end.offset];
     if (end.side === 't') return [node.cx + end.offset, node.top - gap];
-    return [node.cx + end.offset, node.bottom + gap];
+    // Below the label: the frame does not reach there, so the usual gap.
+    return [node.cx + end.offset, node.bottom + STYLE.anchorGap];
   }
   const group = groups.get(end.id);
   if (!group) throw new Error(`Connector end "${end.id}" is neither a node nor a group`);
@@ -436,7 +456,7 @@ export function renderView(view, iconRef) {
     }
     out.push(iconRef(node.icon, node.x - STYLE.icon / 2, node.y, STYLE.icon));
     geo.lines.forEach((line, i) => {
-      const y = node.y + STYLE.icon + (i + 1) * STYLE.lineGap;
+      const y = geo.labelTop + (i + 1) * STYLE.lineGap;
       out.push(
         `<text x="${node.x}" y="${y}" text-anchor="middle" ${textAttrs(line.size, line.sub ? STYLE.muted : STYLE.ink)}>${esc(line.text)}</text>`,
       );
@@ -483,6 +503,11 @@ export function renderView(view, iconRef) {
       out.push(
         `<rect x="${x}" y="${y}" width="${size}" height="${size}" fill="none" stroke="${STYLE.ink}" stroke-width="${STYLE.lineWidth}" stroke-dasharray="${FRAMES[entry.kind].dash}"/>`,
       );
+      // The icon defs are 48 px; a scaled group keeps the reference a plain <use> that the export inlines.
+      const icon = entry.icon;
+      out.push(
+        `<g transform="translate(${icon.x} ${icon.y}) scale(${icon.size / STYLE.icon})">${iconRef(KEY_ICON, 0, 0, STYLE.icon)}</g>`,
+      );
       out.push(
         `<text x="${entry.text.x}" y="${entry.text.y}" ${textAttrs(STYLE.keySize, STYLE.ink)}>${esc(FRAMES[entry.kind].text)}</text>`,
       );
@@ -507,6 +532,44 @@ function segmentHitsBox(seg, box, margin) {
   const y1 = Math.min(seg.y1, seg.y2);
   const y2 = Math.max(seg.y1, seg.y2);
   return x1 < box.x2 + margin && x2 > box.x1 - margin && y1 < box.y2 + margin && y2 > box.y1 - margin;
+}
+
+/** Minimum distance between a callout's bounding box and any edge of a group. */
+export const CALLOUT_BORDER_CLEARANCE = 3;
+
+/** Minimum distance between the end of a group's label and the group's own right border. */
+export const LABEL_BORDER_CLEARANCE = 8;
+
+/**
+ * A connector that runs beside a group border, closer than PARALLEL_BORDER_CLEARANCE over more than
+ * PARALLEL_BORDER_RUN, reads as one more boundary. A connector that only crosses a border, or bends near one,
+ * is not affected.
+ */
+export const PARALLEL_BORDER_CLEARANCE = 16;
+export const PARALLEL_BORDER_RUN = 24;
+
+/** How far a connector segment runs beside a parallel group edge closer than the clearance, or 0. */
+function parallelRun(seg, edge) {
+  const edgeHorizontal = edge.y1 === edge.y2;
+  if (seg.horizontal !== edgeHorizontal) return 0;
+  const distance = seg.horizontal ? Math.abs(seg.y1 - edge.y1) : Math.abs(seg.x1 - edge.x1);
+  // Distance 0 is a connector on the border, which the "runs along the border" rule reports.
+  if (distance === 0 || distance >= PARALLEL_BORDER_CLEARANCE) return 0;
+  const [a1, a2, b1, b2] = seg.horizontal
+    ? [seg.x1, seg.x2, edge.x1, edge.x2]
+    : [seg.y1, seg.y2, edge.y1, edge.y2];
+  return Math.max(0, Math.min(Math.max(a1, a2), b2) - Math.max(Math.min(a1, a2), b1));
+}
+
+/** The four edges of a group, as segments. */
+function groupEdges(group) {
+  const { x, y, w, h } = group;
+  return [
+    { x1: x, y1: y, x2: x + w, y2: y },
+    { x1: x, y1: y + h, x2: x + w, y2: y + h },
+    { x1: x, y1: y, x2: x, y2: y + h },
+    { x1: x + w, y1: y, x2: x + w, y2: y + h },
+  ];
 }
 
 function pointSegmentDistance(point, seg) {
@@ -572,8 +635,12 @@ export function lintView(view) {
   // Group borders and group labels against nodes.
   for (const group of view.groups) {
     const labelBox = groupLabelBox(group);
-    if (labelBox.x2 > group.x + group.w - 4)
-      problems.push(`label of group ${group.id} is wider than the group`);
+    // The label must end clear of the group's own right border, or its last letter runs into the line.
+    if (labelBox.x2 > group.x + group.w - LABEL_BORDER_CLEARANCE) {
+      problems.push(
+        `label of group ${group.id} ends closer than ${LABEL_BORDER_CLEARANCE} px to its own right border`,
+      );
+    }
     for (const geo of nodeList) {
       const box = geo.box;
       if (boxesOverlap(labelBox, box, 2)) problems.push(`label of group ${group.id} overlaps node ${geo.id}`);
@@ -597,13 +664,7 @@ export function lintView(view) {
         if (group.id < other.id) problems.push(`labels of groups ${group.id} and ${other.id} overlap`);
       }
       // A border of another group running through this label.
-      const borders = [
-        { x1: other.x, y1: other.y, x2: other.x + other.w, y2: other.y },
-        { x1: other.x, y1: other.y + other.h, x2: other.x + other.w, y2: other.y + other.h },
-        { x1: other.x, y1: other.y, x2: other.x, y2: other.y + other.h },
-        { x1: other.x + other.w, y1: other.y, x2: other.x + other.w, y2: other.y + other.h },
-      ];
-      if (borders.some((border) => segmentHitsBox(border, labelBox, 0))) {
+      if (groupEdges(other).some((border) => segmentHitsBox(border, labelBox, 0))) {
         problems.push(`border of group ${other.id} runs through the label of group ${group.id}`);
       }
     }
@@ -625,13 +686,7 @@ export function lintView(view) {
     for (const group of view.groups) {
       if (boxesOverlap(box, groupLabelBox(group), 4))
         problems.push(`the key overlaps the label of group ${group.id}`);
-      const borders = [
-        { x1: group.x, y1: group.y, x2: group.x + group.w, y2: group.y },
-        { x1: group.x, y1: group.y + group.h, x2: group.x + group.w, y2: group.y + group.h },
-        { x1: group.x, y1: group.y, x2: group.x, y2: group.y + group.h },
-        { x1: group.x + group.w, y1: group.y, x2: group.x + group.w, y2: group.y + group.h },
-      ];
-      if (borders.some((border) => segmentHitsBox(border, box, 6))) {
+      if (groupEdges(group).some((border) => segmentHitsBox(border, box, 6))) {
         problems.push(`the border of group ${group.id} runs through or near the key`);
       }
     }
@@ -688,6 +743,11 @@ export function lintView(view) {
             Math.min(seg.y1, seg.y2) < group.y + group.h &&
             Math.max(seg.y1, seg.y2) > group.y;
         if (along) problems.push(`connector ${name} runs along the border of group ${group.id}`);
+        if (groupEdges(group).some((edge) => parallelRun(seg, edge) > PARALLEL_BORDER_RUN)) {
+          problems.push(
+            `connector ${name} runs beside the border of group ${group.id}, closer than ${PARALLEL_BORDER_CLEARANCE} px`,
+          );
+        }
       }
       for (const { item: owner, box } of labelBoxes) {
         if (segmentHitsBox(seg, box, 2)) {
@@ -745,6 +805,12 @@ export function lintView(view) {
     for (const group of view.groups) {
       if (boxesOverlap(box, groupLabelBox(group), 2))
         problems.push(`callout ${step} overlaps the label of group ${group.id}`);
+      // A callout on a group border reads as belonging to the group edge, not to its connector.
+      if (groupEdges(group).some((edge) => segmentHitsBox(edge, box, CALLOUT_BORDER_CLEARANCE))) {
+        problems.push(
+          `callout ${step} is within ${CALLOUT_BORDER_CLEARANCE} px of the border of group ${group.id}`,
+        );
+      }
     }
     for (const { item: owner, box: labelBox } of labelBoxes) {
       if (boxesOverlap(box, labelBox, 2))

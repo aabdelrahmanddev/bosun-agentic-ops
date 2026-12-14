@@ -12,7 +12,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BUILT, views } from './src/model.mjs';
-import { esc, groupIcon, lintView, renderView, STYLE } from './src/render.mjs';
+import { esc, groupIcon, KEY_ICON, keyGeometry, lintView, renderView, STYLE } from './src/render.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -28,6 +28,7 @@ export function usedIcons(viewList = views) {
       const icon = groupIcon(group.kind);
       if (icon) keys.add(icon);
     }
+    if (keyGeometry(view)) keys.add(KEY_ICON);
   }
   return [...keys].sort();
 }
@@ -91,6 +92,11 @@ ${legend}
 </section>`;
 }
 
+/** A 16 px chevron for a header button; the button's aria-label names it. */
+function chevron(path) {
+  return `<svg class="chevron" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="${path}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
+
 /** The complete page. Deterministic for a given model fingerprint. */
 export function build(rev = revision()) {
   const css = readFileSync(join(here, 'src', 'page.css'), 'utf8').trim();
@@ -101,7 +107,7 @@ export function build(rev = revision()) {
         `<button type="button" role="tab" id="tab-${view.id}" aria-controls="view-${view.id}" aria-selected="${index === 0}" tabindex="${index === 0 ? 0 : -1}"><span class="key">${index + 1}</span> ${esc(view.title)}</button>`,
     )
     .join('\n');
-  const asBuilt = `Model ${rev} of the infrastructure code, stage ${BUILT.stages}`;
+  const asBuilt = `Diagram fingerprint ${rev} · checked against the CDK code by infra/test/architecture.test.ts · stages ${BUILT.stages}`;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -121,9 +127,9 @@ ${iconDefs()}
 ${tabs}
 </div>
 <div class="tools">
-<button type="button" id="step-prev" aria-label="Previous step" title="Previous step (Shift+N)">‹</button>
+<button type="button" id="step-prev" aria-label="Previous step" title="Previous step (Shift+N)">${chevron('M10 3 5 8l5 5')}</button>
 <output id="step-status" aria-live="polite">All steps</output>
-<button type="button" id="step-next" aria-label="Next step" title="Next step (Space or N)">›</button>
+<button type="button" id="step-next" aria-label="Next step" title="Next step (Space or N)">${chevron('M6 3l5 5-5 5')}</button>
 <button type="button" id="presenter" aria-pressed="false" title="Presenter mode (P)">Presenter</button>
 </div>
 </header>
@@ -133,7 +139,7 @@ ${views.map(viewSection).join('\n')}
 <footer class="foot">
 <p id="as-built">${esc(asBuilt)}</p>
 <p>Region ${esc(BUILT.region)} · ${esc(BUILT.accounts)}</p>
-<p class="keys">← → views · 1–${views.length} jump · Space / N next step · Shift+N back · P presenter · Esc leave</p>
+<p class="keys">← → views · 1–${views.length} jump · Space/N next · Shift+N back · P presenter · Esc leave</p>
 </footer>
 <script>
 ${js}

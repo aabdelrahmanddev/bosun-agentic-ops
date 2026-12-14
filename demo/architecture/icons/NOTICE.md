@@ -12,5 +12,9 @@ toolkits and assets to create architecture diagrams. The icons are © Amazon Web
 They are used here only to draw architecture diagrams of this project, are not modified, and are not part of the
 project's own licence.
 
-AWS Context and AWS Greenlight have no icon in this release. The diagrams show them with the official
-"Artificial Intelligence" category icon and a text label, not with an invented logo.
+AWS Context and AWS Greenlight have no icon in this release. The diagrams show each with the official category
+icon that fits it and a text label, not with an invented logo: AWS Context, a context-graph service for agents,
+with the "Artificial Intelligence" category icon (`category/Arch-Category_Artificial-Intelligence_48.svg`); AWS
+Greenlight, a policy verification service, with the "Security, Identity & Compliance" category icon
+(`category/Arch-Category_Security-Identity_48.svg`). The frame key of the diagrams uses the general
+"Generic Application" resource icon (`general/Res_Generic-Application_48_Light.svg`).
