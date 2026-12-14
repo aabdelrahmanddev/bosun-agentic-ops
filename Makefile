@@ -61,5 +61,5 @@ preview: ## Serve the web app against fixture data, for visual checks only
 	npm run preview:fixtures -w @bosun/web
 
 scan: ## Dependency audit and secret scan
-	npm audit --omit=dev || true
+	npm audit --omit=dev --audit-level=high
 	bash scripts/secret-scan.sh --all
