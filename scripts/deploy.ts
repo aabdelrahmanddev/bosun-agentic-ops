@@ -61,7 +61,9 @@ import {
  * Options: `--stage dev|demo` (default BOSUN_STAGE, then dev), `--yes` (no question), `--from <step>`.
  * Environment: BOSUN_OWNER_EMAIL (required), BOSUN_ACCOUNT_CELL / _POOL / _SANDBOX and BOSUN_PROFILE_CELL /
  * _POOL / _SANDBOX (optional), BOSUN_MAIL_FROM (a verified SES identity; without it no `mail` target).
- * The registry needs no step here: the control plane applies its migrations when it starts.
+ * The registry needs no step here: the control plane applies its migrations when it starts, and a failed migration
+ * fails the deploy through the readiness check (the load balancer checks `/readyz`, which stays 503 until the task has
+ * migrated; ECS's circuit breaker rolls the service back, the cell stack fails, and this script exits non-zero).
  */
 
 const STEPS = [

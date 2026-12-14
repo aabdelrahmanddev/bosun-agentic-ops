@@ -12,6 +12,7 @@ ALTER TABLE recorded_sessions NO FORCE ROW LEVEL SECURITY;
 DELETE FROM recorded_sessions;
 ALTER TABLE recorded_sessions FORCE ROW LEVEL SECURITY;
 
+-- contract: before the first deploy; no stage has run an earlier image
 ALTER TABLE recorded_sessions DROP COLUMN session;
 ALTER TABLE recorded_sessions RENAME COLUMN session_id TO run_id;
 ALTER TABLE recorded_sessions RENAME COLUMN recorded_at TO indexed_at;

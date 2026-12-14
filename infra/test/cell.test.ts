@@ -127,9 +127,27 @@ describe('Cell stack', () => {
       Scheme: 'internal',
       Type: 'application',
     });
+    // The target group checks readiness, so a task whose migrations never succeed never completes a deployment.
     template.hasResourceProperties('AWS::ElasticLoadBalancingV2::TargetGroup', {
-      HealthCheckPath: '/health',
+      HealthCheckPath: '/readyz',
     });
+  });
+
+  it('keeps the container check on liveness and gives a new task time to wake the registry and migrate', () => {
+    template.hasResourceProperties('AWS::ECS::Service', {
+      HealthCheckGracePeriodSeconds: 180,
+      DeploymentConfiguration: Match.objectLike({
+        DeploymentCircuitBreaker: { Enable: true, Rollback: true },
+      }),
+    });
+    const [definition] = Object.values(template.findResources('AWS::ECS::TaskDefinition'));
+    if (definition === undefined) throw new Error('no task definition');
+    const { ContainerDefinitions: containers } = definition.Properties as {
+      ContainerDefinitions: { HealthCheck?: { Command: string[] } }[];
+    };
+    const command = containers.map((container) => container.HealthCheck?.Command.join(' ') ?? '').join('\n');
+    expect(command).toContain('/health');
+    expect(command).not.toContain('/readyz');
   });
 
   it('has a user pool with a hosted domain, required MFA and a public SPA client using the code flow', () => {

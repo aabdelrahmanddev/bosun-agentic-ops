@@ -15,6 +15,7 @@ ALTER TABLE webhooks NO FORCE ROW LEVEL SECURITY;
 UPDATE webhooks SET revoked_at = now() WHERE revoked_at IS NULL;
 ALTER TABLE webhooks FORCE ROW LEVEL SECURITY;
 
+-- contract: before the first deploy; no stage has run an earlier image
 ALTER TABLE webhooks DROP COLUMN secret;
 
 ALTER TABLE webhooks ADD CONSTRAINT webhooks_secret_name CHECK (secret_name IS NOT NULL OR revoked_at IS NOT NULL);

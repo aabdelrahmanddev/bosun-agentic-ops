@@ -16,7 +16,7 @@ const absentDb: Db = {
 };
 
 describe('health and readiness', () => {
-  it('answers /health without a database, and /readyz says not ready', async () => {
+  it('answers /health without a database; /readyz is 503 until marked ready, then 200 with no deep check', async () => {
     const tokens = await tokenKit();
     const deps: Deps = {
       db: absentDb,
@@ -36,12 +36,18 @@ describe('health and readiness', () => {
         assets,
       },
     };
-    const { app } = await buildApp(deps);
+    const { app, readiness } = await buildApp(deps);
     const health = await app.inject({ method: 'GET', url: '/health' });
     expect(health.statusCode).toBe(200);
     expect(health.json()).toEqual({ status: 'ok' });
+    const notReady = await app.inject({ method: 'GET', url: '/readyz' });
+    expect([notReady.statusCode, notReady.json()]).toEqual([503, { status: 'not_ready' }]);
+    // `main.ts` marks it once the registry is migrated and the workers run.
+    readiness.markReady();
     const ready = await app.inject({ method: 'GET', url: '/readyz' });
-    expect(ready.statusCode).toBe(503);
+    expect([ready.statusCode, ready.json()]).toEqual([200, { status: 'ready' }]);
+    // Ready for the life of the process: the registry being unreachable now does not take the task out of service.
+    expect((await app.inject({ method: 'GET', url: '/readyz' })).statusCode).toBe(200);
     await app.close();
   });
 

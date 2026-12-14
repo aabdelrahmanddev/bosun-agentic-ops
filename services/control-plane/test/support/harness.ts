@@ -131,6 +131,8 @@ export async function createHarness(): Promise<Harness> {
   };
   const built = await buildApp(deps, { streamTiming: { pollMs: 10, heartbeatMs: 30, maxMs: 2_000 } });
   await built.app.ready();
+  // Migrated above (PGlite); the tests drive the workers themselves.
+  built.readiness.markReady();
   return {
     ...built,
     db,

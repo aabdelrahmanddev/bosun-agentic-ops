@@ -25,10 +25,13 @@ import { consumeQueue, every } from './workers/loops.ts';
 import { requestQueueHandler } from './workers/request-queue.ts';
 
 /**
- * The service's entry point (`dist/server.mjs`). Order matters for the first deploy: the server listens first, so
- * the load balancer's `/health` passes while migrations run; `/readyz` turns ready once the registry is migrated;
- * the workers start after that. SIGTERM (ECS stopping the task) closes the server, stops the workers after their
- * current message, and closes the pool.
+ * The service's entry point (`dist/server.mjs`). The server listens first, so the container's `/health` (liveness)
+ * passes while migrations run. Migrations are retried every 10 s; once they succeed the workers start, and only
+ * then does `/readyz` turn ready, for the life of the process. The load balancer's target group checks `/readyz`:
+ * a task whose migrations never succeed never takes traffic, the deployment circuit breaker rolls the deploy back,
+ * CloudFormation fails and `make deploy` exits non-zero, instead of new code serving against the old schema with no
+ * queue consumers. SIGTERM (ECS stopping the task) closes the server, stops the workers after their current
+ * message, and closes the pool.
  */
 
 const config = loadConfig(process.env);
@@ -103,14 +106,14 @@ const deps: Deps = {
   },
 };
 
-const { app, services } = await buildApp(deps, { logger });
+const { app, services, readiness } = await buildApp(deps, { logger });
 const log = app.log;
 await app.listen({ host: '0.0.0.0', port: env.PORT });
 
 const workers = new AbortController();
 
 // Two tasks may start together; the advisory lock in `migrate` lets one apply and the other wait. A registry that
-// is not reachable yet (a cluster still starting) is retried: `/health` stays up and `/readyz` stays not ready.
+// is not reachable yet (a paused cluster resuming) is retried: `/health` stays up and `/readyz` stays not ready.
 while (!workers.signal.aborted) {
   try {
     const applied = await db.migrate();
@@ -142,6 +145,11 @@ const loops = [
   every('outbox', 5_000, (signal) => services.relay.drain(signal), log, workers.signal),
   every('approval-expiry', 30_000, (signal) => services.approvals.sweep(signal), log, workers.signal),
 ];
+// Migrated and consuming: the load balancer may send traffic from now on (`/readyz`).
+if (!workers.signal.aborted) {
+  readiness.markReady();
+  log.info('ready');
+}
 
 let stopping = false;
 async function shutdown(reason: string): Promise<void> {

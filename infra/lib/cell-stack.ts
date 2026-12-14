@@ -40,6 +40,7 @@ import { bedrockModelStatements, MODEL_WILDCARD_REASON } from './models.ts';
 import {
   CONTROL_PLANE_HEALTH_PATH,
   CONTROL_PLANE_PORT,
+  CONTROL_PLANE_READY_PATH,
   cellDataKeyAlias,
   cognitoDomainPrefix,
   controlPlaneTaskRoleName,
@@ -531,7 +532,13 @@ export class CellStack extends Stack {
       circuitBreaker: { enable: true, rollback: true },
       minHealthyPercent: 100,
       maxHealthyPercent: 200,
-      healthCheckGracePeriod: Duration.seconds(90),
+      // How long ECS ignores the load balancer's verdict on a new task, which is not ready until it has migrated
+      // the registry. Worst case on a stage whose Aurora is paused: about 20 s to start and listen; the first
+      // connection wakes the cluster (15-30 s) and fails after its 5 s connect time-out, the next attempt follows
+      // 10 s later, then the migration, so ready by about 75 s; the target group then needs two passing checks
+      // 30 s apart, healthy by about 135 s. 180 s leaves a margin. A task that never gets ready is replaced after
+      // it, and the circuit breaker rolls back after three such tasks, failing the stack and `make deploy`.
+      healthCheckGracePeriod: Duration.seconds(180),
       enableExecuteCommand: false,
     });
 
@@ -565,8 +572,10 @@ export class CellStack extends Stack {
       protocol: elbv2.ApplicationProtocol.HTTP,
       targets: [service],
       deregistrationDelay: Duration.seconds(15),
+      // Readiness, not liveness: a task whose migrations never succeed must not take traffic or complete a
+      // deployment. `/readyz` stays 200 once ready, so a registry outage does not mark every task unhealthy.
       healthCheck: {
-        path: CONTROL_PLANE_HEALTH_PATH,
+        path: CONTROL_PLANE_READY_PATH,
         healthyHttpCodes: '200',
         interval: Duration.seconds(30),
         timeout: Duration.seconds(5),

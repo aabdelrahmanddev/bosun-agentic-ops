@@ -82,8 +82,13 @@ export function cognitoDomainPrefix(stage: StageName, purpose: string, accountId
 
 export const REGISTRY_DATABASE_NAME = 'bosun';
 export const CONTROL_PLANE_PORT = 8080;
-/** Liveness path the load balancer and the container health check call. It must not need a token. */
+/** Liveness path the container health check calls: the process is up. It must not need a token. */
 export const CONTROL_PLANE_HEALTH_PATH = '/health';
+/**
+ * Readiness path the load balancer's target group checks: 503 until the task has migrated the registry and started
+ * its workers, then 200 for the life of the task. It must not need a token.
+ */
+export const CONTROL_PLANE_READY_PATH = '/readyz';
 /** Callback paths of the web app's sign-in (authorization code with PKCE). */
 export const WEB_SIGN_IN_CALLBACK_PATH = '/auth/callback';
 export const WEB_SIGN_OUT_PATH = '/';

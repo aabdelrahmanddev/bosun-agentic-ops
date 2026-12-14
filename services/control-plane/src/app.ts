@@ -22,8 +22,29 @@ declare module 'fastify' {
   }
 }
 
+/**
+ * Whether the process may take traffic (`/readyz`): false until `main.ts` has migrated the registry and started
+ * the workers, then true for the life of the process. The load balancer's target group checks it, so a task whose
+ * migrations never succeed never becomes healthy and the deployment circuit breaker rolls the deploy back. It is
+ * deliberately not a deep check once ready: a registry blip would mark every task unhealthy at once, and ECS would
+ * replace them all in the middle of the outage.
+ */
+export class Readiness {
+  #ready = false;
+
+  get ready(): boolean {
+    return this.#ready;
+  }
+
+  markReady(): void {
+    this.#ready = true;
+  }
+}
+
 export interface AppOptions {
   readonly logger?: FastifyServerOptions['logger'];
+  /** Set ready by the caller once the registry is migrated and the workers run; a new one starts not ready. */
+  readonly readiness?: Readiness;
   /** Requests per minute and tenant on `/api`. */
   readonly rateLimitPerMinute?: number;
   /** How the run event stream polls; tests shorten it. */
@@ -34,6 +55,7 @@ export interface App {
   readonly app: FastifyInstance;
   readonly router: Router;
   readonly services: Services;
+  readonly readiness: Readiness;
 }
 
 const REQUEST_ID = /^[A-Za-z0-9._:-]{8,128}$/;
@@ -100,21 +122,18 @@ export async function buildApp(deps: Deps, options: AppOptions = {}): Promise<Ap
     return reply.status(error.status).send(error.toBody(request.traceId));
   });
 
-  // Liveness for the load balancer and the container: the process is up. It touches nothing, so a first deploy
-  // passes before the schema exists and a database outage does not make ECS replace healthy tasks.
+  // Liveness for the container health check: the process is up. It touches nothing, so a database outage does not
+  // make ECS replace healthy tasks.
   app.get('/health', { config: { rateLimit: false } }, async () => ({ status: 'ok' }));
-  // Readiness: the registry answers and is at the latest migration.
-  app.get('/readyz', { config: { rateLimit: false } }, async (_request, reply) => {
-    try {
-      await deps.db.ping();
-      return { status: 'ready' };
-    } catch {
-      return reply.status(503).send({ status: 'not_ready' });
-    }
-  });
+  // Readiness for the load balancer's target group (see `Readiness`): the registry was migrated and the workers
+  // started, once, in this process.
+  const readiness = options.readiness ?? new Readiness();
+  app.get('/readyz', { config: { rateLimit: false } }, async (_request, reply) =>
+    readiness.ready ? { status: 'ready' } : reply.status(503).send({ status: 'not_ready' }),
+  );
 
   const services = createServices(deps, app.log, options.streamTiming);
   const router = new Router(app, deps.db);
   registerRoutes(app, router, services, deps);
-  return { app, router, services };
+  return { app, router, services, readiness };
 }
