@@ -7,6 +7,7 @@ import {
   PlatformError,
   type PolicyVariant,
   PolicyVariantSchema,
+  type ReleaseBundle,
 } from '@bosun/contracts';
 import type { PackPolicy } from '@bosun/core';
 import { type LoadedPack, loadPack, type RenderedPack, renderPack } from '@bosun/policies';
@@ -41,6 +42,15 @@ export interface PackPolicyInfo {
   /** The template, with `{{gatewayArn}}` unfilled. */
   readonly template: string;
   readonly tools: readonly McpToolName[];
+}
+
+/** A variant group whose tool a bundle binds, and the option the bundle was compiled under. */
+export interface BoundVariantGroup {
+  readonly groupId: string;
+  readonly tool: string;
+  readonly options: readonly string[];
+  /** Undefined when the bundle carries none of the group's options (or, which the compiler never does, two). */
+  readonly compiled: string | undefined;
 }
 
 export class Pack {
@@ -122,6 +132,28 @@ export class Pack {
   /** The variant group a variant belongs to, and the group's default. */
   groupOf(variantId: string) {
     return this.loaded.manifest.variantGroups.find((group) => group.options.includes(variantId));
+  }
+
+  /**
+   * The variant groups whose tool a bundle binds, each with the option it was compiled under (D-033). The compiler
+   * puts the selected option of every group whose tool a step binds into the bundle's policy candidates, which the
+   * signed manifest covers, so the bundle itself says which limit its durable twin (`toolBindings[].limits`) was
+   * derived from.
+   */
+  boundGroups(bundle: Pick<ReleaseBundle, 'toolBindings' | 'policyCandidates'>): BoundVariantGroup[] {
+    const bound = new Set<string>(bundle.toolBindings.flatMap((binding) => binding.tools));
+    const candidates = bundle.policyCandidates.map((candidate) => candidate.name);
+    return this.loaded.manifest.variantGroups
+      .filter((group) => bound.has(group.tool))
+      .map((group) => {
+        const compiled = candidates.filter((name) => group.options.includes(name));
+        return {
+          groupId: group.id,
+          tool: group.tool,
+          options: [...group.options],
+          compiled: compiled.length === 1 ? compiled[0] : undefined,
+        };
+      });
   }
 
   /** Every option of every variant group, in the contract's shape. */

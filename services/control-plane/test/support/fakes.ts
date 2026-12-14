@@ -115,8 +115,13 @@ export class FakeStateMachines implements StateMachineAdmin {
   }[] = [];
   /** Answer the next deploy as the adapter does for a machine tagged for another tenant environment. */
   refuseNext = false;
+  /** Runs once, inside the next deploy: something else happening while a promotion is in flight. */
+  duringNextDeploy: (() => Promise<void>) | undefined;
 
   async deploy(request: Parameters<StateMachineAdmin['deploy']>[0]) {
+    const during = this.duringNextDeploy;
+    this.duringNextDeploy = undefined;
+    await during?.();
     if (this.refuseNext) {
       this.refuseNext = false;
       throw new PlatformError(

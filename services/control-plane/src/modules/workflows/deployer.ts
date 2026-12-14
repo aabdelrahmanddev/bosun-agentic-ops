@@ -1,7 +1,9 @@
 import {
   type Environment,
   isPlatformError,
+  type JsonObject,
   PlatformError,
+  type ReleaseBundle,
   type TenantId,
   versionedRef,
   type Workflow,
@@ -23,17 +25,24 @@ import { findVersion, findWorkflow, stateMachineArnOf, toVersion, type VersionRo
 import { bundleOf } from './service.ts';
 
 /** A promotion gate that is not met: what is missing, in words a person can act on. */
-function gate(message: string): PlatformError {
-  return new PlatformError('conflict', message, { details: { gate: true } });
+function gate(message: string, details: JsonObject = {}): PlatformError {
+  return new PlatformError('conflict', message, { details: { gate: true, ...details } });
 }
 
 /**
  * Takes a workflow version live in an environment (SYSTEM_DESIGN.md section 6.2): checks the gates, deploys the
  * state machine version in the pool account, brings the environment's policy engine in line with the tenant's
- * selections, writes the environment's deployment record, and moves the registry's pointer of the environment.
- * Rollback moves the pointer back to the version that was live before; the state machine versions stay as they
- * are, so a rollback is immediate. Both write the deployment record in the transaction that moves the pointer
- * (see `deployment-record.ts` for why there).
+ * selections for the tools the version binds, writes the environment's deployment record, and moves the
+ * registry's pointer of the environment. Rollback moves the pointer back to the version that was live before; the
+ * state machine versions stay as they are, so a rollback is immediate. Both write the deployment record in the
+ * transaction that moves the pointer (see `deployment-record.ts` for why there).
+ *
+ * Policy variants (D-033): a version's durable limits are fixed when it is compiled, from the variants selected
+ * then, while the engine's temporal limit is per environment. A prod promotion therefore requires the version to
+ * have been compiled under the option now selected for every variant group whose tool it binds, and changes the
+ * prod engine for those groups only. A prod rollback requires the target to have been compiled under the option
+ * the prod engine enforces. Either way the engine never claims a limit the version going live was not compiled
+ * with.
  */
 export class Deployer {
   readonly #deps: Deps;
@@ -58,6 +67,8 @@ export class Deployer {
       return { row, bundle: await this.#checkGates(sql, auth, row, to) };
     });
     const { row, bundle } = checked;
+    const now = this.#deps.clock.now();
+    const promotionId = newId('prm', now);
     const stateMachines = this.#deps.ports.stateMachines;
     const definition = substituteAslPlaceholders(bundle.stateMachine, {
       executorFunctionArn: stateMachines.executorAliasArn(to),
@@ -80,8 +91,15 @@ export class Deployer {
       }
       throw error;
     }
-    await this.#policies.syncEnvironment(tenantId, to, auth.userId, signal);
-    const now = this.#deps.clock.now();
+    // Exactly the options the bundle was compiled under, which the gate checked against the selection: the
+    // selection is not read again, so one committed while the state machine deployed cannot reach the engine. A
+    // group the bundle carries no option of (possible only in test, which has no gate) is left as it is.
+    await this.#policies.syncEnvironment(tenantId, to, auth.userId, signal, {
+      variants: this.#policies.pack
+        .boundGroups(bundle)
+        .flatMap((bound) => (bound.compiled === undefined ? [] : [bound.compiled])),
+      cause: { promotion: { promotionId, workflow: name, version, bundleHash: bundle.bundleHash } },
+    });
     return this.#deps.db.tenant(tenantId, async (sql) => {
       await lockEnvironment(sql, to);
       const workflow = await findWorkflow(sql, name, true);
@@ -98,7 +116,7 @@ export class Deployer {
       await sql.exec(
         `INSERT INTO workflow_promotions (tenant_id, promotion_id, name, version, environment, action, previous_version, actor, at)
          VALUES ($1, $2, $3, $4, $5, 'promote', $6, $7, $8)`,
-        [tenantId, newId('prm', now), name, version, to, previous, auth.userId, now.toISOString()],
+        [tenantId, promotionId, name, version, to, previous, auth.userId, now.toISOString()],
       );
       // Before the commit: a run can start on this version only once the pointer above is visible.
       const deploymentRecord = await writeDeploymentRecord(sql, this.#deps, tenantId, to, signal);
@@ -187,8 +205,48 @@ export class Deployer {
       if (evaluation?.status !== 'passed') {
         throw gate('The version has no passed evaluation in test; run the evaluation suite first.');
       }
+      // The version's durable limits were derived from the variants selected when it was compiled; prod takes
+      // the selection now in force. Both must be the same, or prod would enforce a limit the version was not
+      // approved with (D-033).
+      const selected = await this.#policies.effectiveByGroup(sql);
+      for (const bound of this.#policies.pack.boundGroups(bundle)) {
+        const inForce = selected.get(bound.groupId);
+        if (bound.compiled === inForce) continue;
+        throw gate(
+          `Version ${row.version} was compiled under ${bound.compiled ?? 'no variant'} for ${bound.tool}; the ` +
+            `selection is now ${inForce ?? 'none'}. Compile a new version first.`,
+          {
+            reason: 'variant_mismatch',
+            tool: bound.tool,
+            ...(bound.compiled === undefined ? {} : { compiledVariant: bound.compiled }),
+            ...(inForce === undefined ? {} : { selectedVariant: inForce }),
+          },
+        );
+      }
     }
     return bundle;
+  }
+
+  /**
+   * A prod rollback does not touch the engine, so the target must have been compiled under the option the prod
+   * engine enforces for every variant group whose tool it binds (D-033).
+   */
+  async #checkRollbackVariants(sql: Sql, target: number, bundle: ReleaseBundle): Promise<void> {
+    const enforced = await this.#policies.enforcedByGroup(sql, 'prod');
+    for (const bound of this.#policies.pack.boundGroups(bundle)) {
+      const inEngine = enforced.get(bound.groupId);
+      if (bound.compiled === inEngine) continue;
+      throw gate(
+        `Version ${target} was compiled under ${bound.compiled ?? 'no variant'} for ${bound.tool}; the prod ` +
+          `engine enforces ${inEngine ?? 'none'}. Promote a version compiled under ${inEngine ?? 'the current selection'} instead.`,
+        {
+          reason: 'variant_mismatch',
+          tool: bound.tool,
+          ...(bound.compiled === undefined ? {} : { compiledVariant: bound.compiled }),
+          ...(inEngine === undefined ? {} : { enforcedVariant: inEngine }),
+        },
+      );
+    }
   }
 
   /** Points an environment back at the version that was live before the current one. */
@@ -220,6 +278,10 @@ export class Deployer {
       const row = await findVersion(sql, name, target);
       if (row === undefined || stateMachineArnOf(row, environment) === null) {
         throw conflict(`Version ${target} has no state machine in ${environment}.`);
+      }
+      if (environment === 'prod') {
+        if (row.bundle_hash === null) throw conflict(`Version ${target} has no bundle.`);
+        await this.#checkRollbackVariants(sql, target, await bundleOf(sql, row.bundle_hash));
       }
       const before = history.find((entry) => entry.version === target && entry.action === 'promote');
       await sql.exec(`UPDATE workflows SET live_${environment} = $2, updated_at = now() WHERE name = $1`, [

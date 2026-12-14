@@ -314,6 +314,22 @@ export type VariantReport = z.infer<typeof VariantReportSchema>;
  * The policy engine's mode on one environment's gateway, as the gateway reports it (D-026). In `LOG_ONLY` every
  * call succeeds.
  */
+/**
+ * A live workflow version compiled under another variant than the tenant's current choice for a tool it binds
+ * (D-033). It keeps the durable limit it was approved with, and the engine's temporal limit applies on top once the
+ * environment's engine has the new choice; it takes the choice only when a recompiled version replaces it.
+ */
+export const StaleCompiledVersionSchema = z.object({
+  workflow: WorkflowNameSchema,
+  version: VersionNumberSchema,
+  environment: EnvironmentSchema,
+  tool: McpToolNameSchema,
+  /** Absent when the version carries no option of the tool's variant group (compiled before the group existed). */
+  compiledVariant: z.string().min(1).max(80).optional(),
+  selectedVariant: z.string().min(1).max(80),
+});
+export type StaleCompiledVersion = z.infer<typeof StaleCompiledVersionSchema>;
+
 export const EnforcementStateSchema = z.object({
   environment: EnvironmentSchema,
   mode: EnforcementModeSchema,
@@ -729,10 +745,14 @@ export const routes = {
     method: 'GET',
     path: '/api/policies/variants',
     journey: 'govern',
-    summary: 'The variants the tenant’s pack offers per tool, and the tenant’s current choices.',
+    summary:
+      'The variants the tenant’s pack offers per tool, the tenant’s current choices, and the live versions ' +
+      'still compiled under an earlier choice.',
     response: z.object({
       variants: z.array(PolicyVariantSchema),
       selections: z.array(VariantSelectionSchema),
+      /** The control plane always sends it. */
+      staleVersions: z.array(StaleCompiledVersionSchema).optional(),
     }),
   },
   selectPolicyVariant: {
@@ -743,7 +763,12 @@ export const routes = {
       'Choose a variant for a tool. It enforces on test at once, and on prod when a workflow version is next ' +
       'promoted there.',
     body: SelectVariantRequestSchema,
-    response: z.object({ selection: VariantSelectionSchema, policy: PolicyRecordSchema }),
+    response: z.object({
+      selection: VariantSelectionSchema,
+      policy: PolicyRecordSchema,
+      /** The control plane always sends it. */
+      staleVersions: z.array(StaleCompiledVersionSchema).optional(),
+    }),
   },
   draftCustomPolicy: {
     method: 'POST',

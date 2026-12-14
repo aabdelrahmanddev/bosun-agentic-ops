@@ -5,13 +5,18 @@ import {
   EnforcementStateSchema,
   type Environment,
   EnvironmentSchema,
+  type JsonObject,
   type McpToolName,
+  PlatformError,
   type PolicyDecisionRecord,
   PolicyDecisionRecordSchema,
   type PolicyKind,
   type PolicyRecord,
   type PolicyVariant,
+  ReleaseBundleSchema,
   type ReplaySource,
+  type StaleCompiledVersion,
+  StaleCompiledVersionSchema,
   type TenantId,
   type VariantReport,
   VariantReportSchema,
@@ -111,9 +116,85 @@ export class PoliciesService {
     return this.#pack.variants().filter((variant) => ids.includes(variant.variantId));
   }
 
-  async variants(auth: AuthContext): Promise<{ variants: PolicyVariant[]; selections: VariantSelection[] }> {
-    const selections = await this.#deps.db.tenant(auth.tenant.tenantId, (sql) => this.selections(sql));
-    return { variants: this.#pack.variants(), selections };
+  async variants(auth: AuthContext): Promise<{
+    variants: PolicyVariant[];
+    selections: VariantSelection[];
+    staleVersions: StaleCompiledVersion[];
+  }> {
+    return this.#deps.db.tenant(auth.tenant.tenantId, async (sql) => ({
+      variants: this.#pack.variants(),
+      selections: await this.selections(sql),
+      staleVersions: await this.staleVersions(sql),
+    }));
+  }
+
+  /** The option in force for each variant group: the tenant's selection, or the group's default. */
+  async effectiveByGroup(sql: Sql): Promise<Map<string, string>> {
+    const selections = await this.selections(sql);
+    const ids = this.#pack.effectiveVariants(
+      Object.fromEntries(selections.map((s) => [s.tool, s.variantId])),
+    );
+    const groups = this.#pack.loaded.manifest.variantGroups;
+    return new Map(groups.map((group, index) => [group.id, ids[index] ?? group.default]));
+  }
+
+  /**
+   * The option of each variant group that an environment's engine enforces, as the registry recorded it when it
+   * put the policy there (`syncEnvironment` is the only writer). A group with no option active there is absent.
+   */
+  async enforcedByGroup(sql: Sql, environment: Environment): Promise<Map<string, string>> {
+    const records = await loadPolicies(sql, { kind: 'variant' });
+    const enforced = new Map<string, string>();
+    for (const record of records) {
+      const variantId = record.provenance.variantId;
+      if (variantId === undefined || record.status !== 'active') continue;
+      if (!record.activations.some((activation) => activation.environment === environment)) continue;
+      const group = this.#pack.groupOf(variantId);
+      if (group !== undefined) enforced.set(group.id, variantId);
+    }
+    return enforced;
+  }
+
+  /**
+   * The live versions, in either environment, compiled under another option than the one now in force for a
+   * variant group whose tool they bind (D-033). They are not blocked: each keeps the durable limit it was approved
+   * with, and the engine's temporal limit applies on top once that environment's engine has the new option. The
+   * owner recompiles them to take the selection.
+   */
+  async staleVersions(sql: Sql): Promise<StaleCompiledVersion[]> {
+    const selected = await this.effectiveByGroup(sql);
+    const live = await sql.many(
+      z.object({
+        name: z.string(),
+        version: z.coerce.number(),
+        environment: z.string(),
+        content: z.unknown(),
+      }),
+      `SELECT w.name, v.version, e.environment, b.content
+         FROM workflows w
+         CROSS JOIN (VALUES ('test'), ('prod')) AS e (environment)
+         JOIN workflow_versions v
+           ON v.name = w.name AND v.version = CASE e.environment WHEN 'test' THEN w.live_test ELSE w.live_prod END
+         JOIN bundles b ON b.bundle_hash = v.bundle_hash
+        ORDER BY w.name, CASE e.environment WHEN 'test' THEN 0 ELSE 1 END`,
+    );
+    const Parts = ReleaseBundleSchema.pick({ toolBindings: true, policyCandidates: true });
+    return live.flatMap((row) =>
+      this.#pack.boundGroups(Parts.parse(row.content)).flatMap((bound) => {
+        const now = selected.get(bound.groupId);
+        if (now === undefined || bound.compiled === now) return [];
+        return [
+          StaleCompiledVersionSchema.parse({
+            workflow: row.name,
+            version: row.version,
+            environment: row.environment,
+            tool: bound.tool,
+            ...(bound.compiled === undefined ? {} : { compiledVariant: bound.compiled }),
+            selectedVariant: now,
+          }),
+        ];
+      }),
+    );
   }
 
   /**
@@ -228,10 +309,10 @@ export class PoliciesService {
    * Records the tenant's choice for a tool and applies it to the test engine at once: the chosen variant goes in,
    * the variant it replaces comes out (two run-fee permits side by side would allow the larger).
    *
-   * Prod is not touched here. It takes the choice when a workflow version is next promoted there (the deployer
-   * syncs the engine before the version goes live), as everything else reaches prod: after it ran on test (§6.6,
-   * lifecycle stage 5). The version promoted then was compiled under the same choice, so the engine's temporal
-   * limit and the durable limit in its run context change together.
+   * Prod is not touched here (D-033). It takes the choice when a version compiled under it is promoted there: the
+   * prod gate refuses a version compiled under another option, and the deployer then syncs only the groups whose
+   * tools that version binds. Other live versions binding the tool keep the durable limit they were compiled
+   * with; the answer lists them (`staleVersions`) so the owner can recompile them.
    *
    * The report the person had open must be this variant's own: its verification report once one exists, or, for
    * a variant labelled `tested`, its replay report. Any other value would record a confirmation nobody gave.
@@ -289,35 +370,62 @@ export class PoliciesService {
       });
       return environmentsOf(sql);
     });
-    for (const environment of environments.filter((candidate) => candidate === 'test'))
-      await this.syncEnvironment(tenantId, environment, auth.userId, signal);
+    for (const environment of environments.filter((candidate) => candidate === 'test')) {
+      // Test takes the selection as it now stands for the tool, read back after the commit above.
+      const inForce = await this.#deps.db.tenant(tenantId, (sql) => this.effectiveVariants(sql));
+      await this.syncEnvironment(tenantId, environment, auth.userId, signal, {
+        variants: inForce
+          .filter((variant) => variant.tool === request.tool)
+          .map((variant) => variant.variantId),
+        cause: { selection: { tool: request.tool, variantId: request.variantId } },
+      });
+    }
     return this.#deps.db.tenant(tenantId, async (sql) => {
       const selection = (await this.selections(sql)).find((candidate) => candidate.tool === request.tool);
       const [policy] = await loadPolicies(sql, { sourceId: request.variantId });
       if (selection === undefined || policy === undefined)
         throw conflict('The selection could not be read back.');
-      return { selection, policy };
+      return { selection, policy, staleVersions: await this.staleVersions(sql) };
     });
   }
 
   /**
-   * Brings an environment's engine in line with the registry for the pack variants: every effective variant is
-   * in the engine and recorded as active there; any other variant is removed. Called when a variant is
-   * selected and by the deployer before a workflow version goes live.
+   * Installs exactly the given variants in an environment's engine, one per variant group, and removes the other
+   * options of those groups; groups not named are left as they are, so promoting a workflow never changes the limit
+   * of a tool it does not bind (D-033). It does not read the selection: the caller says what to install. A selection
+   * passes what it just committed for its tool (test); a promotion passes the options its bundle was compiled
+   * under, so a selection committed while the promotion is in flight cannot slip into the engine. A change of the
+   * engine is audited as `policy.variant.applied`, with what caused it.
    */
   async syncEnvironment(
     tenantId: TenantId,
     environment: Environment,
     actor: string,
     signal: AbortSignal,
-  ): Promise<void> {
+    scope: { variants: readonly string[]; cause: JsonObject },
+  ): Promise<{ added: string[]; removed: string[] }> {
+    const offered = this.#pack.variants();
+    const effective = scope.variants.map((variantId) => {
+      const variant = offered.find((candidate) => candidate.variantId === variantId);
+      if (variant === undefined)
+        throw new PlatformError('internal', `"${variantId}" is not a variant of the pack.`);
+      return variant;
+    });
+    // Every offered variant belongs to a group (`Pack.variants` lists the groups' options).
+    const groups = effective.map((variant) => this.#pack.groupOf(variant.variantId)?.id ?? variant.variantId);
+    if (new Set(groups).size !== groups.length) {
+      throw new PlatformError('internal', 'At most one option of a variant group can be installed.');
+    }
+    const inScope = (variantId: string): boolean => {
+      const group = this.#pack.groupOf(variantId);
+      return group !== undefined && groups.includes(group.id);
+    };
     const admin = this.#deps.ports.policyAdmin;
     const gatewayArn = await admin.gatewayArn({ tenantId, environment, signal });
     const now = this.#deps.clock.now();
-    const { effective, records } = await this.#deps.db.tenant(tenantId, async (sql) => ({
-      effective: await this.effectiveVariants(sql),
-      records: await loadPolicies(sql, { kind: 'variant' }),
-    }));
+    const records = await this.#deps.db.tenant(tenantId, (sql) => loadPolicies(sql, { kind: 'variant' }));
+    const added: string[] = [];
+    const removed: string[] = [];
     for (const variant of effective) {
       const record = records.find((candidate) => candidate.provenance.variantId === variant.variantId);
       const active = record?.activations.find((activation) => activation.environment === environment);
@@ -365,11 +473,12 @@ export class PoliciesService {
           actor,
         });
       });
+      added.push(variant.variantId);
     }
     const effectiveIds = effective.map((variant) => variant.variantId);
     for (const record of records) {
-      if (record.provenance.variantId === undefined || effectiveIds.includes(record.provenance.variantId))
-        continue;
+      const variantId = record.provenance.variantId;
+      if (variantId === undefined || effectiveIds.includes(variantId) || !inScope(variantId)) continue;
       const active = record.activations.find((activation) => activation.environment === environment);
       if (active === undefined) continue;
       await admin.deletePolicy({ tenantId, environment, enginePolicyId: active.enginePolicyId, signal });
@@ -385,7 +494,21 @@ export class PoliciesService {
           ]);
         }
       });
+      removed.push(variantId);
     }
+    if (added.length > 0 || removed.length > 0) {
+      await this.#deps.db.tenant(tenantId, (sql) =>
+        recordAudit(sql, {
+          tenantId,
+          actor,
+          action: 'policy.variant.applied',
+          subject: environment,
+          details: { environment, added, removed, cause: scope.cause },
+          at: now,
+        }),
+      );
+    }
+    return { added, removed };
   }
 
   /**
