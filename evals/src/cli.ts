@@ -18,7 +18,7 @@ import { type LoadedSuite, loadSuite } from './suite.ts';
 
 /**
  * `npm run eval -w @bosun/evals -- --suite manifest-discrepancy [--agent extractor|investigator]
- *   [--model primary|fallback|<id>] [--repeat n] [--prices <file>] [--case <id>]... [--stage dev|prod]
+ *   [--model primary|fallback|<id>] [--repeat n] [--prices <file>] [--case <id>]... [--stage dev|demo]
  *   [--baseline <result file>]`
  *
  * Model ids come from the stage configuration (`infra/lib/config.ts`), the only place they are written; `--model`

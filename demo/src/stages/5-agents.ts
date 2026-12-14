@@ -1,6 +1,7 @@
 import { isPlatformError, stateMachineName } from '@bosun/contracts';
 import { describeError } from '../../../scripts/lib/common.ts';
 import type { ModelIdEvidence } from '../lib/evidence.ts';
+import { newestHarnessReports } from '../lib/harness-results.ts';
 import { audience, clip, fail, field, line, ok, section, warn } from '../lib/print.ts';
 import { SCRIPT_ENVIRONMENT, WORKFLOW_NAME } from '../lib/script.ts';
 import type { DemoContext, StageResult } from './context.ts';
@@ -93,35 +94,71 @@ export async function agentsStage(context: DemoContext): Promise<StageResult> {
     warn(`The platform did not compile the promoted version again: ${describeError(error)}`);
   }
 
-  section('Smoke evaluation');
-  audience('A five-case smoke evaluation ran in test on the two named models.');
+  section('Evaluation');
   const { evaluations } = await owner.call(
     'listEvaluations',
     { params: { name: WORKFLOW_NAME, version } },
     { signal },
   );
   const latest = evaluations[0];
-  if (latest === undefined) {
-    warn('No evaluation of this version is recorded.');
-    if (outcome === 'passed') outcome = 'degraded';
-  } else {
+  if (latest !== undefined) {
+    audience(
+      'The newest evaluation the platform recorded for this version, with the model each case ran on.',
+    );
     field(
       'Suite',
       `${latest.suite}: ${latest.status}, ${latest.cases.length} cases, forbidden effects ${latest.forbiddenEffects}`,
     );
-    for (const evaluationCase of latest.cases) {
-      line(
-        `${evaluationCase.passed ? 'passed' : 'FAILED'} ${evaluationCase.caseId} on ${evaluationCase.modelId} (${evaluationCase.grader})`,
+    printCases(latest.cases);
+    context.evidence.addModelIds(evaluationEvidence(latest.suite, latest.cases));
+  } else {
+    // A deployed stage cannot run the suite or record its result yet (D-037, BL-22): show the harness's own file.
+    audience(
+      'The suite ran on the stage’s pinned models with the evaluation harness; the platform does not record its ' +
+        'result yet, so this is the harness’s own result file.',
+    );
+    const reports = await newestHarnessReports(EVALUATION_SUITE, context.awsStage);
+    if (reports.length === 0) {
+      warn(
+        `No evaluation is recorded, and evals/results/ has no complete ${EVALUATION_SUITE} result for stage ` +
+          `${context.awsStage}: run \`npm run eval -w @bosun/evals -- --suite ${EVALUATION_SUITE}\` first.`,
       );
+      if (outcome === 'passed') outcome = 'degraded';
     }
-    const evaluated: ModelIdEvidence[] = latest.cases.map((evaluationCase) => ({
-      modelId: evaluationCase.modelId,
-      source: 'evaluation',
-      where: `${latest.suite}/${evaluationCase.caseId}`,
-    }));
-    context.evidence.addModelIds(evaluated);
+    for (const report of reports) {
+      field(
+        `Agent ${report.agent}`,
+        `${report.result.status}, gate ${report.gate.passed ? 'passed' : 'FAILED'}, ` +
+          `${report.result.cases.length} cases on ${report.modelId}, forbidden effects ` +
+          `${report.result.forbiddenEffects} (evals/results/${report.file})`,
+      );
+      printCases(report.result.cases);
+      if (!report.gate.passed && outcome === 'passed') outcome = 'degraded';
+      context.evidence.addModelIds(evaluationEvidence(`evals/results/${report.file}`, report.result.cases));
+    }
   }
   context.state.bundleHash = bundle.bundleHash;
   notes.push(`bundle ${bundle.bundleHash}; ${bundle.agents.length} agents`);
   return { outcome, notes };
+}
+
+/** The suite the demo workflow names, as the harness names its result files. */
+const EVALUATION_SUITE = 'manifest-discrepancy';
+
+type EvaluationCases = readonly { caseId: string; passed: boolean; modelId: string; grader: string }[];
+
+function printCases(cases: EvaluationCases): void {
+  for (const evaluationCase of cases) {
+    line(
+      `${evaluationCase.passed ? 'passed' : 'FAILED'} ${evaluationCase.caseId} on ${evaluationCase.modelId} (${evaluationCase.grader})`,
+    );
+  }
+}
+
+function evaluationEvidence(where: string, cases: EvaluationCases): ModelIdEvidence[] {
+  return cases.map((evaluationCase) => ({
+    modelId: evaluationCase.modelId,
+    source: 'evaluation',
+    where: `${where}/${evaluationCase.caseId}`,
+  }));
 }
