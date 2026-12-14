@@ -14,6 +14,7 @@ import {
   type LedgerKey,
   markUnknown,
   mayDispatch,
+  refusedAttemptClass,
   resolveReconcile,
   settleLimit,
 } from '../src/index.ts';
@@ -320,6 +321,67 @@ describe('beginCall and completeCall', () => {
         expect(again).toMatchObject({ kind: 'reconcile', method: 'manual' });
         expect(mayDispatch(again)).toBe(false);
       }
+    });
+  });
+
+  describe('resendOf, and a refusal before dispatch', () => {
+    it('a first attempt resends nothing: no resendOf, and a refusal of it is a definite failure', async () => {
+      const { begin, store } = setup();
+      const action = chargeAction();
+      const first = entryOf(await begin(action, postCharge));
+      expect(first).not.toHaveProperty('resendOf');
+      expect(await store.getEntry(keyOf(action))).not.toHaveProperty('resendOf');
+      expect(refusedAttemptClass(first)).toBe('definite_failure');
+    });
+
+    it('a native resend of a reserved entry records it; a refusal of that resend leaves the write open', async () => {
+      const { begin, complete, counter, pastWindow, store } = setup();
+      const action = chargeAction();
+      await begin(action, postCharge);
+      pastWindow();
+      const decision = await begin(action, postCharge);
+      expect(decision).toMatchObject({ kind: 'reconcile', method: 'resend' });
+      expect(entryOf(decision)).toMatchObject({ state: 'RESERVED', attempts: 2, resendOf: 'RESERVED' });
+      expect(await store.getEntry(keyOf(action))).toMatchObject({ resendOf: 'RESERVED' });
+      expect(refusedAttemptClass(entryOf(decision))).toBe('unknown');
+      // Settled as the interceptor settles it: unknown, so nothing is written and the share stays.
+      expect(await complete(action, postCharge, 2, 'unknown')).toMatchObject({
+        outcome: 'unknown',
+        next: 'resend',
+      });
+      expect(await store.getEntry(keyOf(action))).toMatchObject({ state: 'RESERVED', attempts: 2 });
+      expect(await counter(postCharge)).toEqual({ count: 1, sumMinor: 18000 });
+    });
+
+    it('a native resend of a parked entry records that it was UNKNOWN', async () => {
+      const { begin, clock, pastWindow, store } = setup();
+      const action = chargeAction();
+      await begin(action, postCharge);
+      await markUnknown(store, clock, { key: keyOf(action), actionHash: actionHash(action) });
+      pastWindow();
+      const decision = await begin(action, postCharge);
+      expect(decision).toMatchObject({ kind: 'reconcile', method: 'resend' });
+      expect(entryOf(decision)).toMatchObject({ state: 'RESERVED', attempts: 2, resendOf: 'UNKNOWN' });
+      expect(refusedAttemptClass(entryOf(decision))).toBe('unknown');
+    });
+
+    it('the fresh claim after a definite failure clears it: nothing earlier can have landed', async () => {
+      const { begin, complete, counter, pastWindow, store } = setup();
+      const action = chargeAction();
+      await begin(action, postCharge);
+      pastWindow();
+      expect(entryOf(await begin(action, postCharge))).toMatchObject({ resendOf: 'RESERVED' });
+      // The target rejected the resend: the key did not apply, and the entry closes.
+      expect(await complete(action, postCharge, 2, 'definite_failure')).toMatchObject({
+        outcome: 'failed_definite',
+      });
+      const fresh = await begin(action, postCharge);
+      expect(fresh.kind).toBe('proceed');
+      expect(entryOf(fresh)).toMatchObject({ state: 'RESERVED', attempts: 3 });
+      expect(entryOf(fresh)).not.toHaveProperty('resendOf');
+      expect(await store.getEntry(keyOf(action))).not.toHaveProperty('resendOf');
+      expect(refusedAttemptClass(entryOf(fresh))).toBe('definite_failure');
+      expect(await counter(postCharge)).toEqual({ count: 1, sumMinor: 18000 });
     });
   });
 

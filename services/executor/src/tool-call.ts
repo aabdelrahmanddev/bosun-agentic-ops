@@ -29,6 +29,7 @@ import {
   GATEWAY_DENIAL_TEXT,
   isSideEffecting,
   markUnknown,
+  RESEND_DENIED_REASON,
   resolveReconcile,
   StepError,
   sha256Hex,
@@ -252,11 +253,40 @@ async function send(
   );
 }
 
+/**
+ * The gateway's status when a change of a temporal policy invalidated the policy session (§6.6, §10.3). The
+ * request interceptor never answers with it: its refusals are MCP results.
+ */
+const SESSION_INVALIDATED = 409;
+
 type CallIdentity = Pick<GovernedCall, 'stepId' | 'itemKey' | 'tool' | 'lane' | 'idempotencyKey'>;
+
+/**
+ * What the policy engine refused about this attempt, in plain language, when it refused it without the fixed
+ * denial reaching the executor as one: a denial of a resend of an open write, which the response interceptor
+ * answers as `reconcile_required` because the write's outcome stays open, and a refused policy session (409).
+ * The decision record says `deny` for both, so the event does too; its outcome still says what is known of
+ * the write.
+ */
+function engineRefusal(outcome: CallOutcome): string | undefined {
+  if (
+    outcome.kind === 'refused' &&
+    outcome.code === 'reconcile_required' &&
+    outcome.details.reason === RESEND_DENIED_REASON
+  ) {
+    return 'The gateway denied this resend. An earlier attempt may have landed, so the outcome of the write stays open.';
+  }
+  if (outcome.kind === 'transport' && outcome.status === SESSION_INVALIDATED) {
+    return 'The gateway refused the policy session, so this attempt was not sent.';
+  }
+  return undefined;
+}
 
 function toolCalledEvent(call: CallIdentity, outcome: CallOutcome, latencyMs: number) {
   const write = call.idempotencyKey !== undefined;
-  const decision: 'allowed' | 'denied' = outcome.kind === 'denied' ? 'denied' : 'allowed';
+  const refusal = engineRefusal(outcome);
+  const decision: 'allowed' | 'denied' =
+    outcome.kind === 'denied' || refusal !== undefined ? 'denied' : 'allowed';
   const ledger = outcome.kind === 'success' || outcome.kind === 'tool_error' ? outcome.ledger : undefined;
   const result = ((): 'succeeded' | 'failed' | 'replayed' | 'unknown' | 'not_called' => {
     switch (outcome.kind) {
@@ -271,7 +301,9 @@ function toolCalledEvent(call: CallIdentity, outcome: CallOutcome, latencyMs: nu
       case 'tool_error':
         return write && outcome.ledger?.ledgerState !== 'FAILED_DEFINITE' ? 'unknown' : 'failed';
       case 'transport':
-        return write ? 'unknown' : 'failed';
+        // A refused session sent nothing; a write still goes back through the ledger to settle its outcome.
+        if (write) return 'unknown';
+        return outcome.status === SESSION_INVALIDATED ? 'not_called' : 'failed';
     }
   })();
   return {
@@ -288,6 +320,7 @@ function toolCalledEvent(call: CallIdentity, outcome: CallOutcome, latencyMs: nu
           ],
         }
       : {}),
+    ...(refusal === undefined ? {} : { determiningPolicies: ['policy_engine'], reading: refusal }),
     outcome: result,
     ...(call.idempotencyKey === undefined ? {} : { idempotencyKey: call.idempotencyKey }),
     ...(ledger === undefined ? {} : { ledgerState: ledger.ledgerState }),
@@ -390,12 +423,6 @@ async function reconcile(
   });
   return true;
 }
-
-/**
- * The gateway's status when a change of a temporal policy invalidated the policy session (§6.6, §10.3). The
- * request interceptor never answers with it: its refusals are MCP results.
- */
-const SESSION_INVALIDATED = 409;
 
 /**
  * After the session of generation `used` was refused (a 409, or the agent host's `policy_session_invalidated`),

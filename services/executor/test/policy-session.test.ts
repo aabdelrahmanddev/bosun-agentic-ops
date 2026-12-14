@@ -40,6 +40,10 @@ const callsOf = (x: ExecutorHarness, name: string): GatewayRequest[] =>
 const sessionsOf = (x: ExecutorHarness, name: string): (string | undefined)[] =>
   callsOf(x, name).map((call) => call.headers[GATEWAY_HEADERS.policySessionId]);
 
+/** The `tool.called` events of a tool, in order. */
+const toolEvents = (x: ExecutorHarness, name: string) =>
+  x.events.flatMap((event) => (event.type === 'tool.called' && event.tool === name ? [event] : []));
+
 /** The generation a call's run context carries, verified as the interceptor verifies it, headers included. */
 async function signedGeneration(x: ExecutorHarness, call: GatewayRequest | undefined): Promise<number> {
   const verification = await verifyRunContext(
@@ -73,6 +77,15 @@ describe('a 409 for the policy session', () => {
     expect(x.steps.generations.get(RUN_ID)).toBe(1);
     expect(x.steps.generationMoves).toBe(1);
     expect(await signedGeneration(x, callsOf(x, 'tms___getShipment').at(-1))).toBe(1);
+    // The run's timeline says what the engine did: it refused the first read, which was not sent.
+    expect(toolEvents(x, 'tms___getShipment').map((event) => [event.decision, event.outcome])).toEqual([
+      ['denied', 'not_called'],
+      ['allowed', 'succeeded'],
+    ]);
+    expect(toolEvents(x, 'tms___getShipment')[0]).toMatchObject({
+      determiningPolicies: ['policy_engine'],
+      reading: expect.stringMatching(/refused the policy session/),
+    });
 
     // Later steps start on the new session and never move it again.
     const [key = ''] = await runToForeach(x, 'post-fees');
@@ -199,6 +212,131 @@ describe('a 409 for the policy session', () => {
       expect.objectContaining({ state: 'COMMITTED', attempts: 2 }),
     ]);
     expect(x.h.ledger.counters.get(CHARGE_COUNTER)).toMatchObject({ count: 1, sumMinor: 18_000 });
+  });
+
+  it('a 409 for a resend of a charge that landed keeps it open and counted: never denied, never counted twice', async () => {
+    const x = executorHarness();
+    const [first = '', second = ''] = await runToForeach(x, 'post-fees');
+
+    // Attempt 0 posts chg_1 and its response is lost: the write is open, and its share is in the counter.
+    x.tms.dropNextResponse = 'as_5xx';
+    const lost = await failure(runTask(x.deps, itemTask(x, 'post-fees', 0, first), signal()));
+    expect(lost.name).toBe(STEP_ERRORS.reconcilePending);
+    expect(x.tms.effects).toEqual(['charge:chg_1']);
+    const share = x.h.ledger.counters.get(CHARGE_COUNTER);
+    if (share === undefined) throw new Error('no counter');
+    // An earlier charge of 20,000 in this run: one more charge of the item size would pass the 50,000 limit.
+    x.h.ledger.counters.set(CHARGE_COUNTER, {
+      ...share,
+      count: share.count + 1,
+      sumMinor: share.sumMinor + 20_000,
+    });
+    const spent = share.sumMinor + 20_000;
+
+    // After the in-flight window attempt 1 resends under the same key; the engine, between the interceptors,
+    // refuses the session. While the step renews, the other item of the run charges on the new session.
+    x.h.clock.advanceSeconds(DEFAULT_IN_FLIGHT_SECONDS + 1);
+    x.policy.sessionCheck = 'between_interceptors';
+    x.policy.invalidSessions.add(RUN_ID);
+    let otherItem: Promise<unknown> | undefined;
+    const gateway: Gateway = {
+      async callTool(request) {
+        const renewedResend =
+          request.headers[GATEWAY_HEADERS.policySessionId] === G1 &&
+          request.headers[GATEWAY_HEADERS.idempotencyKey] !== undefined &&
+          otherItem === undefined;
+        if (renewedResend) {
+          otherItem = runTask(x.deps, itemTask(x, 'post-fees', 1, second), signal());
+          await otherItem;
+        }
+        return x.deps.gateway.callTool(request);
+      },
+    };
+    const resent = await failure(
+      runTask({ ...x.deps, gateway }, itemTask(x, 'post-fees', 0, first, { attempt: 1 }), signal()),
+    );
+
+    // The step waits to reconcile like any open write; it does not answer `denied`.
+    expect(resent.name).toBe(STEP_ERRORS.reconcilePending);
+    expect(x.steps.generationMoves).toBe(1);
+    // The landed charge kept its share, so the other item meets the run's limit and is denied.
+    expect(await otherItem).toEqual({ port: 'denied' });
+    expect(x.tms.effects).toEqual(['charge:chg_1']);
+    expect(x.h.ledger.counters.get(CHARGE_COUNTER)?.sumMinor).toBe(spent);
+    const entryOfFirst = () =>
+      [...x.h.ledger.entries.values()].find(
+        ({ entry }) =>
+          entry.idempotencyKey === callsOf(x, 'tms___postCharge')[0]?.headers[GATEWAY_HEADERS.idempotencyKey],
+      )?.entry;
+    expect(entryOfFirst()).toMatchObject({ state: 'RESERVED', attempts: 2, resendOf: 'RESERVED' });
+    // The timeline and the decision record tell one story: the engine refused the resend's session, and the
+    // write's outcome is still open.
+    const firstKey = callsOf(x, 'tms___postCharge')[0]?.headers[GATEWAY_HEADERS.idempotencyKey];
+    expect(
+      toolEvents(x, 'tms___postCharge')
+        .filter((event) => event.idempotencyKey === firstKey)
+        .map((event) => [event.decision, event.outcome]),
+    ).toEqual([
+      ['allowed', 'unknown'],
+      ['denied', 'unknown'],
+      ['allowed', 'unknown'],
+    ]);
+    expect(x.h.objects.decisions).toContainEqual(
+      expect.objectContaining({
+        tool: 'tms___postCharge',
+        effect: 'deny',
+        source: 'policy_engine',
+        reason: 'policy_session_invalidated',
+      }),
+    );
+
+    // The next attempt, once nothing can be in flight, resends on the new session: the target answers with
+    // chg_1, and the charge is committed without a second effect or a second count.
+    x.h.clock.advanceSeconds(DEFAULT_IN_FLIGHT_SECONDS + 1);
+    const settled = await runTask(x.deps, itemTask(x, 'post-fees', 0, first, { attempt: 2 }), signal());
+    expect(portOf(settled)).toBe(DEFAULT_PORT);
+    expect(x.tms.effects).toEqual(['charge:chg_1']);
+    expect(entryOfFirst()).toMatchObject({ state: 'COMMITTED', attempts: 3 });
+    expect(x.h.ledger.counters.get(CHARGE_COUNTER)?.sumMinor).toBe(spent);
+  });
+
+  it('a policy denial of a resend of a charge that landed is recorded as denied, with the write left open', async () => {
+    const x = executorHarness();
+    const [key = ''] = await runToForeach(x, 'post-fees');
+
+    // Attempt 0 posts chg_1 and its response is lost.
+    x.tms.dropNextResponse = 'as_5xx';
+    const lost = await failure(runTask(x.deps, itemTask(x, 'post-fees', 0, key), signal()));
+    expect(lost.name).toBe(STEP_ERRORS.reconcilePending);
+    const share = x.h.ledger.counters.get(CHARGE_COUNTER)?.sumMinor;
+
+    // After the window attempt 1 resends under the same key, and the engine now denies the charge.
+    x.h.clock.advanceSeconds(DEFAULT_IN_FLIGHT_SECONDS + 1);
+    x.policy.denyChargesAbove = 0;
+    const denied = await failure(runTask(x.deps, itemTask(x, 'post-fees', 0, key, { attempt: 1 }), signal()));
+    // Not the `denied` port: an earlier attempt may have landed, so the step waits to reconcile.
+    expect(denied.name).toBe(STEP_ERRORS.reconcilePending);
+    const refusal = toolEvents(x, 'tms___postCharge').at(-1);
+    expect(refusal).toMatchObject({
+      decision: 'denied',
+      determiningPolicies: ['policy_engine'],
+      outcome: 'unknown',
+      reading: expect.stringMatching(/denied this resend/),
+    });
+    const record = x.h.objects.decisions.at(-1);
+    expect(record).toMatchObject({ tool: 'tms___postCharge', effect: 'deny', source: 'policy_engine' });
+    expect([...x.h.ledger.entries.values()].map(({ entry }) => entry)).toEqual([
+      expect.objectContaining({ state: 'RESERVED', attempts: 2, resendOf: 'RESERVED' }),
+    ]);
+    expect(x.h.ledger.counters.get(CHARGE_COUNTER)?.sumMinor).toBe(share);
+
+    // Once the engine allows it again, the next attempt resends and the charge is committed once.
+    x.policy.denyChargesAbove = Number.POSITIVE_INFINITY;
+    x.h.clock.advanceSeconds(DEFAULT_IN_FLIGHT_SECONDS + 1);
+    const settled = await runTask(x.deps, itemTask(x, 'post-fees', 0, key, { attempt: 2 }), signal());
+    expect(portOf(settled)).toBe(DEFAULT_PORT);
+    expect(x.tms.effects).toEqual(['charge:chg_1']);
+    expect(x.h.ledger.counters.get(CHARGE_COUNTER)?.sumMinor).toBe(share);
   });
 
   it('a new session restarts the policy engine’s history, but not the ledger’s durable limit', async () => {

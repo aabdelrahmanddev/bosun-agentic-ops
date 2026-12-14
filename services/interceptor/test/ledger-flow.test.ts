@@ -1,5 +1,5 @@
 import { type JsonObject, JsonObjectSchema, payloadObjectPrefix, policySessionId } from '@bosun/contracts';
-import { DEFAULT_IN_FLIGHT_SECONDS, resolveReconcile } from '@bosun/core';
+import { DEFAULT_IN_FLIGHT_SECONDS, GATEWAY_DENIAL_TEXT, markUnknown, resolveReconcile } from '@bosun/core';
 import { describe, expect, it } from 'vitest';
 import { interceptRequest } from '../src/request.ts';
 import { interceptResponse, responseFailure } from '../src/response.ts';
@@ -409,6 +409,158 @@ describe('a policy session the engine refused (409, a temporal policy changed)',
     expect(await interceptResponse(h.deps, stale, signal())).toEqual(passedThrough(refusal));
     expect([...h.ledger.entries.values()][0]?.entry).toMatchObject({ state: 'RESERVED', attempts: 2 });
   });
+
+  it('closes a refused attempt that followed a definite failure: it resent nothing that may have landed', async () => {
+    const h = harness();
+    // Attempt 1 is refused and closed; attempt 2 starts afresh after that failure and is refused as well.
+    expect(await interceptResponse(h.deps, await reservedThenRefused(h), signal())).toEqual(
+      passedThrough(refusal),
+    );
+    const second = requestEvent('tms___postCharge', CHARGE, {
+      runContext: await runContext(h.clock, { limits }),
+      idempotencyKey: STEP_KEY,
+      id: 2,
+    });
+    expect((await interceptRequest(h.deps, second, signal())).mcp.transformedGatewayRequest).toBeDefined();
+    const claimed = [...h.ledger.entries.values()][0]?.entry;
+    expect(claimed).toMatchObject({ state: 'RESERVED', attempts: 2 });
+    expect(claimed?.resendOf).toBeUndefined();
+    expect(await interceptResponse(h.deps, responseEvent(second, 409, refusal), signal())).toEqual(
+      passedThrough(refusal),
+    );
+    expect([...h.ledger.entries.values()][0]?.entry).toMatchObject({ state: 'FAILED_DEFINITE', attempts: 2 });
+    expect([...h.ledger.counters.values()][0]).toMatchObject({ count: 0, sumMinor: 0 });
+  });
+});
+
+describe('a refusal before dispatch of a resend whose earlier attempt landed (native)', () => {
+  const limits = { tms___postCharge: { sumMinor: 20_000 } };
+  const OTHER_KEY = `step:post-fees:${'d'.repeat(64)}`;
+  const KEY = { tenantId: TENANT, environment: 'test' as const, idempotencyKey: STEP_KEY };
+  const sessionRefusal = {
+    jsonrpc: '2.0',
+    id: 2,
+    error: { code: -32_000, message: 'Policy session invalidated' },
+  };
+  const denial = {
+    jsonrpc: '2.0',
+    id: 2,
+    result: { content: [{ type: 'text', text: GATEWAY_DENIAL_TEXT }], isError: true },
+  };
+  const entryOf = (h: Harness) =>
+    [...h.ledger.entries.values()].find(({ entry }) => entry.idempotencyKey === STEP_KEY)?.entry;
+  const counterOf = (h: Harness) => [...h.ledger.counters.values()][0];
+
+  /**
+   * Attempt 1 posts chg_1 and its response is lost, so the entry stays open. After the in-flight window the
+   * next attempt resends under the same key, and the request interceptor lets it through.
+   */
+  async function resendLetThrough(h: Harness, tms: FakeTms): Promise<JsonObject> {
+    tms.dropNextResponse = 'as_5xx';
+    const first = await viaGateway(
+      h,
+      requestEvent('tms___postCharge', CHARGE, {
+        runContext: await runContext(h.clock, { limits }),
+        idempotencyKey: STEP_KEY,
+      }),
+      tms.target,
+    );
+    expect(first.dispatched).toBe(true);
+    expect(errorOf(first)).toMatchObject({ code: 'reconcile_required', reason: 'ledger.unknown_resend' });
+    expect(tms.effects).toEqual(['charge:chg_1']);
+
+    h.clock.advanceSeconds(DEFAULT_IN_FLIGHT_SECONDS + 1);
+    const resend = requestEvent('tms___postCharge', CHARGE, {
+      runContext: await runContext(h.clock, { limits }),
+      idempotencyKey: STEP_KEY,
+      id: 2,
+    });
+    expect((await interceptRequest(h.deps, resend, signal())).mcp.transformedGatewayRequest).toBeDefined();
+    expect(entryOf(h)).toMatchObject({ state: 'RESERVED', attempts: 2, resendOf: 'RESERVED' });
+    return resend;
+  }
+
+  it.each([
+    ['an invalidated policy session (409)', 409, sessionRefusal],
+    ['a policy denial', 200, denial],
+  ] as const)(
+    '%s of the resend leaves the write open with its share; it lands once',
+    async (_name, status, body) => {
+      const h = harness();
+      const tms = new FakeTms();
+      const resend = await resendLetThrough(h, tms);
+
+      // 1. The refusal of the resend proves only that the resend was not sent.
+      const output = await interceptResponse(h.deps, responseEvent(resend, status, body), signal());
+      if (status === 409) {
+        // The 409 passes unchanged, so the caller renews its session.
+        expect(output).toEqual({
+          interceptorOutputVersion: '1.0',
+          mcp: { transformedGatewayResponse: { statusCode: 409, body } },
+        });
+      } else {
+        // The denial is not final for the write: the caller is told its outcome is unknown and goes back
+        // through the ledger, as for any open write, instead of taking the step down the denied path.
+        const answered = {
+          body: JsonObjectSchema.parse(output.mcp.transformedGatewayResponse?.body),
+          statusCode: 200,
+          dispatched: false,
+        };
+        expect(errorOf(answered)).toMatchObject({
+          code: 'reconcile_required',
+          reason: 'ledger.resend_denied',
+          details: { attempt: 2 },
+        });
+      }
+      const open = entryOf(h);
+      if (open === undefined) throw new Error('no entry');
+      expect(open).toMatchObject({ state: 'RESERVED', attempts: 2 });
+      expect(open.failure).toBeUndefined();
+      expect(counterOf(h)).toMatchObject({ count: 1, sumMinor: 18_000 });
+      expect(h.objects.decisions).toContainEqual(
+        expect.objectContaining({ source: 'policy_engine', effect: 'deny' }),
+      );
+
+      // 2. Another charge of the same run sees the landed charge in the counter and is refused.
+      const other = await viaGateway(
+        h,
+        requestEvent('tms___postCharge', CHARGE, {
+          runContext: await runContext(h.clock, { limits }),
+          idempotencyKey: OTHER_KEY,
+          id: 3,
+        }),
+        tms.target,
+      );
+      expect(other.dispatched).toBe(false);
+      expect(errorOf(other)).toMatchObject({ code: 'policy_denied', reason: 'ledger.limit_exceeded' });
+      expect(counterOf(h)).toMatchObject({ count: 1, sumMinor: 18_000 });
+
+      // 3. A run that gives up can park the write for a person.
+      const executorLedger = h.deps.ledger({ claimTag: 'executor', signal: signal() });
+      const parked = await markUnknown(executorLedger, h.clock, { key: KEY, actionHash: open.actionHash });
+      expect(parked?.state).toBe('UNKNOWN');
+
+      // 4. A later attempt (on the renewed session after a 409) resends under the same key once nothing can be in
+      // flight: the target answers with chg_1, and the write commits without a second effect or a second count.
+      h.clock.advanceSeconds(DEFAULT_IN_FLIGHT_SECONDS + 1);
+      const generation = status === 409 ? 1 : 0;
+      const again = await viaGateway(
+        h,
+        requestEvent('tms___postCharge', CHARGE, {
+          runContext: await runContext(h.clock, { limits, gen: generation }),
+          idempotencyKey: STEP_KEY,
+          sessionId: policySessionId(RUN_ID, generation),
+          id: 4,
+        }),
+        tms.target,
+      );
+      expect(again.dispatched).toBe(true);
+      expect(ledgerMetaOf(again)).toMatchObject({ ledgerState: 'COMMITTED', replayed: false });
+      expect(tms.effects).toEqual(['charge:chg_1']);
+      expect(entryOf(h)).toMatchObject({ state: 'COMMITTED', attempts: 3, resendOf: 'UNKNOWN' });
+      expect(counterOf(h)).toMatchObject({ count: 1, sumMinor: 18_000 });
+    },
+  );
 });
 
 describe('response interceptor: contract and failure', () => {

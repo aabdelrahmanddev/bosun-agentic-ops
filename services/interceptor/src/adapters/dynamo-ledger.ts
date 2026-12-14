@@ -67,6 +67,9 @@ export interface DynamoLedgerOptions {
   readonly callTimeoutMs?: number;
 }
 
+/** Every field of a ledger entry, so a replace can remove the optional ones the new entry leaves out. */
+const LEDGER_ENTRY_FIELDS = Object.keys(LedgerEntrySchema.shape) as readonly (keyof LedgerEntry)[];
+
 export function dynamoLedger(options: DynamoLedgerOptions): LedgerAccess {
   const { client, tableName: TableName, claimTag } = options;
   const abortSignal = (): AbortSignal =>
@@ -137,7 +140,10 @@ export function dynamoLedger(options: DynamoLedgerOptions): LedgerAccess {
         values[`:f${index}`] = value;
         sets.push(`#f${index} = :f${index}`);
       });
-      const removed = (['resultRef', 'failure'] as const).filter((name) => entry[name] === undefined);
+      // A replace is a whole entry: every field the schema knows and `next` leaves out is removed from the item,
+      // as the memory ledger drops it. Listing the optional fields by hand once left `resendOf` behind on a
+      // fresh claim after a definite failure, so the two ledgers disagreed.
+      const removed = LEDGER_ENTRY_FIELDS.filter((name) => entry[name] === undefined);
       removed.forEach((name, index) => {
         names[`#r${index}`] = name;
       });

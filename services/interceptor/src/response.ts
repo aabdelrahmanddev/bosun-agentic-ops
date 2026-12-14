@@ -12,6 +12,8 @@ import {
   describeError,
   GATEWAY_DENIAL_TEXT,
   isSideEffecting,
+  RESEND_DENIED_REASON,
+  refusedAttemptClass,
   type ToolResponseClass,
   verifyRunContext,
 } from '@bosun/core';
@@ -39,6 +41,10 @@ import {
  * the durable counter with `completeCall`. A response that does not establish the outcome reaches the caller
  * as "outcome unknown", never as "failed", so the caller goes back through the ledger instead of resending.
  * The one exception is the policy engine's 409 for an invalidated policy session, which passes unchanged.
+ *
+ * A refusal before dispatch (the engine's denial or its 409) proves only that the refused attempt was not
+ * sent. When that attempt resent an open outcome, an earlier attempt may have landed, so the entry stays open
+ * with its share of the limit (core `refusedAttemptClass`) and a denial reaches the caller as outcome unknown.
  */
 
 /**
@@ -202,6 +208,26 @@ async function settleWrite(
     );
   }
 
+  if (
+    responseClass === 'definite_failure' &&
+    result !== undefined &&
+    refusedAttemptClass(claimed.entry) === 'unknown'
+  ) {
+    // The engine denied a resend of an open write: this attempt was not sent, but an earlier one may have
+    // landed. The entry stays open with its share, and the caller is told the outcome is unknown, so it goes
+    // back through the ledger (and parks the write when it gives up) instead of taking the denial as final.
+    const completed = await completeCall(ledger, deps.clock, {
+      key,
+      actionHash: write.actionHash,
+      attempt,
+      tool: call.tool,
+      response: 'unknown',
+    });
+    const next = completed.outcome === 'unknown' ? completed.next : nextIfUnknown;
+    logger.warn('resend of an open write denied; its outcome stays open', { ...fields, next, attempt });
+    return outcomeUnknown(id, next, { reason: RESEND_DENIED_REASON, idempotencyKey: write.key, attempt });
+  }
+
   if (responseClass === 'definite_failure' && result !== undefined) {
     const completed = await completeCall(ledger, deps.clock, {
       key,
@@ -235,10 +261,13 @@ async function settleWrite(
 
 /**
  * The policy engine refused the policy session: the target was not called. The 409 goes back exactly as it
- * came, so the caller learns to renew its session, and the entry of this attempt closes as a policy denial
- * closes it (`definite_failure`): `FAILED_DEFINITE`, its share of the durable limit given back, so a later
- * attempt with the same key may send the call once. An entry another attempt has claimed is left alone, and
- * a failure to record leaves the entry as it was, which the next attempt reconciles; the 409 passes either way.
+ * came, so the caller learns to renew its session. The entry of this attempt closes as a policy denial closes
+ * it (`definite_failure`): `FAILED_DEFINITE`, its share of the durable limit given back, so a later attempt
+ * with the same key may send the call once. But when this attempt resent an open outcome, the 409 says nothing
+ * about the earlier attempt, which may have landed: the entry stays open with its share (core
+ * `refusedAttemptClass`), and the next attempt resends under the same key or the run parks it. An entry
+ * another attempt has claimed is left alone, and a failure to record leaves the entry as it was, which the
+ * next attempt reconciles; the 409 passes either way.
  */
 async function settleSessionInvalidated(
   deps: InterceptorDeps,
@@ -273,18 +302,28 @@ async function settleSessionInvalidated(
       logger.info('policy session invalidated; no entry of this attempt to close', fields);
       return passThrough;
     }
+    const refused = refusedAttemptClass(claimed.entry);
     const completed = await completeCall(ledger, deps.clock, {
       key,
       actionHash: write.actionHash,
       attempt: claimed.entry.attempts,
       tool: call.tool,
-      response: 'definite_failure',
-      failure: {
-        code: 'policy_session_invalidated',
-        message: 'The policy session was invalidated before the call was sent.',
-      },
+      ...(refused === 'unknown'
+        ? { response: 'unknown' as const }
+        : {
+            response: 'definite_failure' as const,
+            failure: {
+              code: 'policy_session_invalidated',
+              message: 'The policy session was invalidated before the call was sent.',
+            },
+          }),
     });
-    logger.info('write not sent: policy session invalidated', { ...fields, outcome: completed.outcome });
+    logger.info(
+      refused === 'unknown'
+        ? 'resend not sent: policy session invalidated; the write stays open'
+        : 'write not sent: policy session invalidated',
+      { ...fields, outcome: completed.outcome, attempt: claimed.entry.attempts },
+    );
   } catch (error) {
     logger.error('policy session refusal not recorded', {
       ...fields,

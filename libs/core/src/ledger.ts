@@ -370,9 +370,10 @@ async function decideBegin(
         return { kind: 'replay', entry, resultRef: entry.resultRef };
 
       case 'FAILED_DEFINITE': {
-        // The target rejected the earlier attempt before any effect, so this one starts afresh.
+        // The target rejected the earlier attempt before any effect, so this one starts afresh: it resends
+        // nothing that may have landed.
         if (!(await reserveLimit()).ok) return overLimit();
-        const { failure: _failure, ...rest } = entry;
+        const { failure: _failure, resendOf: _resendOf, ...rest } = entry;
         const next: LedgerEntry = {
           ...rest,
           state: 'RESERVED',
@@ -401,7 +402,13 @@ async function decideBegin(
         if (tool.idempotency.mode === 'native') {
           // Safe to send again: the target answers a repeated key with the first result.
           if (!(await reserveLimit()).ok) return overLimit();
-          const next: LedgerEntry = { ...entry, attempts: entry.attempts + 1, lane, updatedAt: now };
+          const next: LedgerEntry = {
+            ...entry,
+            attempts: entry.attempts + 1,
+            lane,
+            updatedAt: now,
+            resendOf: 'RESERVED',
+          };
           if (await store.replaceEntryIf(next, { states: ['RESERVED'], attempts: entry.attempts })) {
             return { kind: 'reconcile', method: 'resend', entry: next };
           }
@@ -433,6 +440,7 @@ async function decideBegin(
             attempts: entry.attempts + 1,
             lane,
             updatedAt: now,
+            resendOf: 'UNKNOWN',
           };
           if (await store.replaceEntryIf(next, { states: ['UNKNOWN'], attempts: entry.attempts })) {
             return { kind: 'reconcile', method: 'resend', entry: next };
@@ -525,6 +533,26 @@ export type CompleteResult =
       readonly outcome: 'ignored';
       readonly reason: 'no_entry' | 'other_action' | 'already_settled' | 'stale_attempt';
     };
+
+/**
+ * How to settle the attempt `entry` describes when the call was refused before it reached the target, by the
+ * policy engine's denial or by its refusal of the policy session. The refusal proves only that this attempt
+ * was not sent. For a first attempt, or one after a definite failure, nothing earlier can have landed, so the
+ * write failed definitely and its share of the limit goes back. For an attempt that resent an open outcome
+ * (`resendOf`), an earlier attempt may have landed: closing the entry would give back the share of an effect
+ * that may exist and make a later resend count it again. The outcome stays open, share kept, so the next
+ * attempt resends under the same key or the run parks it (`markUnknown`).
+ */
+export function refusedAttemptClass(entry: LedgerEntry): 'definite_failure' | 'unknown' {
+  return entry.resendOf === undefined ? 'definite_failure' : 'unknown';
+}
+
+/**
+ * The `reason` the response interceptor answers with, beside `reconcile_required`, when the policy engine denied
+ * a resend of an open write (`refusedAttemptClass` gave `unknown`): the gateway refused this attempt, and the
+ * write's outcome stays open. The executor reads it to record the attempt as denied with its outcome unknown.
+ */
+export const RESEND_DENIED_REASON = 'ledger.resend_denied';
 
 function counterRef(entry: LedgerEntry): CounterRef {
   return { tenantId: entry.tenantId, environment: entry.environment, runId: entry.runId, tool: entry.tool };

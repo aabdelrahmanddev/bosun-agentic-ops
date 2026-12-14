@@ -121,6 +121,38 @@ describe('DynamoDB ledger adapter', () => {
     expect(JSON.stringify(settle.sent[0]?.input)).not.toContain('"tag-1"');
   });
 
+  it('removes every optional field a replacing entry leaves out, so a fresh claim drops resendOf', async () => {
+    const removedNames = (input: Record<string, unknown> | undefined) => {
+      const expression = String(input?.UpdateExpression);
+      const names = Object(input?.ExpressionAttributeNames) as Record<string, string>;
+      const removed = expression.includes(' REMOVE ') ? (expression.split(' REMOVE ')[1] ?? '') : '';
+      return removed
+        .split(', ')
+        .filter(Boolean)
+        .map((alias) => names[alias]);
+    };
+
+    // A resend of an open write records what it resent.
+    const resend = recordingClient(() => ({}));
+    await ledgerOf(resend.client).replaceEntryIf(
+      { ...ENTRY, attempts: 2, resendOf: 'RESERVED' },
+      { states: ['RESERVED'], attempts: 1 },
+    );
+    expect(JSON.stringify(resend.sent[0]?.input)).toContain('"resendOf"');
+    expect(removedNames(resend.sent[0]?.input)).not.toContain('resendOf');
+
+    // A fresh claim after a definite failure resends nothing that may have landed: the stored field must go,
+    // or the response interceptor would keep a closed write's share counted.
+    const fresh = recordingClient(() => ({}));
+    await ledgerOf(fresh.client).replaceEntryIf(
+      { ...ENTRY, attempts: 3 },
+      { states: ['FAILED_DEFINITE'], attempts: 2 },
+    );
+    expect(removedNames(fresh.sent[0]?.input)).toEqual(
+      expect.arrayContaining(['resendOf', 'failure', 'resultRef']),
+    );
+  });
+
   it('reserves against a counter in one transaction and maps the cancellation reasons', async () => {
     const reservation = {
       ref: { tenantId: TENANT, environment: 'test' as const, runId: RUN_ID, tool: ENTRY.tool },

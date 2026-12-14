@@ -28,7 +28,9 @@ import { EpochSecondsSchema, IsoDateTimeSchema, Sha256HexSchema } from './primit
  *    mode `lookup` → `reconcile_required`, the executor runs the reconcile read and resolves the entry;
  *    mode `none` → `UNKNOWN`, a person reconciles. A write is never retried blind.
  * 5. Commit: success → `COMMITTED` with the result reference; definite rejection → `FAILED_DEFINITE`
- *    (a retry may reserve again); time-out or 5xx → the entry stays `RESERVED`.
+ *    (a retry may reserve again); time-out or 5xx → the entry stays `RESERVED`. A refusal before dispatch
+ *    (a policy denial, an invalidated policy session) of an attempt that resent an open outcome (`resendOf`)
+ *    proves nothing about the earlier attempt: the entry stays open.
  */
 export const LEDGER_STATES = ['RESERVED', 'COMMITTED', 'FAILED_DEFINITE', 'UNKNOWN'] as const;
 export const LedgerStateSchema = z.enum(LEDGER_STATES);
@@ -45,6 +47,13 @@ export const LedgerEntrySchema = z.object({
   state: LedgerStateSchema,
   /** How many times the call was let through to the target. */
   attempts: z.int().min(1),
+  /**
+   * Present when the latest attempt resent a write whose outcome was open (mode `native`): the state the entry
+   * was in when that attempt claimed it. An earlier attempt may have landed, so a refusal of this attempt
+   * before it reached the target leaves the outcome open instead of closing it. Absent on a first attempt and
+   * on an attempt after a definite failure, where nothing earlier can have landed.
+   */
+  resendOf: z.enum(['RESERVED', 'UNKNOWN']).optional(),
   runId: RunIdSchema,
   stepId: StepIdSchema,
   tool: McpToolNameSchema,
