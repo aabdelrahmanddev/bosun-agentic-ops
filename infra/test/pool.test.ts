@@ -246,6 +246,8 @@ describe('Pool stack', () => {
       Statistic: 'Sum',
       Period: 900,
       Threshold: 10,
+      // The description and the threshold change together: the metric counts records, up to three per call.
+      AlarmDescription: Match.stringLikeRegexp('ten call or answer records'),
       AlarmActions: Match.anyValue(),
     });
   });

@@ -945,7 +945,7 @@ export class PoolStack extends Stack {
     });
     alarm(
       'call-recording-failures',
-      "More than ten tool calls in 15 minutes were not recorded: replays of custom rules use fewer of the tenants' own calls.",
+      "More than ten call or answer records in 15 minutes were not written (one tool call writes up to three): replays of custom rules use fewer of the tenants' own calls.",
       recordingFailures.metric({ statistic: 'Sum', period: Duration.minutes(15) }),
       10,
     );
