@@ -8,6 +8,11 @@ The core idea: **agents propose, deterministic controls decide and execute.** Ev
 Amazon Bedrock AgentCore Gateway, where Policy in AgentCore (Cedar and Dogwood) decides it, and a gateway interceptor
 with a ledger owns idempotency, approval tokens and limits that last across sessions.
 
+[![Bosun workflow editor showing how a weight discrepancy triggers an investigation, fee review and booking correction](docs/images/manifest-workflow.png)](docs/images/manifest-workflow.png?raw=true)
+
+*In this [freight workflow](workflows/manifest-discrepancy/README.md), an agent investigates weight discrepancies.
+If policy blocks a fee or booking correction, the workflow asks a person to approve it. The screenshot uses preview data.*
+
 > **Status (2026-12-16).** The Phase A implementation passes local checks. **Deployment and live validation are
 > pending.** 2,238 Vitest cases and 12 architecture checks passed. The two Bedrock tests and demo E2E skipped.
 > No AWS profile is configured. The account plan, service access and model calls remain unconfirmed. See
@@ -51,7 +56,15 @@ make deploy STAGE=dev
 make destroy STAGE=dev
 ```
 
-## Architecture at a glance
+## AWS architecture
+
+[![Bosun on AWS with the control plane in the cell account, tenant workflows in the pool account and a sandbox for company systems](docs/images/aws-overview.png)](docs/images/aws-overview.png?raw=true)
+
+[Open the full-size diagram](docs/images/aws-overview.png?raw=true) · [Read the system design](SYSTEM_DESIGN.md) ·
+[Explore all five architecture views](demo/architecture/README.md)
+
+<details>
+<summary>Trace a workflow from the web app to a tool call</summary>
 
 ```mermaid
 flowchart LR
@@ -70,6 +83,8 @@ flowchart LR
   sfn -. approvals .-> cp
 ```
 
+</details>
+
 - **Control plane** (cell account): registry, compiler, deployer, approvals inbox, run projector.
 - **Data plane** (pool account, eight tenants per account): one gateway, policy engine, interceptor pair, agent
   runtime and context graph per tenant environment (`test`, `prod`).
@@ -77,8 +92,7 @@ flowchart LR
   platform-derived idempotency key and a ledger entry, so a crash or a lost response never repeats an effect.
 - **Models**: pinned in `infra/lib/config.ts` only; each model is the other's fallback.
 
-The design is [SYSTEM_DESIGN.md](SYSTEM_DESIGN.md); decisions taken while building are
-[docs/DECISIONS.md](docs/DECISIONS.md).
+See [implementation decisions](docs/DECISIONS.md) for the trade-offs behind this design.
 
 ## Repository map
 
