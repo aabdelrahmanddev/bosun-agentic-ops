@@ -1,0 +1,69 @@
+.drawer {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.drawer__scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--scrim);
+  animation: drawer-fade var(--t-step) var(--ease) both;
+}
+
+.drawer__panel {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: min(var(--drawer), 100%);
+  height: 100%;
+  background: var(--surface);
+  border-inline-start: var(--hair) solid var(--line);
+  box-shadow: var(--shadow-drawer);
+  animation: drawer-enter var(--t-step) var(--ease) both;
+}
+
+.drawer__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+  padding: var(--s-5) var(--s-6);
+  border-block-end: var(--hair) solid var(--line);
+}
+
+.drawer__title {
+  font: var(--text-title);
+}
+
+.drawer__body {
+  display: grid;
+  gap: var(--s-5);
+  align-content: start;
+  padding: var(--s-6);
+  overflow-y: auto;
+}
+
+.drawer__foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--s-3);
+  padding: var(--s-4) var(--s-6);
+  border-block-start: var(--hair) solid var(--line);
+}
+
+@keyframes drawer-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes drawer-enter {
+  from {
+    transform: translateX(var(--s-6));
+    opacity: 0;
+  }
+}

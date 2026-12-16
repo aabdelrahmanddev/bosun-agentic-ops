@@ -1,0 +1,123 @@
+{
+  "$schema": "../../schema/sources.schema.json",
+  "schemaVersion": 1,
+  "description": "Synthetic data: context sources of the fictional tenant Northwind for the Bosun demo. A minimal second tenant, present so that the isolation check has a neighbour with documents and data of its own.",
+  "synthetic": true,
+  "tenant": "northwind",
+  "pack": { "name": "freight", "version": "0.1.0" },
+  "baseSensitivity": "internal",
+  "ontology": {
+    "name": "nw-ontology",
+    "version": 1,
+    "core": "context/packs/freight/ontology/core.ttl",
+    "extensions": null
+  },
+  "environments": {
+    "test": {
+      "connectSources": "at-deploy",
+      "documents": { "bucketRef": "tenantBucket", "prefix": "northwind/test/context/documents/" },
+      "structured": { "glueDatabase": "bosun_northwind_test_tms", "connectionRef": "sandboxTmsDatabase" }
+    },
+    "prod": {
+      "connectSources": "on-promotion",
+      "documents": { "bucketRef": "tenantBucket", "prefix": "northwind/prod/context/documents/" },
+      "structured": { "glueDatabase": "bosun_northwind_prod_tms", "connectionRef": "sandboxTmsDatabase" }
+    }
+  },
+  "documentSource": {
+    "id": "northwind-documents",
+    "kind": "s3-knowledge-base",
+    "localPath": "documents",
+    "files": [
+      {
+        "path": "container-weight-check-procedure.md",
+        "documentId": "NW-OPS-002",
+        "title": "Container weight check",
+        "sensitivity": "internal",
+        "placement": "seed"
+      }
+    ]
+  },
+  "structuredSource": {
+    "id": "northwind-tms",
+    "kind": "glue-catalog",
+    "system": "sandbox-tms",
+    "dataset": "northwind",
+    "rowFilter": { "column": "dataset", "equals": "northwind" },
+    "tables": [
+      {
+        "name": "shipments",
+        "description": "One row per booking: reference, status, consignee, carrier, ports, vessel, voyage and estimated arrival.",
+        "ontologyClasses": ["ont:Shipment"],
+        "sensitiveColumns": []
+      },
+      {
+        "name": "containers",
+        "description": "One row per container of a shipment: container number, type, declared weight, corrected weight and seal number.",
+        "ontologyClasses": ["ont:Container"],
+        "sensitiveColumns": []
+      },
+      {
+        "name": "container_events",
+        "description": "Events recorded for a container. Rows of type WEIGHBRIDGE carry the measured weight.",
+        "ontologyClasses": ["ont:ContainerEvent", "ont:WeighbridgeReading"],
+        "sensitiveColumns": []
+      },
+      {
+        "name": "charges",
+        "description": "Charges posted on a shipment for a container, in minor units with a currency, with their status.",
+        "ontologyClasses": ["ont:Charge", "ont:ReweighFee"],
+        "sensitiveColumns": []
+      },
+      {
+        "name": "exceptions",
+        "description": "Exception records opened on shipments, with kind, summary and evidence.",
+        "ontologyClasses": ["ont:ExceptionRecord"],
+        "sensitiveColumns": []
+      },
+      {
+        "name": "change_log",
+        "description": "Append-only log of every write to the system of record, with the client reference it was made under.",
+        "ontologyClasses": [],
+        "sensitiveColumns": []
+      },
+      {
+        "name": "consignees",
+        "description": "Customers: name, place, contact address, and the payment terms and credit limit agreed with them.",
+        "ontologyClasses": ["ont:Consignee"],
+        "sensitiveColumns": [
+          { "name": "payment_terms", "sensitivity": "commercial" },
+          { "name": "credit_limit_minor", "sensitivity": "commercial" }
+        ]
+      },
+      {
+        "name": "carriers",
+        "description": "Carriers by their four-letter code.",
+        "ontologyClasses": ["ont:Carrier"],
+        "sensitiveColumns": []
+      }
+    ]
+  },
+  "personas": [
+    {
+      "id": "ops-lead",
+      "kind": "user",
+      "description": "Northwind's owner, who runs operations. Reads everything Northwind holds, and nothing of any other tenant.",
+      "read": {
+        "documentSensitivities": ["internal", "commercial"],
+        "columnSensitivities": ["internal", "commercial"],
+        "tables": [
+          "shipments",
+          "containers",
+          "container_events",
+          "charges",
+          "exceptions",
+          "change_log",
+          "consignees",
+          "carriers"
+        ]
+      },
+      "contextTools": ["SearchAgentContext", "TraverseAgentContext", "ExecuteSql", "RetrieveKnowledgeBase"]
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "pack": "freight-forwarding",
+  "note": "The two custom-policy examples of demo stage 6. Neither is part of the pack. The label \"analysed\" is the fallback the design names while the proof job does not exist (docs/DECISIONS.md D-010).",
+  "examples": [
+    {
+      "id": "custom_lower_weight_needs_approval",
+      "sentence": "A weight correction that lowers the declared weight needs approval.",
+      "policy": "lower-weight-needs-approval.cedar",
+      "property": {
+        "id": "property_lower_weight_needs_approval",
+        "file": "lower-weight-needs-approval.property.cedar"
+      },
+      "language": "cedar",
+      "label": "analysed",
+      "expected": "within_ceiling"
+    },
+    {
+      "id": "custom_reweigh_fee_up_to_5000",
+      "sentence": "Allow re-weigh fees up to EUR 5,000 per call.",
+      "policy": "reweigh-fee-up-to-5000.cedar",
+      "language": "cedar",
+      "label": "analysed",
+      "expected": "exceeds_ceiling"
+    }
+  ]
+}

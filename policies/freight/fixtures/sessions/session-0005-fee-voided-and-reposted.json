@@ -1,0 +1,65 @@
+{
+  "id": "session-0005",
+  "synthetic": true,
+  "title": "A fee posted against the wrong container is voided and posted again",
+  "calls": [
+    {
+      "at": "2026-11-09T09:31:27Z",
+      "lane": "agent",
+      "tool": "tms___getShipment",
+      "input": {
+        "reference": "HF-SEA-10005"
+      },
+      "respondedAt": "2026-11-09T09:31:28Z"
+    },
+    {
+      "at": "2026-11-09T09:31:30Z",
+      "lane": "step",
+      "tool": "tms___postCharge",
+      "input": {
+        "reference": "HF-SEA-10005",
+        "containerNo": "OOLU6120387",
+        "chargeType": "REWEIGH_FEE",
+        "amountMinor": 18000,
+        "currency": "EUR",
+        "idempotencyKey": "run_synthetic_0005:post-fee:OOLU6120387"
+      },
+      "respondedAt": "2026-11-09T09:31:31Z"
+    },
+    {
+      "at": "2026-11-09T09:31:33Z",
+      "lane": "step",
+      "tool": "tms___voidCharge",
+      "input": {
+        "chargeId": "chg_synthetic_5001",
+        "reason": "Posted against the wrong container",
+        "idempotencyKey": "run_synthetic_0005:void-fee:OOLU6120387"
+      },
+      "respondedAt": "2026-11-09T09:31:34Z"
+    },
+    {
+      "at": "2026-11-09T09:31:36Z",
+      "lane": "step",
+      "tool": "tms___postCharge",
+      "input": {
+        "reference": "HF-SEA-10005",
+        "containerNo": "OOLU6120392",
+        "chargeType": "REWEIGH_FEE",
+        "amountMinor": 18000,
+        "currency": "EUR",
+        "idempotencyKey": "run_synthetic_0005:post-fee:OOLU6120392"
+      },
+      "respondedAt": "2026-11-09T09:31:37Z"
+    },
+    {
+      "at": "2026-11-09T09:31:39Z",
+      "lane": "step",
+      "tool": "slack___postMessage",
+      "input": {
+        "channel": "#ops-exceptions",
+        "text": "HF-SEA-10005: weight discrepancy on 1 container(s) handled; booking corrected and fees posted."
+      },
+      "respondedAt": "2026-11-09T09:31:40Z"
+    }
+  ]
+}

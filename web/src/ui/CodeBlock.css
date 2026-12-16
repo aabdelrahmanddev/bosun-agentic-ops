@@ -1,0 +1,16 @@
+.code {
+  display: grid;
+  gap: var(--s-2);
+  min-width: 0;
+}
+
+.code__pre {
+  max-height: calc(var(--s-8) * 5);
+  padding: var(--s-4);
+  overflow: auto;
+  border: var(--hair) solid var(--line);
+  border-radius: var(--r-1);
+  background: var(--surface-sunken);
+  font: var(--text-code);
+  tab-size: 2;
+}

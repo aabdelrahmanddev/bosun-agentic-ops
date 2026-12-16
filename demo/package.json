@@ -1,0 +1,25 @@
+{
+  "name": "@bosun/demo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "seed": "tsx src/cli/seed.ts",
+    "demo": "tsx src/cli/demo.ts",
+    "reset": "tsx src/cli/reset.ts"
+  },
+  "dependencies": {
+    "@aws-sdk/client-cognito-identity-provider": "^3.1189.0",
+    "@aws-sdk/client-s3": "^3.1189.0",
+    "@aws-sdk/client-secrets-manager": "^3.1189.0",
+    "@aws-sdk/client-sfn": "^3.1189.0",
+    "@bosun/contracts": "*",
+    "@bosun/core": "*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {}
+}

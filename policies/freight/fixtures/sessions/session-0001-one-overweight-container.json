@@ -1,0 +1,87 @@
+{
+  "id": "session-0001",
+  "synthetic": true,
+  "title": "One container over its declared weight: corrected, one fee, coordinator informed",
+  "calls": [
+    {
+      "at": "2026-11-03T08:14:05Z",
+      "lane": "agent",
+      "tool": "tms___getShipment",
+      "input": {
+        "reference": "HF-SEA-10001"
+      },
+      "respondedAt": "2026-11-03T08:14:06Z"
+    },
+    {
+      "at": "2026-11-03T08:14:08Z",
+      "lane": "agent",
+      "tool": "tms___listContainerEvents",
+      "input": {
+        "reference": "HF-SEA-10001",
+        "containerNo": "HLXU3051127"
+      },
+      "respondedAt": "2026-11-03T08:14:09Z"
+    },
+    {
+      "at": "2026-11-03T08:14:11Z",
+      "lane": "agent",
+      "tool": "tms___createException",
+      "input": {
+        "reference": "HF-SEA-10001",
+        "kind": "WEIGHT_DISCREPANCY",
+        "summary": "HLXU3051127 measured 6,700 kg against 6,200 kg declared (8.06 %)",
+        "evidence": ["WEIGHBRIDGE event of HLXU3051127: 6,700 kg"],
+        "clientRef": "run_synthetic_0001:open-exception"
+      },
+      "respondedAt": "2026-11-03T08:14:12Z"
+    },
+    {
+      "at": "2026-11-03T08:14:14Z",
+      "lane": "step",
+      "tool": "tms___correctWeight",
+      "input": {
+        "reference": "HF-SEA-10001",
+        "containerNo": "HLXU3051127",
+        "declaredKg": 6200,
+        "correctedKg": 6700,
+        "clientRef": "run_synthetic_0001:correct-weight:HLXU3051127"
+      },
+      "respondedAt": "2026-11-03T08:14:15Z"
+    },
+    {
+      "at": "2026-11-03T08:14:17Z",
+      "lane": "step",
+      "tool": "tms___postCharge",
+      "input": {
+        "reference": "HF-SEA-10001",
+        "containerNo": "HLXU3051127",
+        "chargeType": "REWEIGH_FEE",
+        "amountMinor": 18000,
+        "currency": "EUR",
+        "idempotencyKey": "run_synthetic_0001:post-fee:HLXU3051127"
+      },
+      "respondedAt": "2026-11-03T08:14:18Z"
+    },
+    {
+      "at": "2026-11-03T08:14:20Z",
+      "lane": "step",
+      "tool": "slack___postMessage",
+      "input": {
+        "channel": "#ops-exceptions",
+        "text": "HF-SEA-10001: weight discrepancy on 1 container(s) handled; booking corrected and fees posted."
+      },
+      "respondedAt": "2026-11-03T08:14:21Z"
+    },
+    {
+      "at": "2026-11-03T08:14:23Z",
+      "lane": "step",
+      "tool": "mail___sendEmail",
+      "input": {
+        "to": "success@simulator.amazonses.com",
+        "subject": "Shipment HF-SEA-10001: weight discrepancy",
+        "body": "The declared weights were corrected from the weighbridge tickets and the re-weigh fees were charged. Details are in the attached summary."
+      },
+      "respondedAt": "2026-11-03T08:14:24Z"
+    }
+  ]
+}

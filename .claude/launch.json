@@ -2,22 +2,16 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "platform",
-      "runtimeExecutable": "npx",
-      "runtimeArgs": ["tsx", "packages/api/src/main.ts"],
-      "port": 8080
+      "name": "architecture",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["-m", "http.server", "4174", "--bind", "127.0.0.1", "--directory", "demo/architecture"],
+      "port": 4174
     },
     {
-      "name": "demo-aws",
+      "name": "web",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "demo:aws"],
-      "port": 8080
-    },
-    {
-      "name": "demo-offline",
-      "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "demo"],
-      "port": 8080
+      "runtimeArgs": ["run", "preview:fixtures", "-w", "@bosun/web"],
+      "port": 4173
     }
   ]
 }

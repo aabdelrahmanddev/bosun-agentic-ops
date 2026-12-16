@@ -1,0 +1,74 @@
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  min-height: var(--target);
+  padding: 0 var(--s-4);
+  border: var(--hair) solid var(--line-strong);
+  border-radius: var(--r-1);
+  background: transparent;
+  color: var(--ink);
+  font: var(--text-body-strong);
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background var(--t-fast),
+    border-color var(--t-fast),
+    color var(--t-fast);
+}
+
+.btn:disabled {
+  cursor: not-allowed;
+  color: var(--ink-faint);
+  border-color: var(--line);
+}
+
+.btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.btn--primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.btn--primary:disabled {
+  background: var(--surface-sunken);
+  border-color: var(--line);
+  color: var(--ink-faint);
+}
+
+.btn--primary:hover:not(:disabled) {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--paper);
+}
+
+.btn--danger {
+  border-color: var(--deny);
+  color: var(--deny);
+}
+
+.btn--danger:hover:not(:disabled) {
+  background: var(--deny-wash);
+  border-color: var(--deny);
+  color: var(--deny);
+}
+
+/* A link that reads as text but keeps the 40 px target. */
+.btn--link {
+  border-color: transparent;
+  padding: 0;
+  color: var(--accent);
+  font: var(--text-body);
+  text-decoration: underline;
+  text-underline-offset: var(--s-1);
+}
+
+.btn--link:hover:not(:disabled) {
+  border-color: transparent;
+  color: var(--ink);
+}

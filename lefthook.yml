@@ -1,0 +1,12 @@
+# Pre-commit quality gate: format and lint staged files, then typecheck. Full suite runs in CI.
+pre-commit:
+  parallel: true
+  commands:
+    biome:
+      glob: '*.{ts,tsx,js,mjs,json,css}'
+      run: npx biome check --no-errors-on-unmatched {staged_files}
+    typecheck:
+      glob: '*.{ts,tsx}'
+      run: npm run typecheck
+    secrets:
+      run: bash scripts/secret-scan.sh --staged

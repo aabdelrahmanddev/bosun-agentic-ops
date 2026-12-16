@@ -13,12 +13,7 @@
       "Bash(npx tsc -p *)",
       "Bash(git status *)",
       "Bash(git diff *)",
-      "Bash(git log *)",
-      "Bash(python3 docs/diagrams/build.py *)",
-      "Bash(bash .claude/skills/verify/scripts/affected.sh *)",
-      "Bash(npm run demo:api *)",
-      "Bash(node scripts/demo-api.mjs *)",
-      "Bash(bash .claude/skills/verify/scripts/doc-drift.sh *)"
+      "Bash(git log *)"
     ],
     "ask": [
       "Bash(npm run deploy *)",
@@ -26,7 +21,11 @@
       "Bash(cdk deploy *)",
       "Bash(npx cdk destroy *)",
       "Bash(aws *)",
-      "Bash(git push *)"
+      "Bash(git push *)",
+      "Bash(make deploy *)",
+      "Bash(make deploy)",
+      "Bash(make destroy *)",
+      "Bash(make destroy)"
     ],
     "deny": [
       "Read(./.env)",

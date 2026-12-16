@@ -1,132 +1,113 @@
-# Bosun — governed agentic operations platform
+# Bosun
 
-> *A ship's bosun directs the crew's work under the captain's orders.* Here AI agents do the work, and deterministic
-> controls give the orders.
+A workflow operating system for governed AI agents on AWS. A company describes a task it repeats; Bosun turns it into
+a versioned workflow, grounds it in the company's own context graph, compiles it into a durable state machine with
+agents and tools, and runs it under policies that the agents cannot bypass.
 
-An enterprise, multi-tenant **AI agent and workflow automation platform** on AWS, with freight forwarding as the
-primary vertical. AI agents read manifests, emails and SOPs and *propose* actions; deterministic controls (Cedar
-policies, human approvals bound to the exact action, an idempotency ledger) *decide and execute* them.
+The core idea: **agents propose, deterministic controls decide and execute.** Every tool call leaves the agent through
+Amazon Bedrock AgentCore Gateway, where Policy in AgentCore (Cedar and Dogwood) decides it, and a gateway interceptor
+with a ledger owns idempotency, approval tokens and limits that last across sessions.
 
-- **Backend:** Node.js 24 / TypeScript, Fastify, PostgreSQL with row-level security (PGlite locally, Aurora on AWS),
-  own durable workflow engine, agent harness, model gateway (Amazon Bedrock), tool gateway with Cedar.
-- **Frontend:** React 19 + React Flow (visual workflow editor, agent builder, runs, approvals, governance).
-- **Infrastructure:** AWS CDK: CloudFront, ALB, ECS Fargate (API + worker, ARM64), Aurora PostgreSQL Serverless v2,
-  S3, KMS, Secrets Manager, Cognito, CloudWatch.
-- **Demos:** freight manifest verification with an investigating agent, and email-to-ticket with a policy-gated refund.
-- **Governance layer:** tenant egress rules on every run-time destination, a Rule of Two check when agents are
-  published, budgets per tenant, workspace and run, and a review report: the "AI operating layer" controls compared in
-  [docs/research/ai-operating-layer.md](docs/research/ai-operating-layer.md).
-- **Tests:** 144 automated tests (unit, integration, API, workflow, agent runtime, tenant isolation, authorization,
-  OIDC, failure, concurrency, governance controls, migrations, CDK assertions).
+> **Status (2026-12-16).** The Phase A implementation passes local checks. **Deployment and live validation are
+> pending.** 2,238 Vitest cases and 12 architecture checks passed. The two Bedrock tests and demo E2E skipped.
+> No AWS profile is configured. The account plan, service access and model calls remain unconfirmed. See
+> [docs/BLOCKED.md](docs/BLOCKED.md) for the three steps that unblock it and [docs/VERIFICATION.md](docs/VERIFICATION.md)
+> for exactly what has and has not been verified.
 
-**Start here:** [docs/walkthrough.html](docs/walkthrough.html), a one-page tour of the architecture, the proof of concept
-and the code (open it locally in a browser).
+## Five-minute quickstart
 
-![Platform architecture on AWS](docs/diagrams/01-platform-architecture.svg)
+Requirements: Node.js 24, npm 11. Docker is optional (images build in AWS CodeBuild).
 
-Thirteen AWS-style architecture diagrams (official AWS Architecture Icons, AWS group conventions, numbered flows) are in
-[docs/diagrams/](docs/diagrams/README.md): platform, accounts and network, deployment pipeline, tenant isolation,
-identity and authorization, observability, control vs application plane, agent execution, workflow execution,
-integration execution, data and context flow, ownership boundaries, and the local demo setup.
+```bash
+make bootstrap
+```
 
-Logical view:
+```bash
+make verify
+```
+
+`make verify` runs lint, strict type checks, every unit, contract and policy test, the bundles and `cdk synth` with
+cdk-nag. It needs no AWS account.
+
+To look at the product without AWS, serve the web app against fixture data:
+
+```bash
+make preview
+```
+
+The architecture page works offline: open `demo/architecture/index.html` in a browser.
+
+To deploy (needs credentials for the stage's account, see [docs/OPERATIONS.md](docs/OPERATIONS.md)):
+
+```bash
+make doctor STAGE=dev
+```
+
+```bash
+make deploy STAGE=dev
+```
+
+```bash
+make destroy STAGE=dev
+```
+
+## Architecture at a glance
 
 ```mermaid
 flowchart LR
-  U[Users] --> CF[CloudFront] --> ALB --> API[API service]
-  X[Carrier / mail] -->|signed webhook| CF
-  API -->|run + work item, 1 tx| DB[(Aurora PostgreSQL + RLS)]
-  W[Worker service] --> DB
-  W --> H[Agent harness] --> MG[Model gateway] --> BR[Bedrock]
-  H --> TG[Tool gateway: Cedar PDP · approvals · ledger]
-  W --> TG --> SYS[TMS · email · CRM · billing]
-  TG --> SM[(Secrets Manager)]
+  user[Business user] --> web[Web app<br/>CloudFront + S3]
+  web --> cp[Control plane<br/>Fastify on Fargate<br/>Aurora PostgreSQL, RLS]
+  cp -->|compiles and deploys| sfn[Step Functions<br/>one state machine per workflow version]
+  sfn --> exec[Executor<br/>Lambda]
+  exec -->|agent steps| host[Agent host<br/>Strands on AgentCore Runtime]
+  exec -->|tool steps| gw[AgentCore Gateway<br/>Policy: Cedar + Dogwood]
+  host -->|every tool call| gw
+  gw --> icpt[Interceptors + ledger<br/>Lambda, DynamoDB]
+  icpt --> tms[(Company systems<br/>sandbox TMS, Slack, mail)]
+  host -->|MCP| ctx[AWS Context<br/>tenant context graph]
+  exec -->|models| br[Amazon Bedrock<br/>Claude Sonnet 5.5, Haiku 5.5]
+  host --> br
+  sfn -. approvals .-> cp
 ```
 
-## Quick start (no AWS, no Docker)
+- **Control plane** (cell account): registry, compiler, deployer, approvals inbox, run projector.
+- **Data plane** (pool account, eight tenants per account): one gateway, policy engine, interceptor pair, agent
+  runtime and context graph per tenant environment (`test`, `prod`).
+- **Durable execution**: Step Functions Standard compiled from the workflow spec; every side-effecting call carries a
+  platform-derived idempotency key and a ledger entry, so a crash or a lost response never repeats an effect.
+- **Models**: pinned in `infra/lib/config.ts` only; each model is the other's fallback.
 
-```bash
-npm install
-```
+The design is [SYSTEM_DESIGN.md](SYSTEM_DESIGN.md); decisions taken while building are
+[docs/DECISIONS.md](docs/DECISIONS.md).
 
-```bash
-npm run demo
-```
+## Repository map
 
-`npm run demo` builds the web app and starts a fresh, seeded instance on http://localhost:8080, fully offline.
-`npm run demo:aws` runs the same app with Secrets Manager and S3 calls going to a local AWS emulator (moto server).
-**[docs/DEMO.md](docs/DEMO.md)** explains how everything runs locally and contains the 5-minute presentation script.
-
-Both use cases through the HTTP API, one step per Enter, in a second terminal while the demo runs:
-
-```bash
-npm run demo:api
-```
-
-Open http://localhost:8080 and pick a demo identity:
-
-- **Ben Ito** (automation lead): Workflows → *Freight manifest processing* → ▶ Test run → *Weight discrepancy*.
-- **Carla Rossi** (approver): Approvals → approve → the run corrects the booking and notifies the customer.
-- **Northwind / Rita and Frank**: refund approvals with per-person limits.
-- **Demo tools**: inject faults (models down, policy store down, secret store down), inspect sandbox systems.
-- **Agents → New agent → Draft with AI**: describe the job; the platform validates the proposed configuration.
-- **Workflow editor → select a node → Test step**: run one node on sample data (connector nodes are a dry run).
-
-```bash
-npm test
-```
-
-With PostgreSQL and separate API/worker processes:
-
-```bash
-docker compose up --build
-```
-
-## Deliverables
-
-| # | Deliverable | Document |
-|---|---|---|
-| D1 | Business and product research (Zauber, Langdock, n8n, competitors, personas, requirements, journeys) | [docs/01-business-and-product-research.md](docs/01-business-and-product-research.md) |
-| D2 | AWS architecture research (re:Invent 2026, maturity/Region matrix as of 2026-12-07, Well-Architected, SaaS Lens, service selection) | [docs/02-aws-architecture-research.md](docs/02-aws-architecture-research.md) |
-| D3 | System design (12 AWS architecture diagrams, component catalogue, planes, multi-tenancy incl. context propagation, noisy neighbours and lifecycle, workflow engine comparison and capability matrix, node catalogue, agent builder and lifecycle, integrations, 16 sequence diagrams, ER diagram, API, event contracts, ownership matrix with reasoning, failure boundaries per dependency, deployment, context and memory, security, reliability, scalability, observability, cost, governance controls) | [docs/03-system-design.md](docs/03-system-design.md) |
-| D4 | Working proof of concept (how to run, demos, feature checklist, test results, limitations) | [docs/04-proof-of-concept.md](docs/04-proof-of-concept.md) |
-| D5 | Engineering documentation (40 ADRs + 6 boundary ADRs mapped to the brief's 20 required topics, responsibility matrix, trade-offs, security review, operations, roadmap Phases 1–4 with ownership evolution and exit criteria, cost analysis) | [docs/05-engineering-documentation.md](docs/05-engineering-documentation.md), [docs/adr/](docs/adr/README.md) |
-| D6 | Interview preparation | [docs/06-interview-preparation.md](docs/06-interview-preparation.md) |
-| — | API reference · Deployment guide · Research notes with sources | [docs/API.md](docs/API.md) · [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) · [docs/research/](docs/research/) |
-| — | "AI operating layer" comparison (Coder, Meta's Rule of Two, MCP and AI gateways) and what it changed | [docs/research/ai-operating-layer.md](docs/research/ai-operating-layer.md) |
-
-## Repository layout
-
-```
-packages/core    pure domain logic (tenancy, Cedar PDP, workflow compiler/scheduler, agent harness, gateways)
-packages/api     API + worker (Fastify, Postgres/RLS, durable engine, connectors, Bedrock, CLIs: migrate/seed/provision)
-packages/web     React + React Flow SPA
-packages/infra   AWS CDK app + assertion tests
-db/migrations    SQL schema and row-level security
-docs/            deliverables, ADRs, API, deployment, research, AWS architecture diagrams (docs/diagrams)
-```
-
-## Commands
-
-| Command | What it does |
+| Path | What it holds |
 |---|---|
-| `npm run demo` | build the web app, start a fresh seeded instance on :8080, fully offline ([docs/DEMO.md](docs/DEMO.md)) |
-| `npm run demo:aws` | same, with Secrets Manager and S3 on a local AWS emulator (moto, installed on first run) |
-| `npm run demo:aws:inspect` | list what the platform stored in the emulated Secrets Manager and S3 (names and tags only) |
-| `npm run dev:api` | API + worker + seeded demo tenants on :8080 (serves the built web app; watches for changes) |
-| `npm run dev:web` | Vite dev server on :5173 (proxies to :8080) |
-| `npm test` | all tests (Vitest) |
-| `npm run typecheck` | TypeScript across all packages |
-| `npm run build` | API bundle (esbuild) and web build (Vite) |
-| `npm run synth` | `cdk synth` for the infrastructure |
-| `npm run db:migrate` / `npm run db:seed` | migrations / demo seed against `DATABASE_URL` |
+| `libs/contracts` | Every shared schema and type (Zod) |
+| `libs/core` | Pure logic, no I/O: workflow compiler, ledger protocol, rules, prompts, cost |
+| `libs/policy-kit` | Cedar and Dogwood evaluation |
+| `services/control-plane` | Fastify API, registry with row-level security, deployer, approvals, projector |
+| `services/executor` | Step Functions step handler |
+| `services/interceptor` | Gateway request and response interceptors, idempotency ledger |
+| `services/sandbox-tms` | The demo's system of record (a real running service, seeded) |
+| `agents/host` | Generic Strands agent host for AgentCore Runtime |
+| `agents/sops` | Agent SOPs |
+| `policies/` | The freight policy pack (Cedar and Dogwood) with allow and deny tests |
+| `workflows/` | Workflow specs (the reference workflow: manifest discrepancy) |
+| `context/` | Ontology and context source configuration |
+| `evals/` | Evaluation sets and harness |
+| `infra/` | AWS CDK app: nine stacks per stage |
+| `web/` | React app; design tokens in `web/DESIGN.md` |
+| `demo/` | Seed, demo runner, architecture page |
+| `scripts/` | Deploy, destroy, doctor, secret scan |
+| `docs/` | Operations, security, demo runbook, verification, decisions, backlog |
 
-Configuration: [.env.example](.env.example).
+## Documents
 
-## Honest status
+[Operations](docs/OPERATIONS.md) · [Security](docs/SECURITY.md) · [Demo runbook](docs/DEMO_RUNBOOK.md) ·
+[Verification](docs/VERIFICATION.md) · [Environment](docs/ENVIRONMENT.md) · [Decisions](docs/DECISIONS.md) ·
+[Implementation plan](docs/IMPLEMENTATION_PLAN.md) · [Backlog](docs/BACKLOG.md) · [Blocked](docs/BLOCKED.md) ·
+[Migration from the POC](docs/MIGRATION_FROM_POC.md) · [Handoff](docs/HANDOFF.md) · [Contributing](docs/CONTRIBUTING.md)
 
-Built and tested locally (PGlite and the deterministic demo model); `cdk synth` and CDK assertion tests pass; the UI
-flow for demo 1 was exercised in a browser. **Not yet deployed to a real AWS account, not load-tested, connectors are
-sandboxes.** Full list: [docs/04-proof-of-concept.md §8](docs/04-proof-of-concept.md#8-limitations-honest-list).
-AWS service maturity and pricing statements are labelled by evidence (verified on an AWS page, prior knowledge, or not
-stated) as of 2026-12-07.
+The earlier proof of concept is preserved at git tag `poc-final` and branch `archive/poc`.

@@ -1,0 +1,102 @@
+/*
+ * Design tokens (web/DESIGN.md). The only file that holds a literal colour, size or duration; every
+ * component refers to these. Each colour is one `light-dark()` pair, so the two themes cannot drift apart;
+ * a test reads this file and checks the contrast of every pair that carries text.
+ */
+:root {
+  color-scheme: light dark;
+
+  /* Colour */
+  --paper: light-dark(#f6f4ee, #0f151c);
+  --surface: light-dark(#ffffff, #161e27);
+  --surface-sunken: light-dark(#efece4, #0b1016);
+  --ink: light-dark(#16202b, #e9edf1);
+  --ink-soft: light-dark(#4a5866, #a7b3bf);
+  --ink-faint: light-dark(#5f6c79, #8d9aa7);
+  --line: light-dark(#d9d4c7, #2a3541);
+  --line-strong: light-dark(#75818d, #66758a);
+  --accent: light-dark(#0b6b6b, #4fc1bd);
+  --accent-ink: light-dark(#ffffff, #06211f);
+  --accent-wash: light-dark(#e1f0ee, #12302f);
+  --allow: light-dark(#1e7a46, #5fcb8b);
+  --allow-wash: light-dark(#e3f3e9, #14301f);
+  --deny: light-dark(#b4271f, #ff8a7e);
+  --deny-wash: light-dark(#fbe9e6, #3a1a17);
+  --warn: light-dark(#8f5200, #f0b45a);
+  --warn-wash: light-dark(#fbf0dc, #33250e);
+  --scrim: light-dark(rgb(22 32 43 / 0.32), rgb(0 0 0 / 0.56));
+
+  /* Type: one family. Monospace only for policy text and JSON. */
+  --font: "Source Sans 3 Variable", "Source Sans 3", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --weight-regular: 400;
+  --weight-strong: 600;
+  --text-display: var(--weight-strong) 2rem / 2.5rem var(--font);
+  --text-title: var(--weight-strong) 1.375rem / 1.875rem var(--font);
+  --text-lead: var(--weight-regular) 1.125rem / 1.75rem var(--font);
+  --text-body: var(--weight-regular) 1rem / 1.5rem var(--font);
+  --text-body-strong: var(--weight-strong) 1rem / 1.5rem var(--font);
+  --text-small: var(--weight-regular) 0.875rem / 1.25rem var(--font);
+  --text-small-strong: var(--weight-strong) 0.875rem / 1.25rem var(--font);
+  --text-caption: var(--weight-strong) 0.78125rem / 1rem var(--font);
+  --text-code: var(--weight-regular) 0.8125rem / 1.25rem var(--font-mono);
+  --caption-tracking: 0.04em;
+
+  /* Space */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-7: 48px;
+  --s-8: 72px;
+
+  /* Shape and measure */
+  --r-1: 4px;
+  --r-2: 10px;
+  --r-round: 50%;
+  --hair: 1px;
+  --rule: 2px;
+  --focus-width: 2px;
+  --focus-offset: 2px;
+  --viewport: 100dvh;
+  --column: 1120px;
+  --reading: 680px;
+  --drawer: 560px;
+  --target: 40px;
+  --dot: 14px;
+  --dot-small: 8px;
+  --mark: 18px;
+  --graph-height: 420px;
+  --field-min: 96px;
+  --rise: 6px;
+
+  /* Depth: hairlines everywhere; the one shadow belongs to the drawer. */
+  --shadow-drawer: 0 12px 40px rgb(0 0 0 / 0.14);
+
+  /* Motion */
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --t-fast: 120ms;
+  --t-step: 220ms;
+  --t-settle: 420ms;
+  --t-breath: 2.4s;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+/* Motion explains a change and nothing else; without it every change is instant. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --t-fast: 0s;
+    --t-step: 0s;
+    --t-settle: 0s;
+    --rise: 0px;
+  }
+}

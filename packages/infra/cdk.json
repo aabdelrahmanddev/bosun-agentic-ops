@@ -1,9 +1,0 @@
-{
-  "app": "npx tsx bin/app.ts",
-  "watch": { "include": ["bin/**", "lib/**"] },
-  "context": {
-    "stage": "dev",
-    "@aws-cdk/aws-iam:minimizePolicies": true,
-    "@aws-cdk/core:target-partitions": ["aws"]
-  }
-}

@@ -1,0 +1,8 @@
+{
+  "stage": "dev",
+  "apiBaseUrl": "https://api.dev.example.com",
+  "oidc": {
+    "authority": "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_EXAMPLE",
+    "clientId": "example-client-id"
+  }
+}

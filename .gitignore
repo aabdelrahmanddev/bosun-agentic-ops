@@ -1,13 +1,26 @@
 node_modules/
 dist/
-.data/
 cdk.out/
-*.log
-.env
-.DS_Store
 coverage/
-.local-aws/
+*.log
 *.zip
+*.tsbuildinfo
+.DS_Store
+__pycache__/
+
+# Credentials and local configuration never enter the repository.
+.env
+.env.*
+!.env.example
+.aws/
+*.pem
+*.key
+credentials
+credentials.json
+.local/
 CLAUDE.local.md
 .claude/settings.local.json
-__pycache__/
+
+# Downloaded third-party archives (the extracted icons that the diagram page uses are committed).
+demo/architecture/.download/
+.vitest/

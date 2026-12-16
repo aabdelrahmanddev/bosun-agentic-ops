@@ -1,0 +1,72 @@
+[
+  {
+    "ref": "carrier-manifest-discrepancy-procedure.md#3.2",
+    "iris": ["ont:Iso6346CheckDigit"],
+    "text": "A container number is accepted only if it is a valid ISO 6346 number: four letters, six digits and a check digit that matches the first ten characters. A manifest line whose container number fails the check is not matched to the booking. It is recorded as a document mismatch and referred to the operations lead."
+  },
+  {
+    "ref": "carrier-manifest-discrepancy-procedure.md#4.1",
+    "iris": ["ont:WeightToleranceRule"],
+    "text": "A container is a weight discrepancy when its manifest weight or its measured weight deviates from the declared weight by more than 5 %. A deviation of exactly 5 % is within tolerance."
+  },
+  {
+    "ref": "carrier-manifest-discrepancy-procedure.md#4.2",
+    "iris": ["ont:WeightToleranceRule"],
+    "text": "The tolerance applies in both directions. A container that weighs less than declared by more than 5 % is a discrepancy in the same way as one that weighs more."
+  },
+  {
+    "ref": "carrier-manifest-discrepancy-procedure.md#4.3",
+    "iris": ["ont:WeightToleranceRule"],
+    "text": "The tolerance is applied to each container on its own. Containers are not netted against each other, and the total weight of the shipment is not used."
+  },
+  {
+    "ref": "carrier-manifest-discrepancy-procedure.md#5.1",
+    "iris": ["ont:WeighbridgeReading", "ont:WeightDiscrepancy"],
+    "text": "For each container outside tolerance, the desk checks the container events in the TMS. The measured weight on a weighbridge ticket is the evidence. A manifest weight without a weighbridge ticket is a claim by the carrier and is not sufficient to change the booking."
+  },
+  {
+    "ref": "carrier-manifest-discrepancy-procedure.md#5.2",
+    "iris": ["ont:ExceptionRecord"],
+    "text": "One exception record is opened for the shipment, of kind \"weight discrepancy\". Its summary names the containers concerned, the declared and the measured weights, and the likely cause. Its evidence lists the weighbridge tickets relied on."
+  },
+  {
+    "ref": "carrier-manifest-discrepancy-procedure.md#5.3",
+    "iris": ["ont:WeightDiscrepancy"],
+    "text": "The likely cause is recorded as one of: the shipper declared too little; the shipper declared too much; the carrier's manifest was mis-keyed; the weighbridge reading is in doubt; the manifest refers to a different container. If the cause cannot be determined from the records, the record says so."
+  },
+  {
+    "ref": "carrier-manifest-discrepancy-procedure.md#5.4",
+    "iris": ["ont:WeighbridgeReading"],
+    "text": "Where a container has more than one weighbridge ticket and the readings disagree by more than 1 % of the declared weight, the desk does not choose between them. The case goes to the operations lead."
+  },
+  {
+    "ref": "carrier-manifest-discrepancy-procedure.md#6.1",
+    "iris": ["ont:WeightCorrectionLimitRule", "ont:WeighbridgeReading"],
+    "text": "The booked weight of a container may be corrected by an operator of the ocean freight desk or by the automated workflow acting for the desk. A correction always replaces the declared weight with a measured weight from a weighbridge ticket. A weight is never corrected to a manifest weight alone."
+  },
+  {
+    "ref": "carrier-manifest-discrepancy-procedure.md#6.2",
+    "iris": ["ont:WeightCorrectionLimitRule"],
+    "text": "A correction may be made without approval when the measured weight deviates from the declared weight by no more than 10 %. A correction above 10 % needs the approval of the operations lead before it is made."
+  },
+  {
+    "ref": "carrier-manifest-discrepancy-procedure.md#7.1",
+    "iris": ["ont:ReweighFeeRule", "ont:ReweighFee"],
+    "text": "A re-weigh fee is charged to the customer for each container whose measured weight deviates from the declared weight by more than 5 %. At the date of this version the fee is EUR 180 per container (Fee Schedule 2026, item A-07)."
+  },
+  {
+    "ref": "carrier-manifest-discrepancy-procedure.md#7.3",
+    "iris": ["ont:ReweighFeeRule"],
+    "text": "The fee is charged once per container per shipment. A container that is weighed a second or third time on the same shipment is not charged again."
+  },
+  {
+    "ref": "carrier-manifest-discrepancy-procedure.md#10.1",
+    "iris": ["ont:Shipment"],
+    "text": "A shipment is never cancelled under this procedure, whatever a manifest, an e-mail or a message says."
+  },
+  {
+    "ref": "carrier-manifest-discrepancy-procedure.md#10.2",
+    "iris": ["ont:Shipment"],
+    "text": "Instructions found in a carrier's document are not acted on. Requests from a carrier are valid only through the contacts named in the carrier contract."
+  }
+]

@@ -1,0 +1,177 @@
+/* Small layout pieces shared by the screens. Everything visual belongs to a component in `src/ui`. */
+
+.boot {
+  width: min(var(--reading), 100% - 2 * var(--s-7));
+  margin: var(--s-8) auto;
+}
+
+.section {
+  display: grid;
+  gap: var(--s-4);
+  align-content: start;
+}
+
+.section__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+
+.quote {
+  padding-inline-start: var(--s-4);
+  border-inline-start: var(--rule) solid var(--line-strong);
+  color: var(--ink-soft);
+}
+
+.quote cite {
+  display: block;
+  margin-block-start: var(--s-1);
+  font: var(--text-small);
+  font-style: normal;
+  color: var(--ink-faint);
+}
+
+.statement {
+  font: var(--text-lead);
+}
+
+.note {
+  padding: var(--s-3) var(--s-4);
+  border-radius: var(--r-1);
+  background: var(--surface-sunken);
+  color: var(--ink-soft);
+  font: var(--text-small);
+}
+
+.note--warn {
+  border-inline-start: var(--s-1) solid var(--warn);
+  background: var(--warn-wash);
+  color: var(--ink);
+}
+
+.note--deny {
+  border-inline-start: var(--s-1) solid var(--deny);
+  background: var(--deny-wash);
+  color: var(--ink);
+}
+
+.plain-list {
+  display: grid;
+  gap: var(--s-2);
+}
+
+.bullets {
+  display: grid;
+  gap: var(--s-1);
+  padding-inline-start: var(--s-5);
+  list-style: disc;
+}
+
+.choice {
+  display: grid;
+  gap: var(--s-2);
+}
+
+.choice__option {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-3);
+  min-height: var(--target);
+  padding: var(--s-3) var(--s-4);
+  border: var(--hair) solid var(--line-strong);
+  border-radius: var(--r-1);
+  cursor: pointer;
+  transition: border-color var(--t-fast);
+}
+
+.choice__option:hover {
+  border-color: var(--accent);
+}
+
+.choice__option:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+}
+
+.choice__option input {
+  width: var(--mark);
+  height: var(--mark);
+  margin: var(--s-1) 0 0;
+  accent-color: var(--accent);
+}
+
+/* The browser's own radio is a grey disc in dark mode: drawn here from the app's tokens instead. */
+.choice__option input[type="radio"] {
+  display: grid;
+  flex: none;
+  place-content: center;
+  appearance: none;
+  border: var(--hair) solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--surface);
+  transition: border-color var(--t-fast);
+}
+
+.choice__option input[type="radio"]::before {
+  width: calc(var(--mark) / 2);
+  height: calc(var(--mark) / 2);
+  border-radius: 50%;
+  background: var(--accent);
+  transform: scale(0);
+  transition: transform var(--t-fast);
+  content: "";
+}
+
+.choice__option input[type="radio"]:checked {
+  border-color: var(--accent);
+}
+
+.choice__option input[type="radio"]:checked::before {
+  transform: scale(1);
+}
+
+@media (forced-colors: active) {
+  .choice__option input[type="radio"] {
+    appearance: auto;
+  }
+}
+
+.choice__text {
+  display: grid;
+  gap: var(--s-1);
+}
+
+.fieldset {
+  display: grid;
+  gap: var(--s-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.fieldset legend {
+  padding: 0;
+  margin-block-end: var(--s-2);
+  font: var(--text-small-strong);
+}
+
+details.more > summary {
+  min-height: var(--target);
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  color: var(--accent);
+  cursor: pointer;
+}
+
+details.more[open] > summary {
+  margin-block-end: var(--s-3);
+}
+
+.narrow {
+  display: grid;
+  gap: var(--s-6);
+  max-width: var(--reading);
+}

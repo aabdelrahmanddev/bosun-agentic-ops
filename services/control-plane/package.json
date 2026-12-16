@@ -1,0 +1,43 @@
+{
+  "name": "@bosun/control-plane",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "esbuild server=src/main.ts seed=src/cli/seed.ts migrate=src/cli/migrate.ts --bundle --platform=node --format=esm --target=node24 --outdir=dist --out-extension:.js=.mjs --legal-comments=external --external:@cedar-policy/cedar-wasm --external:@aws/dogwood-wasm --external:pg-native \"--banner:js=import { createRequire as __bosunCreateRequire } from 'node:module'; const require = __bosunCreateRequire(import.meta.url);\"",
+    "dev": "tsx watch src/main.ts",
+    "migrate": "tsx src/cli/migrate.ts",
+    "seed": "tsx src/cli/seed.ts"
+  },
+  "dependencies": {
+    "@bosun/contracts": "*",
+    "@bosun/core": "*",
+    "@bosun/policy-kit": "*",
+    "fastify": "^5.12.9",
+    "@fastify/helmet": "*",
+    "@fastify/rate-limit": "*",
+    "jose": "*",
+    "pg": "*",
+    "zod": "^4.6.7",
+    "@opentelemetry/api": "^1.9.0",
+    "@aws-sdk/client-sfn": "^3.1189.0",
+    "@aws-sdk/client-kms": "^3.1189.0",
+    "@aws-sdk/client-sqs": "^3.1189.0",
+    "@aws-sdk/client-s3": "^3.1189.0",
+    "@aws-sdk/client-sts": "^3.1189.0",
+    "@aws-sdk/client-bedrock-runtime": "^3.1189.0",
+    "@aws-sdk/client-bedrock-agentcore-control": "^3.1189.0",
+    "@aws-sdk/client-context": "^3.1189.0",
+    "@aws-sdk/client-secrets-manager": "^3.1189.0",
+    "@aws-sdk/client-ssm": "^3.1189.0",
+    "@bosun/policies": "*"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@types/pg": "*"
+  }
+}

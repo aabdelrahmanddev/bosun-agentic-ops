@@ -1,0 +1,88 @@
+.runlog {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) calc(var(--s-8) * 4);
+  gap: var(--s-7);
+  align-items: start;
+}
+
+/* The end of the log, kept in view while the run is live. The margin keeps the last entry off the edge. */
+.runlog__end {
+  scroll-margin-block-end: var(--s-7);
+}
+
+.decision {
+  display: grid;
+  gap: var(--s-2);
+}
+
+.decision--blocked,
+.decision--uncertain {
+  padding: var(--s-4) var(--s-5);
+  border-inline-start: var(--s-1) solid var(--deny);
+  border-radius: var(--r-2);
+  background: var(--deny-wash);
+}
+
+.decision--uncertain {
+  border-inline-start-color: var(--warn);
+  background: var(--warn-wash);
+}
+
+.decision__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s-2) var(--s-3);
+}
+
+/* Blocked and Outcome unknown can both be true of one attempt: the stamps sit together, never one for both. */
+.decision__stamps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+.decision__title {
+  font: var(--text-body-strong);
+}
+
+.decision--allowed .decision__title {
+  font: var(--text-body);
+}
+
+.decision--allowed .decision__rule {
+  font: var(--text-small);
+  color: var(--ink-soft);
+}
+
+/* The facts of the call and the way to its policy share a row. The link keeps a 24 px target. */
+.decision__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--s-4);
+}
+
+.decision__foot .btn--link {
+  min-height: var(--s-5);
+  font: var(--text-small);
+}
+
+.runlog__side {
+  position: sticky;
+  inset-block-start: var(--s-5);
+}
+
+/* Below a laptop's width the summary goes above the log, so the state and the next action stay first. */
+@media (max-width: 960px) {
+  .runlog {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s-5);
+  }
+
+  .runlog__side {
+    position: static;
+    order: -1;
+  }
+}

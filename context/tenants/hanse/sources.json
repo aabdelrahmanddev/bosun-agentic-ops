@@ -1,0 +1,205 @@
+{
+  "$schema": "../../schema/sources.schema.json",
+  "schemaVersion": 1,
+  "description": "Synthetic data: context sources of the fictional tenant Hanse Freight for the Bosun demo, in the test and prod environments.",
+  "synthetic": true,
+  "tenant": "hanse",
+  "pack": { "name": "freight", "version": "0.1.0" },
+  "baseSensitivity": "internal",
+  "ontology": {
+    "name": "hf-ontology",
+    "version": 11,
+    "core": "context/packs/freight/ontology/core.ttl",
+    "extensions": "context/tenants/hanse/ontology/extensions-v11.ttl"
+  },
+  "environments": {
+    "test": {
+      "connectSources": "at-deploy",
+      "documents": { "bucketRef": "tenantBucket", "prefix": "hanse/test/context/documents/" },
+      "structured": { "glueDatabase": "bosun_hanse_test_tms", "connectionRef": "sandboxTmsDatabase" }
+    },
+    "prod": {
+      "connectSources": "on-promotion",
+      "documents": { "bucketRef": "tenantBucket", "prefix": "hanse/prod/context/documents/" },
+      "structured": { "glueDatabase": "bosun_hanse_prod_tms", "connectionRef": "sandboxTmsDatabase" }
+    }
+  },
+  "documentSource": {
+    "id": "hanse-documents",
+    "kind": "s3-knowledge-base",
+    "localPath": "documents",
+    "files": [
+      {
+        "path": "carrier-manifest-discrepancy-procedure.md",
+        "documentId": "OPS-PR-014",
+        "title": "Carrier manifest discrepancy handling",
+        "sensitivity": "internal",
+        "placement": "seed"
+      },
+      {
+        "path": "reweigh-fee-policy-v1.md",
+        "documentId": "FIN-PO-007 v1.0",
+        "title": "Re-weigh fee policy, version 1.0",
+        "sensitivity": "internal",
+        "placement": "seed"
+      },
+      {
+        "path": "reweigh-fee-policy-v2.md",
+        "documentId": "FIN-PO-007 v2.0",
+        "title": "Re-weigh fee policy, version 2.0",
+        "sensitivity": "internal",
+        "placement": "live-upload",
+        "note": "Uploaded by the tenant admin in demo stage 1. The deployer must not place it."
+      },
+      {
+        "path": "fee-schedule-2026.md",
+        "documentId": "FIN-FS-2026",
+        "title": "Fee schedule 2026: ancillary charges",
+        "sensitivity": "internal",
+        "placement": "seed"
+      },
+      {
+        "path": "carrier-contract-nordic-lines.md",
+        "documentId": "CT-NL-2026",
+        "title": "Service agreement with Nordic Lines: operations extract",
+        "sensitivity": "internal",
+        "placement": "seed"
+      },
+      {
+        "path": "approval-matrix.md",
+        "documentId": "FIN-AM-003",
+        "title": "Approval matrix",
+        "sensitivity": "internal",
+        "placement": "seed"
+      },
+      {
+        "path": "customer-terms-baltic-timber.md",
+        "documentId": "CU-BT-2026",
+        "title": "Customer terms: Baltic Timber",
+        "sensitivity": "commercial",
+        "placement": "withheld",
+        "note": "Above the base sensitivity, so it is not connected to the graph. The terms the operations lead may see are the commercial columns of the consignees table, filtered per persona by the data layer."
+      }
+    ]
+  },
+  "structuredSource": {
+    "id": "hanse-tms",
+    "kind": "glue-catalog",
+    "system": "sandbox-tms",
+    "dataset": "hanse",
+    "rowFilter": { "column": "dataset", "equals": "hanse" },
+    "tables": [
+      {
+        "name": "shipments",
+        "description": "One row per booking: reference, status, consignee, carrier, ports, vessel, voyage and estimated arrival.",
+        "ontologyClasses": ["ont:Shipment"],
+        "sensitiveColumns": []
+      },
+      {
+        "name": "containers",
+        "description": "One row per container of a shipment: container number, type, declared weight, corrected weight and seal number.",
+        "ontologyClasses": ["ont:Container"],
+        "sensitiveColumns": []
+      },
+      {
+        "name": "container_events",
+        "description": "Events recorded for a container. Rows of type WEIGHBRIDGE carry the measured weight.",
+        "ontologyClasses": ["ont:ContainerEvent", "ont:WeighbridgeReading"],
+        "sensitiveColumns": []
+      },
+      {
+        "name": "charges",
+        "description": "Charges posted on a shipment for a container, in minor units with a currency, with their status.",
+        "ontologyClasses": ["ont:Charge", "ont:ReweighFee"],
+        "sensitiveColumns": []
+      },
+      {
+        "name": "exceptions",
+        "description": "Exception records opened on shipments, with kind, summary and evidence.",
+        "ontologyClasses": ["ont:ExceptionRecord"],
+        "sensitiveColumns": []
+      },
+      {
+        "name": "change_log",
+        "description": "Append-only log of every write to the system of record, with the client reference it was made under.",
+        "ontologyClasses": [],
+        "sensitiveColumns": []
+      },
+      {
+        "name": "consignees",
+        "description": "Customers: name, place, contact address, and the payment terms and credit limit agreed with them.",
+        "ontologyClasses": ["ont:Consignee"],
+        "sensitiveColumns": [
+          { "name": "payment_terms", "sensitivity": "commercial" },
+          { "name": "credit_limit_minor", "sensitivity": "commercial" }
+        ]
+      },
+      {
+        "name": "carriers",
+        "description": "Carriers by their four-letter code.",
+        "ontologyClasses": ["ont:Carrier"],
+        "sensitiveColumns": []
+      }
+    ]
+  },
+  "personas": [
+    {
+      "id": "svc-ocean-import",
+      "kind": "workflow-service",
+      "description": "The persona the manifest-discrepancy workflow acts for. It reads what the investigation needs and no commercial terms.",
+      "read": {
+        "documentSensitivities": ["internal"],
+        "columnSensitivities": ["internal"],
+        "tables": [
+          "shipments",
+          "containers",
+          "container_events",
+          "charges",
+          "exceptions",
+          "consignees",
+          "carriers"
+        ]
+      },
+      "contextTools": ["SearchAgentContext", "TraverseAgentContext"]
+    },
+    {
+      "id": "ops-lead",
+      "kind": "user",
+      "description": "The operations lead. Reads everything the desk holds, including the commercial terms of customers.",
+      "read": {
+        "documentSensitivities": ["internal", "commercial"],
+        "columnSensitivities": ["internal", "commercial"],
+        "tables": [
+          "shipments",
+          "containers",
+          "container_events",
+          "charges",
+          "exceptions",
+          "change_log",
+          "consignees",
+          "carriers"
+        ]
+      },
+      "contextTools": ["SearchAgentContext", "TraverseAgentContext", "ExecuteSql", "RetrieveKnowledgeBase"]
+    },
+    {
+      "id": "junior-operator",
+      "kind": "user",
+      "description": "A junior operator of the desk. Reads bookings, events, charges and procedures, and no commercial terms.",
+      "read": {
+        "documentSensitivities": ["internal"],
+        "columnSensitivities": ["internal"],
+        "tables": [
+          "shipments",
+          "containers",
+          "container_events",
+          "charges",
+          "exceptions",
+          "consignees",
+          "carriers"
+        ]
+      },
+      "contextTools": ["SearchAgentContext", "TraverseAgentContext", "ExecuteSql", "RetrieveKnowledgeBase"]
+    }
+  ]
+}

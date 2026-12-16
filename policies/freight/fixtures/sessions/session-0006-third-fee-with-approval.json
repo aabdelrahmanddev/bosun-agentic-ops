@@ -1,0 +1,165 @@
+{
+  "id": "session-0006",
+  "synthetic": true,
+  "title": "The demo shipment HF-SEA-10023, three containers: weights corrected, two fees by the step, the third posted with an approval",
+  "calls": [
+    {
+      "at": "2026-12-12T09:05:48Z",
+      "lane": "agent",
+      "tool": "tms___getShipment",
+      "input": {
+        "reference": "HF-SEA-10023"
+      },
+      "respondedAt": "2026-12-12T09:05:49Z"
+    },
+    {
+      "at": "2026-12-12T09:05:51Z",
+      "lane": "agent",
+      "tool": "tms___listContainerEvents",
+      "input": {
+        "reference": "HF-SEA-10023",
+        "containerNo": "BXFU8775537"
+      },
+      "respondedAt": "2026-12-12T09:05:52Z"
+    },
+    {
+      "at": "2026-12-12T09:05:54Z",
+      "lane": "agent",
+      "tool": "tms___listContainerEvents",
+      "input": {
+        "reference": "HF-SEA-10023",
+        "containerNo": "BXFU9651438"
+      },
+      "respondedAt": "2026-12-12T09:05:55Z"
+    },
+    {
+      "at": "2026-12-12T09:05:57Z",
+      "lane": "agent",
+      "tool": "tms___listContainerEvents",
+      "input": {
+        "reference": "HF-SEA-10023",
+        "containerNo": "BXFU9066937"
+      },
+      "respondedAt": "2026-12-12T09:05:58Z"
+    },
+    {
+      "at": "2026-12-12T09:06:00Z",
+      "lane": "agent",
+      "tool": "tms___createException",
+      "input": {
+        "reference": "HF-SEA-10023",
+        "kind": "WEIGHT_DISCREPANCY",
+        "summary": "Three containers measured above declared weight",
+        "evidence": [
+          "WEIGHBRIDGE event of BXFU8775537: 6,930 kg",
+          "WEIGHBRIDGE event of BXFU9651438: 6,050 kg",
+          "WEIGHBRIDGE event of BXFU9066937: 6,720 kg"
+        ],
+        "clientRef": "run_synthetic_0006:open-exception"
+      },
+      "respondedAt": "2026-12-12T09:06:01Z"
+    },
+    {
+      "at": "2026-12-12T09:06:03Z",
+      "lane": "step",
+      "tool": "tms___correctWeight",
+      "input": {
+        "reference": "HF-SEA-10023",
+        "containerNo": "BXFU8775537",
+        "declaredKg": 6400,
+        "correctedKg": 6930,
+        "clientRef": "run_synthetic_0006:correct-weight:BXFU8775537"
+      },
+      "respondedAt": "2026-12-12T09:06:04Z"
+    },
+    {
+      "at": "2026-12-12T09:06:06Z",
+      "lane": "step",
+      "tool": "tms___correctWeight",
+      "input": {
+        "reference": "HF-SEA-10023",
+        "containerNo": "BXFU9651438",
+        "declaredKg": 5600,
+        "correctedKg": 6050,
+        "clientRef": "run_synthetic_0006:correct-weight:BXFU9651438"
+      },
+      "respondedAt": "2026-12-12T09:06:07Z"
+    },
+    {
+      "at": "2026-12-12T09:06:09Z",
+      "lane": "step",
+      "tool": "tms___correctWeight",
+      "input": {
+        "reference": "HF-SEA-10023",
+        "containerNo": "BXFU9066937",
+        "declaredKg": 6200,
+        "correctedKg": 6720,
+        "clientRef": "run_synthetic_0006:correct-weight:BXFU9066937"
+      },
+      "respondedAt": "2026-12-12T09:06:10Z"
+    },
+    {
+      "at": "2026-12-12T09:06:12Z",
+      "lane": "step",
+      "tool": "tms___postCharge",
+      "input": {
+        "reference": "HF-SEA-10023",
+        "containerNo": "BXFU8775537",
+        "chargeType": "REWEIGH_FEE",
+        "amountMinor": 18000,
+        "currency": "EUR",
+        "idempotencyKey": "run_synthetic_0006:post-fee:BXFU8775537"
+      },
+      "respondedAt": "2026-12-12T09:06:13Z"
+    },
+    {
+      "at": "2026-12-12T09:06:15Z",
+      "lane": "step",
+      "tool": "tms___postCharge",
+      "input": {
+        "reference": "HF-SEA-10023",
+        "containerNo": "BXFU9651438",
+        "chargeType": "REWEIGH_FEE",
+        "amountMinor": 18000,
+        "currency": "EUR",
+        "idempotencyKey": "run_synthetic_0006:post-fee:BXFU9651438"
+      },
+      "respondedAt": "2026-12-12T09:06:16Z"
+    },
+    {
+      "at": "2026-12-12T09:06:18Z",
+      "lane": "approved",
+      "tool": "tms___postCharge",
+      "input": {
+        "reference": "HF-SEA-10023",
+        "containerNo": "BXFU9066937",
+        "chargeType": "REWEIGH_FEE",
+        "amountMinor": 18000,
+        "currency": "EUR",
+        "idempotencyKey": "run_synthetic_0006:post-fee:BXFU9066937"
+      },
+      "respondedAt": "2026-12-12T09:06:19Z"
+    },
+    {
+      "at": "2026-12-12T09:06:21Z",
+      "lane": "step",
+      "tool": "slack___postMessage",
+      "input": {
+        "channel": "#ops-exceptions",
+        "text": "HF-SEA-10023: three declared weights corrected, three re-weigh fees posted (the third with approval)."
+      },
+      "respondedAt": "2026-12-12T09:06:22Z"
+    },
+    {
+      "at": "2026-12-12T09:06:24Z",
+      "lane": "step",
+      "tool": "mail___sendEmail",
+      "input": {
+        "to": "success@simulator.amazonses.com",
+        "subject": "Shipment HF-SEA-10023: weight discrepancy",
+        "body": "The declared weights were corrected from the weighbridge tickets and the re-weigh fees were charged. Details are in the attached summary."
+      },
+      "respondedAt": "2026-12-12T09:06:25Z"
+    }
+  ]
+}

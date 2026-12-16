@@ -1,0 +1,69 @@
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  min-width: 0;
+  padding: var(--s-5);
+  border: var(--hair) solid var(--line);
+  border-radius: var(--r-2);
+  background: var(--surface);
+}
+
+.card--allow {
+  border-inline-start: var(--s-1) solid var(--allow);
+  background: var(--allow-wash);
+}
+
+.card--deny {
+  border-inline-start: var(--s-1) solid var(--deny);
+  background: var(--deny-wash);
+}
+
+.card--warn {
+  border-inline-start: var(--s-1) solid var(--warn);
+  background: var(--warn-wash);
+}
+
+.card--accent {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+}
+
+.card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s-2) var(--s-3);
+}
+
+/* A title that does not fit beside the stamp takes the whole row, and the stamp drops below it. */
+.card__title {
+  flex: 1 1 auto;
+  max-width: 100%;
+  font: var(--text-body-strong);
+}
+
+/*
+ * In a row of cards the aside always sits on its own line under the title. Beside the title it would drop below
+ * only on the cards whose title is long, and push their content lower than their neighbours'; under it, every
+ * card of the row starts its content at the same height while the titles take one line, and no title is cut.
+ */
+.grid-cards > .card > .card__head {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+
+.grid-cards > .card > .card__head > .card__title {
+  flex: none;
+}
+
+/* In a row of cards, the buttons sit on the same line whatever the cards above them hold. */
+.card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+  margin-block-start: auto;
+  padding-block-start: var(--s-2);
+}

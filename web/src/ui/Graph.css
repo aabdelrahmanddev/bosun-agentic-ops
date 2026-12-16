@@ -1,0 +1,135 @@
+.graph {
+  display: grid;
+  gap: var(--s-3);
+}
+
+.graph__frame {
+  position: relative;
+  height: var(--graph-height);
+  min-height: calc(var(--s-8) * 2.5);
+  border: var(--hair) solid var(--line);
+  border-radius: var(--r-2);
+  background: var(--surface);
+}
+
+.graph__frame--row {
+  height: calc(var(--s-8) * 2.5);
+}
+
+.graph__frame--ring {
+  height: calc(var(--graph-height) * 0.75);
+}
+
+.graph__edges {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.graph__edges line {
+  stroke: var(--line-strong);
+  stroke-width: var(--hair);
+  vector-effect: non-scaling-stroke;
+}
+
+.graph__relation {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 0 var(--s-1);
+  background: var(--surface);
+  font: var(--text-small);
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+
+.graph__relation--element {
+  border: 0;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: var(--s-1);
+  cursor: pointer;
+}
+
+.graph__node {
+  position: absolute;
+  inset-inline-start: 50%;
+  inset-block-start: 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  gap: var(--s-1);
+  justify-items: start;
+  /* Sized by its words, not by the room left beside its anchor point. */
+  width: max-content;
+  max-width: calc(var(--s-8) * 2.5);
+  min-height: var(--target);
+  padding: var(--s-2) var(--s-3);
+  border: var(--hair) solid var(--line-strong);
+  border-radius: var(--r-1);
+  background: var(--paper);
+  color: var(--ink);
+  text-align: start;
+  animation: graph-settle var(--t-step) var(--ease) both;
+}
+
+button.graph__node {
+  cursor: pointer;
+  transition: border-color var(--t-fast);
+}
+
+button.graph__node:hover {
+  border-color: var(--accent);
+}
+
+/* A rule carries a bar on its leading edge; a relationship has a dashed outline; an entity is a plain box. */
+.graph__node--rule {
+  border-inline-start: var(--s-1) solid var(--ink);
+}
+
+.graph__node--relationship {
+  border-style: dashed;
+}
+
+.graph__node--center {
+  border: var(--rule) solid var(--accent);
+  background: var(--accent-wash);
+}
+
+.graph__node--center.graph__node--rule {
+  border-inline-start-width: var(--s-1);
+}
+
+.graph__node--center.graph__node--relationship {
+  border-style: dashed;
+}
+
+.graph__kind {
+  font: var(--text-caption);
+  letter-spacing: var(--caption-tracking);
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.graph__label {
+  font: var(--text-small-strong);
+}
+
+.graph__alone {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: var(--s-5);
+  text-align: center;
+  color: var(--ink-soft);
+}
+
+.graph__rest {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s-4);
+}
+
+@keyframes graph-settle {
+  from {
+    opacity: 0;
+  }
+}

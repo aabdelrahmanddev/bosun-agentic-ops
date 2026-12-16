@@ -1,0 +1,814 @@
+# Synthetic data: every company, document and figure named here is fictional and exists only for the Bosun demo.
+#
+# Bosun freight forwarding pack, core ontology, pack version 0.1.0.
+# Locked for tenants: policies, workflow templates and evaluation suites refer only to elements of this file.
+# Tenant extensions live in the tenant's own namespace and attach as described in README.md.
+
+@prefix ont:  <https://bosun.example/ontology/freight#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+
+<https://bosun.example/ontology/freight>
+    a owl:Ontology ;
+    rdfs:label "Bosun freight forwarding pack: core ontology"@en ;
+    rdfs:comment "Entities, relationships and business rules of carrier manifest discrepancy handling. Reviewed by the pack's domain expert and locked for tenants."@en ;
+    owl:versionInfo "0.1.0" ;
+    ont:packVersion "0.1.0" .
+
+# ---------------------------------------------------------------------------------------------------------------
+# Annotation and bookkeeping vocabulary
+# ---------------------------------------------------------------------------------------------------------------
+
+ont:packVersion
+    a owl:AnnotationProperty ;
+    rdfs:label "pack version"@en ;
+    rdfs:comment "Version of the vertical pack in which the element has its current form. Every element of the core carries it."@en ;
+    rdfs:range xsd:string ;
+    ont:packVersion "0.1.0" .
+
+ont:mapsToToolField
+    a owl:AnnotationProperty ;
+    rdfs:label "maps to tool field"@en ;
+    rdfs:comment "A field of a gateway tool that carries this element, written as <tool>.<field> for an argument and <tool>.result.<path> for a field of the result. It is the recorded link between an ontology element and the tool schema that a policy constrains."@en ;
+    rdfs:range xsd:string ;
+    ont:packVersion "0.1.0" .
+
+ont:reviewedBy
+    a owl:AnnotationProperty ;
+    rdfs:label "reviewed by"@en ;
+    rdfs:comment "The person who approved the element, with their role. Tenant extensions carry it on every element; the core is reviewed as a whole by the pack's domain expert."@en ;
+    rdfs:range xsd:string ;
+    ont:packVersion "0.1.0" .
+
+ont:reviewedOn
+    a owl:AnnotationProperty ;
+    rdfs:label "reviewed on"@en ;
+    rdfs:comment "The date on which the element was approved."@en ;
+    rdfs:range xsd:date ;
+    ont:packVersion "0.1.0" .
+
+ont:SourceReference
+    a owl:Class ;
+    rdfs:label "Source reference"@en ;
+    rdfs:comment "Provenance of an element: the document and the numbered section it was taken from."@en ;
+    ont:packVersion "0.1.0" .
+
+ont:hasSource
+    a owl:ObjectProperty ;
+    rdfs:label "has source"@en ;
+    rdfs:comment "Links an element to the place in a written document it was taken from."@en ;
+    rdfs:range ont:SourceReference ;
+    ont:packVersion "0.1.0" .
+
+ont:sourceDocument
+    a owl:DatatypeProperty ;
+    rdfs:label "source document"@en ;
+    rdfs:comment "File name of the source document. The core cites the documents of the design-partner tenant from which the pack was built."@en ;
+    rdfs:domain ont:SourceReference ;
+    rdfs:range xsd:string ;
+    ont:packVersion "0.1.0" .
+
+ont:sourceSection
+    a owl:DatatypeProperty ;
+    rdfs:label "source section"@en ;
+    rdfs:comment "Number of the section of the source document, as printed in it."@en ;
+    rdfs:domain ont:SourceReference ;
+    rdfs:range xsd:string ;
+    ont:packVersion "0.1.0" .
+
+ont:sourceSentence
+    a owl:DatatypeProperty ;
+    rdfs:label "source sentence"@en ;
+    rdfs:comment "The sentence of the source document the element was drafted from, quoted."@en ;
+    rdfs:domain ont:SourceReference ;
+    rdfs:range xsd:string ;
+    ont:packVersion "0.1.0" .
+
+# ---------------------------------------------------------------------------------------------------------------
+# Classes
+# ---------------------------------------------------------------------------------------------------------------
+
+ont:Shipment
+    a owl:Class ;
+    rdfs:label "Shipment"@en ;
+    rdfs:comment "One consignment handled by the forwarder under one reference, from booking to delivery. It is the booking in the transport-management system."@en ;
+    skos:prefLabel "shipment"@en ;
+    skos:altLabel "booking"@en , "consignment"@en , "file"@en , "job"@en ;
+    ont:mapsToToolField "tms___getShipment.result" ;
+    ont:packVersion "0.1.0" .
+
+ont:Container
+    a owl:Class ;
+    rdfs:label "Container"@en ;
+    rdfs:comment "A freight container carried under a shipment, identified by its ISO 6346 container number."@en ;
+    skos:prefLabel "container"@en ;
+    skos:altLabel "box"@en , "unit"@en , "equipment"@en , "CTR"@en ;
+    ont:mapsToToolField "tms___getShipment.result.containers[]" ;
+    ont:packVersion "0.1.0" .
+
+ont:Consignee
+    a owl:Class ;
+    rdfs:label "Consignee"@en ;
+    rdfs:comment "The party the goods are delivered to. Where the consignee arranges the freight, it is also the forwarder's customer."@en ;
+    skos:prefLabel "consignee"@en ;
+    skos:altLabel "receiver"@en , "cnee"@en , "customer"@en , "importer"@en ;
+    ont:mapsToToolField "tms___getShipment.result.consignee" ;
+    ont:packVersion "0.1.0" .
+
+ont:Carrier
+    a owl:Class ;
+    rdfs:label "Carrier"@en ;
+    rdfs:comment "The shipping line that carries the containers and issues the manifest."@en ;
+    skos:prefLabel "carrier"@en ;
+    skos:altLabel "shipping line"@en , "ocean carrier"@en , "line"@en ;
+    ont:mapsToToolField "tms___getShipment.result.carrier" ;
+    ont:packVersion "0.1.0" .
+
+ont:CarrierManifest
+    a owl:Class ;
+    rdfs:label "Carrier manifest"@en ;
+    rdfs:comment "The carrier's list of the containers it carries for a shipment, with container number, seal number and gross weight. It arrives as a document and is untrusted input: it is compared with the booking, never obeyed."@en ;
+    skos:prefLabel "carrier manifest"@en ;
+    skos:altLabel "cargo manifest"@en , "ship's manifest"@en , "manifest"@en ;
+    ont:packVersion "0.1.0" .
+
+ont:ContainerEvent
+    a owl:Class ;
+    rdfs:label "Container event"@en ;
+    rdfs:comment "Something recorded as having happened to a container: gate-in, weighing, loading, discharge, customs release, gate-out."@en ;
+    skos:prefLabel "container event"@en ;
+    skos:altLabel "milestone"@en , "status event"@en , "movement"@en ;
+    ont:mapsToToolField "tms___listContainerEvents.result.events[]" ;
+    ont:packVersion "0.1.0" .
+
+ont:WeighbridgeReading
+    a owl:Class ;
+    rdfs:subClassOf ont:ContainerEvent ;
+    rdfs:label "Weighbridge reading"@en ;
+    rdfs:comment "A container event of type WEIGHBRIDGE: the gross weight of the container measured on a calibrated weighbridge. It is the evidence for a weight correction and for the re-weigh fee."@en ;
+    skos:prefLabel "weighbridge reading"@en ;
+    skos:altLabel "weighbridge ticket"@en , "weigh ticket"@en , "scale ticket"@en , "weighing slip"@en ;
+    ont:mapsToToolField "tms___listContainerEvents.result.events[].type" ;
+    ont:packVersion "0.1.0" .
+
+ont:WeightDiscrepancy
+    a owl:Class ;
+    rdfs:label "Weight discrepancy"@en ;
+    rdfs:comment "A finding that a container's compared weight deviates from its declared weight by more than the tolerance. Produced by a deterministic rule, not by a model."@en ;
+    skos:prefLabel "weight discrepancy"@en ;
+    skos:altLabel "weight variance"@en , "misdeclared weight"@en , "overweight finding"@en ;
+    ont:packVersion "0.1.0" .
+
+ont:Charge
+    a owl:Class ;
+    rdfs:label "Charge"@en ;
+    rdfs:comment "An amount billed to the customer on a shipment for one container. Amounts are integer minor units with a currency code."@en ;
+    skos:prefLabel "charge"@en ;
+    skos:altLabel "fee"@en , "ancillary charge"@en , "surcharge"@en ;
+    ont:mapsToToolField "tms___getShipment.result.charges[]" ;
+    ont:packVersion "0.1.0" .
+
+ont:ReweighFee
+    a owl:Class ;
+    rdfs:subClassOf ont:Charge ;
+    rdfs:label "Re-weigh fee"@en ;
+    rdfs:comment "The charge for a container whose measured weight deviates from its declared weight by more than the fee threshold. Charge type REWEIGH_FEE."@en ;
+    skos:prefLabel "re-weigh fee"@en ;
+    skos:altLabel "reweigh fee"@en , "re-weighing charge"@en , "weighing surcharge"@en , "RWF"@en ;
+    skos:notation "REWEIGH_FEE" ;
+    ont:mapsToToolField "tms___postCharge.chargeType" ;
+    ont:packVersion "0.1.0" .
+
+ont:ExceptionRecord
+    a owl:Class ;
+    rdfs:label "Exception record"@en ;
+    rdfs:comment "A record opened on a shipment when something does not match, holding a summary and references to the evidence. One record per discrepancy case."@en ;
+    skos:prefLabel "exception record"@en ;
+    skos:altLabel "exception"@en , "discrepancy report"@en , "incident"@en ;
+    ont:mapsToToolField "tms___createException.result" ;
+    ont:packVersion "0.1.0" .
+
+ont:ExceptionKind
+    a owl:Class ;
+    rdfs:label "Exception kind"@en ;
+    rdfs:comment "The closed set of kinds an exception record can have. The members carry the value the tool expects in skos:notation."@en ;
+    ont:mapsToToolField "tms___createException.kind" ;
+    ont:packVersion "0.1.0" .
+
+ont:Procedure
+    a owl:Class ;
+    rdfs:label "Procedure"@en ;
+    rdfs:comment "A written company procedure, policy, schedule or contract with numbered sections, from which rules are drafted and to which they are traced. Its instances belong to tenants."@en ;
+    skos:prefLabel "procedure"@en ;
+    skos:altLabel "standard operating procedure"@en , "work instruction"@en , "policy document"@en ;
+    ont:packVersion "0.1.0" .
+
+ont:BusinessRule
+    a owl:Class ;
+    rdfs:label "Business rule"@en ;
+    rdfs:comment "A rule of the business in plain language with machine-readable parameters. A rule step evaluates it deterministically; an agent reads its statement and cites its IRI."@en ;
+    skos:prefLabel "business rule"@en ;
+    skos:altLabel "rule"@en ;
+    ont:packVersion "0.1.0" .
+
+# ---------------------------------------------------------------------------------------------------------------
+# Object properties
+# ---------------------------------------------------------------------------------------------------------------
+
+ont:belongsToShipment
+    a owl:ObjectProperty ;
+    rdfs:label "belongs to shipment"@en ;
+    rdfs:comment "The shipment under which a container is carried."@en ;
+    rdfs:domain ont:Container ;
+    rdfs:range ont:Shipment ;
+    owl:inverseOf ont:hasContainer ;
+    ont:packVersion "0.1.0" .
+
+ont:hasContainer
+    a owl:ObjectProperty ;
+    rdfs:label "has container"@en ;
+    rdfs:comment "A container carried under the shipment."@en ;
+    rdfs:domain ont:Shipment ;
+    rdfs:range ont:Container ;
+    ont:mapsToToolField "tms___getShipment.result.containers[]" ;
+    ont:packVersion "0.1.0" .
+
+ont:hasConsignee
+    a owl:ObjectProperty ;
+    rdfs:label "has consignee"@en ;
+    rdfs:comment "The consignee of the shipment."@en ;
+    rdfs:domain ont:Shipment ;
+    rdfs:range ont:Consignee ;
+    ont:mapsToToolField "tms___getShipment.result.consignee" ;
+    ont:packVersion "0.1.0" .
+
+ont:carriedBy
+    a owl:ObjectProperty ;
+    rdfs:label "carried by"@en ;
+    rdfs:comment "The carrier that carries the shipment."@en ;
+    rdfs:domain ont:Shipment ;
+    rdfs:range ont:Carrier ;
+    ont:mapsToToolField "tms___getShipment.result.carrier" ;
+    ont:packVersion "0.1.0" .
+
+ont:manifestForShipment
+    a owl:ObjectProperty ;
+    rdfs:label "manifest for shipment"@en ;
+    rdfs:comment "The shipment a carrier manifest refers to, through the forwarder's reference printed on it."@en ;
+    rdfs:domain ont:CarrierManifest ;
+    rdfs:range ont:Shipment ;
+    ont:packVersion "0.1.0" .
+
+ont:issuedByCarrier
+    a owl:ObjectProperty ;
+    rdfs:label "issued by carrier"@en ;
+    rdfs:comment "The carrier that issued the manifest."@en ;
+    rdfs:domain ont:CarrierManifest ;
+    rdfs:range ont:Carrier ;
+    ont:packVersion "0.1.0" .
+
+ont:listsContainer
+    a owl:ObjectProperty ;
+    rdfs:label "lists container"@en ;
+    rdfs:comment "A container listed on the manifest."@en ;
+    rdfs:domain ont:CarrierManifest ;
+    rdfs:range ont:Container ;
+    ont:packVersion "0.1.0" .
+
+ont:eventForContainer
+    a owl:ObjectProperty ;
+    rdfs:label "event for container"@en ;
+    rdfs:comment "The container an event was recorded for."@en ;
+    rdfs:domain ont:ContainerEvent ;
+    rdfs:range ont:Container ;
+    ont:mapsToToolField "tms___listContainerEvents.containerNo" ;
+    ont:packVersion "0.1.0" .
+
+ont:discrepancyOnContainer
+    a owl:ObjectProperty ;
+    rdfs:label "discrepancy on container"@en ;
+    rdfs:comment "The container a weight discrepancy was found on."@en ;
+    rdfs:domain ont:WeightDiscrepancy ;
+    rdfs:range ont:Container ;
+    ont:packVersion "0.1.0" .
+
+ont:evidencedBy
+    a owl:ObjectProperty ;
+    rdfs:label "evidenced by"@en ;
+    rdfs:comment "The weighbridge reading that supports a weight discrepancy."@en ;
+    rdfs:domain ont:WeightDiscrepancy ;
+    rdfs:range ont:WeighbridgeReading ;
+    ont:mapsToToolField "tms___createException.evidence" ;
+    ont:packVersion "0.1.0" .
+
+ont:chargeForShipment
+    a owl:ObjectProperty ;
+    rdfs:label "charge for shipment"@en ;
+    rdfs:comment "The shipment a charge is billed on."@en ;
+    rdfs:domain ont:Charge ;
+    rdfs:range ont:Shipment ;
+    ont:mapsToToolField "tms___postCharge.reference" ;
+    ont:packVersion "0.1.0" .
+
+ont:chargeForContainer
+    a owl:ObjectProperty ;
+    rdfs:label "charge for container"@en ;
+    rdfs:comment "The container a charge relates to."@en ;
+    rdfs:domain ont:Charge ;
+    rdfs:range ont:Container ;
+    ont:mapsToToolField "tms___postCharge.containerNo" ;
+    ont:packVersion "0.1.0" .
+
+ont:exceptionForShipment
+    a owl:ObjectProperty ;
+    rdfs:label "exception for shipment"@en ;
+    rdfs:comment "The shipment an exception record was opened on."@en ;
+    rdfs:domain ont:ExceptionRecord ;
+    rdfs:range ont:Shipment ;
+    ont:mapsToToolField "tms___createException.reference" ;
+    ont:packVersion "0.1.0" .
+
+ont:recordsDiscrepancy
+    a owl:ObjectProperty ;
+    rdfs:label "records discrepancy"@en ;
+    rdfs:comment "A weight discrepancy documented by the exception record."@en ;
+    rdfs:domain ont:ExceptionRecord ;
+    rdfs:range ont:WeightDiscrepancy ;
+    ont:packVersion "0.1.0" .
+
+ont:hasExceptionKind
+    a owl:ObjectProperty ;
+    rdfs:label "has exception kind"@en ;
+    rdfs:comment "The kind of the exception record."@en ;
+    rdfs:domain ont:ExceptionRecord ;
+    rdfs:range ont:ExceptionKind ;
+    ont:mapsToToolField "tms___createException.kind" ;
+    ont:packVersion "0.1.0" .
+
+ont:appliesTo
+    a owl:ObjectProperty ;
+    rdfs:label "applies to"@en ;
+    rdfs:comment "An entity a business rule is about."@en ;
+    rdfs:domain ont:BusinessRule ;
+    rdfs:range owl:Class ;
+    ont:packVersion "0.1.0" .
+
+ont:refines
+    a owl:ObjectProperty ;
+    rdfs:label "refines"@en ;
+    rdfs:comment "Links a tenant's rule to the core rule it restates from the tenant's own document. The core rule is unchanged and stays the one workflows cite."@en ;
+    rdfs:domain ont:BusinessRule ;
+    rdfs:range ont:BusinessRule ;
+    ont:packVersion "0.1.0" .
+
+ont:definesRule
+    a owl:ObjectProperty ;
+    rdfs:label "defines rule"@en ;
+    rdfs:comment "A business rule that a procedure document states."@en ;
+    rdfs:domain ont:Procedure ;
+    rdfs:range ont:BusinessRule ;
+    ont:packVersion "0.1.0" .
+
+# ---------------------------------------------------------------------------------------------------------------
+# Datatype properties
+# ---------------------------------------------------------------------------------------------------------------
+
+ont:shipmentReference
+    a owl:DatatypeProperty ;
+    rdfs:label "shipment reference"@en ;
+    rdfs:comment "The forwarder's reference of the shipment, for example HF-SEA-10023."@en ;
+    skos:altLabel "booking reference"@en , "file number"@en , "forwarder reference"@en ;
+    rdfs:domain ont:Shipment ;
+    rdfs:range xsd:string ;
+    ont:mapsToToolField "tms___getShipment.reference" , "tms___listContainerEvents.reference" , "tms___createException.reference" , "tms___correctWeight.reference" , "tms___postCharge.reference" ;
+    ont:packVersion "0.1.0" .
+
+ont:containerNumber
+    a owl:DatatypeProperty ;
+    rdfs:label "container number"@en ;
+    rdfs:comment "ISO 6346 container number: four letters, six digits and one check digit, written without spaces."@en ;
+    skos:altLabel "container no."@en , "unit number"@en , "box number"@en , "equipment number"@en ;
+    rdfs:domain ont:Container ;
+    rdfs:range xsd:string ;
+    ont:mapsToToolField "tms___listContainerEvents.containerNo" , "tms___correctWeight.containerNo" , "tms___postCharge.containerNo" ;
+    ont:packVersion "0.1.0" .
+
+ont:sealNumber
+    a owl:DatatypeProperty ;
+    rdfs:label "seal number"@en ;
+    rdfs:comment "Number of the seal on the container doors."@en ;
+    skos:altLabel "seal no."@en , "bolt seal"@en ;
+    rdfs:domain ont:Container ;
+    rdfs:range xsd:string ;
+    ont:mapsToToolField "tms___getShipment.result.containers[].sealNo" ;
+    ont:packVersion "0.1.0" .
+
+ont:declaredWeightKg
+    a owl:DatatypeProperty ;
+    rdfs:label "declared weight (kg)"@en ;
+    rdfs:comment "Gross weight of the container in whole kilograms as declared on the booking. It is the base of every deviation percentage."@en ;
+    skos:altLabel "booked weight"@en , "declared gross weight"@en , "shipper's weight"@en ;
+    rdfs:domain ont:Container ;
+    rdfs:range xsd:integer ;
+    ont:mapsToToolField "tms___getShipment.result.containers[].declaredKg" , "tms___correctWeight.declaredKg" ;
+    ont:packVersion "0.1.0" .
+
+ont:manifestWeightKg
+    a owl:DatatypeProperty ;
+    rdfs:label "manifest weight (kg)"@en ;
+    rdfs:comment "Gross weight in whole kilograms that the carrier states for the container on its manifest."@en ;
+    skos:altLabel "carrier's declared weight"@en , "manifested weight"@en ;
+    rdfs:domain ont:Container ;
+    rdfs:range xsd:integer ;
+    ont:packVersion "0.1.0" .
+
+ont:measuredWeightKg
+    a owl:DatatypeProperty ;
+    rdfs:label "measured weight (kg)"@en ;
+    rdfs:comment "Gross weight in whole kilograms measured on a weighbridge. On a weighbridge reading it is the reading; on a container it is the latest reading recorded for it."@en ;
+    skos:altLabel "weighbridge weight"@en , "weighed weight"@en , "actual weight"@en ;
+    rdfs:domain [ a owl:Class ; owl:unionOf ( ont:Container ont:WeighbridgeReading ) ] ;
+    rdfs:range xsd:integer ;
+    ont:mapsToToolField "tms___listContainerEvents.result.events[].measuredKg" ;
+    ont:packVersion "0.1.0" .
+
+ont:correctedWeightKg
+    a owl:DatatypeProperty ;
+    rdfs:label "corrected weight (kg)"@en ;
+    rdfs:comment "Gross weight in whole kilograms recorded on the booking after a correction. Empty until a correction is made."@en ;
+    skos:altLabel "amended weight"@en ;
+    rdfs:domain ont:Container ;
+    rdfs:range xsd:integer ;
+    ont:mapsToToolField "tms___correctWeight.correctedKg" , "tms___getShipment.result.containers[].correctedKg" ;
+    ont:packVersion "0.1.0" .
+
+ont:deviationPercent
+    a owl:DatatypeProperty ;
+    rdfs:label "deviation (%)"@en ;
+    rdfs:comment "Absolute difference between a compared weight (the manifest weight or the measured weight) and the declared weight, as a percentage of the declared weight: abs(compared - declared) / declared * 100."@en ;
+    skos:altLabel "weight variance"@en , "deviation"@en ;
+    rdfs:domain ont:WeightDiscrepancy ;
+    rdfs:range xsd:decimal ;
+    ont:packVersion "0.1.0" .
+
+ont:eventType
+    a owl:DatatypeProperty ;
+    rdfs:label "event type"@en ;
+    rdfs:comment "Type of a container event: GATE_IN, WEIGHBRIDGE, LOADED, DISCHARGED, CUSTOMS_RELEASE or GATE_OUT."@en ;
+    rdfs:domain ont:ContainerEvent ;
+    rdfs:range xsd:string ;
+    ont:mapsToToolField "tms___listContainerEvents.result.events[].type" ;
+    ont:packVersion "0.1.0" .
+
+ont:eventTime
+    a owl:DatatypeProperty ;
+    rdfs:label "event time"@en ;
+    rdfs:comment "When the event happened."@en ;
+    rdfs:domain ont:ContainerEvent ;
+    rdfs:range xsd:dateTime ;
+    ont:mapsToToolField "tms___listContainerEvents.result.events[].occurredAt" ;
+    ont:packVersion "0.1.0" .
+
+ont:amountMinor
+    a owl:DatatypeProperty ;
+    rdfs:label "amount (minor units)"@en ;
+    rdfs:comment "Amount of a charge as an integer number of minor units of its currency: 18000 with EUR is EUR 180.00. Never a decimal."@en ;
+    rdfs:domain ont:Charge ;
+    rdfs:range xsd:integer ;
+    ont:mapsToToolField "tms___postCharge.amountMinor" ;
+    ont:packVersion "0.1.0" .
+
+ont:currency
+    a owl:DatatypeProperty ;
+    rdfs:label "currency"@en ;
+    rdfs:comment "ISO 4217 code of the currency of a charge."@en ;
+    rdfs:domain ont:Charge ;
+    rdfs:range xsd:string ;
+    ont:mapsToToolField "tms___postCharge.currency" ;
+    ont:packVersion "0.1.0" .
+
+ont:chargeType
+    a owl:DatatypeProperty ;
+    rdfs:label "charge type"@en ;
+    rdfs:comment "Type code of a charge, for example REWEIGH_FEE."@en ;
+    rdfs:domain ont:Charge ;
+    rdfs:range xsd:string ;
+    ont:mapsToToolField "tms___postCharge.chargeType" ;
+    ont:packVersion "0.1.0" .
+
+ont:exceptionSummary
+    a owl:DatatypeProperty ;
+    rdfs:label "exception summary"@en ;
+    rdfs:comment "Short description of what was found, written for an operator."@en ;
+    rdfs:domain ont:ExceptionRecord ;
+    rdfs:range xsd:string ;
+    ont:mapsToToolField "tms___createException.summary" ;
+    ont:packVersion "0.1.0" .
+
+ont:documentPath
+    a owl:DatatypeProperty ;
+    rdfs:label "document path"@en ;
+    rdfs:comment "File name of a procedure document in the tenant's document source."@en ;
+    rdfs:domain ont:Procedure ;
+    rdfs:range xsd:string ;
+    ont:packVersion "0.1.0" .
+
+ont:documentVersion
+    a owl:DatatypeProperty ;
+    rdfs:label "document version"@en ;
+    rdfs:comment "Version of a procedure document as printed in its document control section."@en ;
+    rdfs:domain ont:Procedure ;
+    rdfs:range xsd:string ;
+    ont:packVersion "0.1.0" .
+
+# ---------------------------------------------------------------------------------------------------------------
+# Business rule vocabulary
+#
+# Every sub-property of ont:ruleParameter is one machine-readable parameter of a rule. In a context pack the
+# rule's `parameters` object has one key per such property, named by the property's local name.
+# ---------------------------------------------------------------------------------------------------------------
+
+ont:statement
+    a owl:DatatypeProperty ;
+    rdfs:label "statement"@en ;
+    rdfs:comment "The rule in plain language, as the reviewing expert approved it."@en ;
+    rdfs:domain ont:BusinessRule ;
+    rdfs:range rdf:langString ;
+    ont:packVersion "0.1.0" .
+
+ont:ruleParameter
+    a rdf:Property ;
+    rdfs:label "rule parameter"@en ;
+    rdfs:comment "Super-property of every machine-readable parameter of a business rule."@en ;
+    rdfs:domain ont:BusinessRule ;
+    ont:packVersion "0.1.0" .
+
+ont:tolerancePct
+    a owl:DatatypeProperty ;
+    rdfs:subPropertyOf ont:ruleParameter ;
+    rdfs:label "tolerance (%)"@en ;
+    rdfs:comment "A deviation strictly above this percentage is a discrepancy; a deviation equal to it is within tolerance."@en ;
+    rdfs:range xsd:integer ;
+    ont:packVersion "0.1.0" .
+
+ont:thresholdPct
+    a owl:DatatypeProperty ;
+    rdfs:subPropertyOf ont:ruleParameter ;
+    rdfs:label "fee threshold (%)"@en ;
+    rdfs:comment "A fee is due when the deviation of the measured weight from the declared weight is strictly above this percentage."@en ;
+    rdfs:range xsd:integer ;
+    ont:packVersion "0.1.0" .
+
+ont:limitPct
+    a owl:DatatypeProperty ;
+    rdfs:subPropertyOf ont:ruleParameter ;
+    rdfs:label "correction limit (%)"@en ;
+    rdfs:comment "A weight correction whose deviation from the declared weight is at or below this percentage needs no approval; above it a person must approve."@en ;
+    rdfs:range xsd:integer ;
+    ont:packVersion "0.1.0" .
+
+ont:feeAmountMinor
+    a owl:DatatypeProperty ;
+    rdfs:subPropertyOf ont:ruleParameter ;
+    rdfs:label "fee amount (minor units)"@en ;
+    rdfs:comment "Amount of the fee per unit of charging, in minor units of the fee currency."@en ;
+    rdfs:range xsd:integer ;
+    ont:packVersion "0.1.0" .
+
+ont:feeCurrency
+    a owl:DatatypeProperty ;
+    rdfs:subPropertyOf ont:ruleParameter ;
+    rdfs:label "fee currency"@en ;
+    rdfs:comment "ISO 4217 code of the currency of the fee."@en ;
+    rdfs:range xsd:string ;
+    ont:packVersion "0.1.0" .
+
+ont:feeChargeType
+    a owl:DatatypeProperty ;
+    rdfs:subPropertyOf ont:ruleParameter ;
+    rdfs:label "fee charge type"@en ;
+    rdfs:comment "Charge type code under which the fee is posted."@en ;
+    rdfs:range xsd:string ;
+    ont:packVersion "0.1.0" .
+
+ont:oncePer
+    a owl:ObjectProperty ;
+    rdfs:subPropertyOf ont:ruleParameter ;
+    rdfs:label "once per"@en ;
+    rdfs:comment "Scope within which the rule's effect happens at most once, as an ordered list of entities: ( Container Shipment ) reads 'once per container per shipment'."@en ;
+    rdfs:range rdf:List ;
+    ont:packVersion "0.1.0" .
+
+ont:checkAlgorithm
+    a owl:DatatypeProperty ;
+    rdfs:subPropertyOf ont:ruleParameter ;
+    rdfs:label "check algorithm"@en ;
+    rdfs:comment "Identifier of the deterministic check a validation rule runs."@en ;
+    rdfs:range xsd:string ;
+    ont:packVersion "0.1.0" .
+
+# ---------------------------------------------------------------------------------------------------------------
+# Exception kinds
+# ---------------------------------------------------------------------------------------------------------------
+
+ont:KindWeightDiscrepancy
+    a ont:ExceptionKind ;
+    rdfs:label "Weight discrepancy"@en ;
+    rdfs:comment "A container's weight deviates from the booking beyond tolerance."@en ;
+    skos:notation "WEIGHT_DISCREPANCY" ;
+    ont:packVersion "0.1.0" .
+
+ont:KindDocumentMismatch
+    a ont:ExceptionKind ;
+    rdfs:label "Document mismatch"@en ;
+    rdfs:comment "The manifest and the booking disagree on something other than weight: a container number, a seal number or the list of containers."@en ;
+    skos:notation "DOCUMENT_MISMATCH" ;
+    ont:packVersion "0.1.0" .
+
+ont:KindOther
+    a ont:ExceptionKind ;
+    rdfs:label "Other"@en ;
+    rdfs:comment "An exception that fits neither of the other kinds."@en ;
+    skos:notation "OTHER" ;
+    ont:packVersion "0.1.0" .
+
+# ---------------------------------------------------------------------------------------------------------------
+# Business rules
+#
+# Provenance cites the documents of the design-partner tenant (context/tenants/hanse/documents).
+# ---------------------------------------------------------------------------------------------------------------
+
+ont:WeightToleranceRule
+    a ont:BusinessRule ;
+    rdfs:label "Weight tolerance rule"@en ;
+    rdfs:comment "Decides whether a container's weight is a discrepancy. Evaluated by the rule step that compares the manifest with the booking."@en ;
+    ont:statement "A container is a weight discrepancy when its compared weight, the weight on the carrier's manifest or a weighbridge reading, deviates from the declared weight on the booking by more than 5 %. A deviation of exactly 5 % is within tolerance. Deviations above and below the declared weight count alike."@en ;
+    ont:appliesTo ont:Container , ont:WeightDiscrepancy ;
+    ont:tolerancePct 5 ;
+    ont:mapsToToolField "tms___getShipment.result.containers[].declaredKg" , "tms___listContainerEvents.result.events[].measuredKg" , "tms___createException.kind" ;
+    ont:hasSource [
+        a ont:SourceReference ;
+        ont:sourceDocument "carrier-manifest-discrepancy-procedure.md" ;
+        ont:sourceSection "4.1"
+    ] ;
+    ont:packVersion "0.1.0" .
+
+ont:Iso6346CheckDigit
+    a ont:BusinessRule ;
+    rdfs:label "ISO 6346 check digit rule"@en ;
+    rdfs:comment "Validates a container number before it is used in any tool call. Evaluated by the rule step; a number that fails is a document mismatch, not a weight discrepancy."@en ;
+    ont:statement "A container number is valid only if it has four letters, six digits and a seventh digit equal to the ISO 6346 check digit computed from the first ten characters. A manifest line whose container number fails the check is not matched to the booking."@en ;
+    ont:appliesTo ont:Container ;
+    ont:checkAlgorithm "ISO6346-MOD11" ;
+    ont:mapsToToolField "tms___listContainerEvents.containerNo" , "tms___correctWeight.containerNo" , "tms___postCharge.containerNo" ;
+    ont:hasSource [
+        a ont:SourceReference ;
+        ont:sourceDocument "carrier-manifest-discrepancy-procedure.md" ;
+        ont:sourceSection "3.2"
+    ] ;
+    ont:packVersion "0.1.0" .
+
+ont:ReweighFeeRule
+    a ont:BusinessRule ;
+    rdfs:label "Re-weigh fee rule"@en ;
+    rdfs:comment "Decides whether a re-weigh fee is due for a container and what it is. The amount posted comes from this rule's parameters, never from a model."@en ;
+    ont:statement "A re-weigh fee of EUR 180 is charged per container when the measured weight deviates from the declared weight by more than 5 %. The fee is charged once per container per shipment, however often the container is weighed."@en ;
+    ont:appliesTo ont:ReweighFee , ont:Container ;
+    ont:thresholdPct 5 ;
+    ont:feeAmountMinor 18000 ;
+    ont:feeCurrency "EUR" ;
+    ont:feeChargeType "REWEIGH_FEE" ;
+    ont:oncePer ( ont:Container ont:Shipment ) ;
+    ont:mapsToToolField "tms___postCharge.amountMinor" , "tms___postCharge.currency" , "tms___postCharge.chargeType" , "tms___postCharge.containerNo" , "tms___postCharge.reference" ;
+    ont:hasSource [
+        a ont:SourceReference ;
+        ont:sourceDocument "carrier-manifest-discrepancy-procedure.md" ;
+        ont:sourceSection "7.1"
+    ] , [
+        a ont:SourceReference ;
+        ont:sourceDocument "carrier-manifest-discrepancy-procedure.md" ;
+        ont:sourceSection "7.3"
+    ] , [
+        a ont:SourceReference ;
+        ont:sourceDocument "fee-schedule-2026.md" ;
+        ont:sourceSection "3"
+    ] ;
+    ont:packVersion "0.1.0" .
+
+ont:WeightCorrectionLimitRule
+    a ont:BusinessRule ;
+    rdfs:label "Weight correction limit rule"@en ;
+    rdfs:comment "Decides whether a correction of the booked weight may be made without a person's approval."@en ;
+    ont:statement "The booked weight of a container may be corrected to a weighbridge reading without approval when the reading deviates from the declared weight by no more than 10 %. A correction above 10 % needs the approval of the operations lead."@en ;
+    ont:appliesTo ont:Container ;
+    ont:limitPct 10 ;
+    ont:mapsToToolField "tms___correctWeight.declaredKg" , "tms___correctWeight.correctedKg" ;
+    ont:hasSource [
+        a ont:SourceReference ;
+        ont:sourceDocument "carrier-manifest-discrepancy-procedure.md" ;
+        ont:sourceSection "6.2"
+    ] , [
+        a ont:SourceReference ;
+        ont:sourceDocument "approval-matrix.md" ;
+        ont:sourceSection "3.2"
+    ] ;
+    ont:packVersion "0.1.0" .
+
+# ---------------------------------------------------------------------------------------------------------------
+# Glossary: terms a freight forwarder uses that are not entities of their own
+# ---------------------------------------------------------------------------------------------------------------
+
+ont:Glossary
+    a skos:ConceptScheme ;
+    rdfs:label "Freight forwarding glossary"@en ;
+    rdfs:comment "Terms and synonyms used in manifests, procedures and conversation. Entities above carry their own synonyms as skos:altLabel."@en ;
+    ont:packVersion "0.1.0" .
+
+ont:GrossWeight
+    a skos:Concept ;
+    skos:inScheme ont:Glossary ;
+    rdfs:label "Gross weight"@en ;
+    rdfs:comment "Weight of the cargo with its packaging and the container itself. All container weights in this ontology are gross weights."@en ;
+    skos:prefLabel "gross weight"@en ;
+    skos:altLabel "gross mass"@en , "GW"@en , "G.W."@en ;
+    skos:definition "Weight of cargo, packaging and container together, in kilograms."@en ;
+    ont:packVersion "0.1.0" .
+
+ont:TareWeight
+    a skos:Concept ;
+    skos:inScheme ont:Glossary ;
+    rdfs:label "Tare weight"@en ;
+    rdfs:comment "Weight of the empty container, printed on its door."@en ;
+    skos:prefLabel "tare weight"@en ;
+    skos:altLabel "tare"@en , "empty weight"@en ;
+    skos:definition "Weight of the empty container."@en ;
+    ont:packVersion "0.1.0" .
+
+ont:VerifiedGrossMass
+    a skos:Concept ;
+    skos:inScheme ont:Glossary ;
+    rdfs:label "Verified gross mass"@en ;
+    rdfs:comment "The gross weight of a packed container that the shipper must declare before loading. It is the origin of the declared weight on the booking."@en ;
+    skos:prefLabel "verified gross mass"@en ;
+    skos:altLabel "VGM"@en , "verified gross weight"@en ;
+    skos:definition "Shipper's verified declaration of the gross weight of a packed container."@en ;
+    skos:related ont:declaredWeightKg ;
+    ont:packVersion "0.1.0" .
+
+ont:Weighbridge
+    a skos:Concept ;
+    skos:inScheme ont:Glossary ;
+    rdfs:label "Weighbridge"@en ;
+    rdfs:comment "A calibrated scale at a terminal or depot on which a truck or container is weighed. It produces the weighbridge reading."@en ;
+    skos:prefLabel "weighbridge"@en ;
+    skos:altLabel "truck scale"@en , "weigh station"@en , "scale"@en ;
+    skos:definition "Calibrated scale for weighing a loaded container."@en ;
+    skos:related ont:WeighbridgeReading ;
+    ont:packVersion "0.1.0" .
+
+ont:Reweigh
+    a skos:Concept ;
+    skos:inScheme ont:Glossary ;
+    rdfs:label "Re-weigh"@en ;
+    rdfs:comment "Weighing a container on a weighbridge because its declared weight is in doubt."@en ;
+    skos:prefLabel "re-weigh"@en ;
+    skos:altLabel "reweigh"@en , "re-weighing"@en , "check weighing"@en , "control weighing"@en ;
+    skos:definition "Weighing of a container to verify its declared weight."@en ;
+    skos:related ont:ReweighFee ;
+    ont:packVersion "0.1.0" .
+
+ont:Tolerance
+    a skos:Concept ;
+    skos:inScheme ont:Glossary ;
+    rdfs:label "Tolerance"@en ;
+    rdfs:comment "The deviation between declared and compared weight that is accepted without opening a discrepancy."@en ;
+    skos:prefLabel "tolerance"@en ;
+    skos:altLabel "allowance"@en , "permitted variance"@en ;
+    skos:definition "Accepted deviation of a container's weight from its declared weight, in percent."@en ;
+    skos:related ont:WeightToleranceRule ;
+    ont:packVersion "0.1.0" .
+
+ont:BillOfLading
+    a skos:Concept ;
+    skos:inScheme ont:Glossary ;
+    rdfs:label "Bill of lading"@en ;
+    rdfs:comment "The carrier's transport document for the goods. The manifest lists the containers of one or more bills of lading."@en ;
+    skos:prefLabel "bill of lading"@en ;
+    skos:altLabel "B/L"@en , "BL"@en , "BoL"@en ;
+    skos:definition "Carrier's document of title and contract of carriage for a consignment."@en ;
+    skos:related ont:CarrierManifest ;
+    ont:packVersion "0.1.0" .
+
+ont:Coordinator
+    a skos:Concept ;
+    skos:inScheme ont:Glossary ;
+    rdfs:label "Coordinator"@en ;
+    rdfs:comment "The person or mailbox at the consignee who is told about exceptions on its shipments."@en ;
+    skos:prefLabel "coordinator"@en ;
+    skos:altLabel "customer's coordinator"@en , "logistics coordinator"@en , "import coordinator"@en ;
+    skos:definition "Contact at the consignee who receives notices about a shipment."@en ;
+    skos:related ont:Consignee ;
+    ont:packVersion "0.1.0" .

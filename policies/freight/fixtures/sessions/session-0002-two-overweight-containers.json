@@ -1,0 +1,133 @@
+{
+  "id": "session-0002",
+  "synthetic": true,
+  "title": "Two containers over their declared weight; the first correction is reconciled after a time-out",
+  "calls": [
+    {
+      "at": "2026-11-04T10:02:40Z",
+      "lane": "agent",
+      "tool": "tms___getShipment",
+      "input": {
+        "reference": "HF-SEA-10002"
+      },
+      "respondedAt": "2026-11-04T10:02:41Z"
+    },
+    {
+      "at": "2026-11-04T10:02:43Z",
+      "lane": "agent",
+      "tool": "tms___listContainerEvents",
+      "input": {
+        "reference": "HF-SEA-10002",
+        "containerNo": "MSKU7719043"
+      },
+      "respondedAt": "2026-11-04T10:02:44Z"
+    },
+    {
+      "at": "2026-11-04T10:02:46Z",
+      "lane": "agent",
+      "tool": "tms___listContainerEvents",
+      "input": {
+        "reference": "HF-SEA-10002",
+        "containerNo": "MSKU7719064"
+      },
+      "respondedAt": "2026-11-04T10:02:47Z"
+    },
+    {
+      "at": "2026-11-04T10:02:49Z",
+      "lane": "agent",
+      "tool": "tms___createException",
+      "input": {
+        "reference": "HF-SEA-10002",
+        "kind": "WEIGHT_DISCREPANCY",
+        "summary": "MSKU7719043 and MSKU7719064 measured above declared weight",
+        "evidence": ["WEIGHBRIDGE event of MSKU7719043", "WEIGHBRIDGE event of MSKU7719064"],
+        "clientRef": "run_synthetic_0002:open-exception"
+      },
+      "respondedAt": "2026-11-04T10:02:50Z"
+    },
+    {
+      "at": "2026-11-04T10:02:52Z",
+      "lane": "step",
+      "tool": "tms___correctWeight",
+      "input": {
+        "reference": "HF-SEA-10002",
+        "containerNo": "MSKU7719043",
+        "declaredKg": 5900,
+        "correctedKg": 6350,
+        "clientRef": "run_synthetic_0002:correct-weight:MSKU7719043"
+      },
+      "respondedAt": "2026-11-04T10:02:53Z"
+    },
+    {
+      "at": "2026-11-04T10:02:55Z",
+      "lane": "step",
+      "tool": "tms___findChange",
+      "input": {
+        "clientRef": "run_synthetic_0002:correct-weight:MSKU7719043"
+      },
+      "respondedAt": "2026-11-04T10:02:56Z"
+    },
+    {
+      "at": "2026-11-04T10:02:58Z",
+      "lane": "step",
+      "tool": "tms___correctWeight",
+      "input": {
+        "reference": "HF-SEA-10002",
+        "containerNo": "MSKU7719064",
+        "declaredKg": 6100,
+        "correctedKg": 6500,
+        "clientRef": "run_synthetic_0002:correct-weight:MSKU7719064"
+      },
+      "respondedAt": "2026-11-04T10:02:59Z"
+    },
+    {
+      "at": "2026-11-04T10:03:01Z",
+      "lane": "step",
+      "tool": "tms___postCharge",
+      "input": {
+        "reference": "HF-SEA-10002",
+        "containerNo": "MSKU7719043",
+        "chargeType": "REWEIGH_FEE",
+        "amountMinor": 18000,
+        "currency": "EUR",
+        "idempotencyKey": "run_synthetic_0002:post-fee:MSKU7719043"
+      },
+      "respondedAt": "2026-11-04T10:03:02Z"
+    },
+    {
+      "at": "2026-11-04T10:03:04Z",
+      "lane": "step",
+      "tool": "tms___postCharge",
+      "input": {
+        "reference": "HF-SEA-10002",
+        "containerNo": "MSKU7719064",
+        "chargeType": "REWEIGH_FEE",
+        "amountMinor": 18000,
+        "currency": "EUR",
+        "idempotencyKey": "run_synthetic_0002:post-fee:MSKU7719064"
+      },
+      "respondedAt": "2026-11-04T10:03:05Z"
+    },
+    {
+      "at": "2026-11-04T10:03:07Z",
+      "lane": "step",
+      "tool": "slack___postMessage",
+      "input": {
+        "channel": "#ops-exceptions",
+        "text": "HF-SEA-10002: weight discrepancy on 2 container(s) handled; booking corrected and fees posted."
+      },
+      "respondedAt": "2026-11-04T10:03:08Z"
+    },
+    {
+      "at": "2026-11-04T10:03:10Z",
+      "lane": "step",
+      "tool": "mail___sendEmail",
+      "input": {
+        "to": "success@simulator.amazonses.com",
+        "subject": "Shipment HF-SEA-10002: weight discrepancy",
+        "body": "The declared weights were corrected from the weighbridge tickets and the re-weigh fees were charged. Details are in the attached summary."
+      },
+      "respondedAt": "2026-11-04T10:03:11Z"
+    }
+  ]
+}

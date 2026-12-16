@@ -1,0 +1,132 @@
+.shell {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  min-height: var(--viewport);
+}
+
+.shell__skip {
+  position: absolute;
+  inset-block-start: var(--s-2);
+  inset-inline-start: var(--s-2);
+  z-index: 30;
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-1);
+  background: var(--surface);
+  transform: translateY(-200%);
+}
+
+.shell__skip:focus {
+  transform: none;
+}
+
+.shell__head {
+  display: grid;
+  grid-template-columns: 1fr minmax(0, var(--reading)) 1fr;
+  align-items: start;
+  gap: var(--s-5);
+  width: min(var(--column), 100% - 2 * var(--s-7));
+  margin-inline: auto;
+  padding-block: var(--s-5) var(--s-4);
+  border-block-end: var(--hair) solid var(--line);
+}
+
+.shell__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  justify-self: start;
+  min-height: var(--target);
+  color: var(--ink);
+  font: var(--text-title);
+  text-decoration: none;
+}
+
+.shell__brand svg {
+  width: var(--s-6);
+  height: var(--mark);
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: var(--rule);
+  stroke-linecap: round;
+}
+
+.shell__inbox {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  justify-self: end;
+  min-height: var(--target);
+  color: var(--ink);
+  font: var(--text-body-strong);
+  text-decoration: none;
+}
+
+.shell__inbox:hover,
+.shell__inbox[aria-current="page"] {
+  color: var(--accent);
+}
+
+/* The one badge of the app. */
+.shell__badge {
+  display: grid;
+  place-items: center;
+  min-width: var(--s-5);
+  height: var(--s-5);
+  padding-inline: var(--s-2);
+  border-radius: var(--r-1);
+  background: var(--warn);
+  color: var(--paper);
+  font: var(--text-small-strong);
+}
+
+.shell__main {
+  width: min(var(--column), 100% - 2 * var(--s-7));
+  margin-inline: auto;
+  padding-block: var(--s-7) var(--s-8);
+}
+
+.shell__main:focus {
+  outline: none;
+}
+
+.shell__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3) var(--s-5);
+  width: min(var(--column), 100% - 2 * var(--s-7));
+  margin-inline: auto;
+  padding-block: var(--s-4);
+  border-block-start: var(--hair) solid var(--line);
+  font: var(--text-small);
+  color: var(--ink-soft);
+}
+
+.shell__who strong {
+  color: var(--ink);
+}
+
+.shell__footlinks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-5);
+}
+
+.shell__footlinks .btn--link {
+  font: var(--text-small);
+}
+
+.shell__env {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.shell__env select {
+  min-height: var(--s-6);
+  border: var(--hair) solid var(--line-strong);
+  border-radius: var(--r-1);
+  background: var(--surface);
+}

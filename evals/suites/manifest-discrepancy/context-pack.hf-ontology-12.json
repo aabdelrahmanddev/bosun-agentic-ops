@@ -1,0 +1,243 @@
+{
+  "ontologyVersion": "hf-ontology@12",
+  "elements": [
+    {
+      "iri": "ont:Shipment",
+      "kind": "entity",
+      "label": "Shipment",
+      "description": "One consignment handled by the forwarder under one reference, from booking to delivery. It is the booking in the transport-management system.",
+      "layer": "core",
+      "provenance": {
+        "document": "carrier-manifest-discrepancy-procedure.md#2.1",
+        "sentence": "The shipment record in the TMS, with its containers, declared weights and charges."
+      },
+      "review": {
+        "state": "approved",
+        "reviewedBy": "pack-domain-expert",
+        "reviewedAt": "2026-12-01T09:00:00.000Z"
+      }
+    },
+    {
+      "iri": "ont:Container",
+      "kind": "entity",
+      "label": "Container",
+      "description": "A freight container carried under a shipment, identified by its ISO 6346 container number.",
+      "layer": "core",
+      "provenance": {
+        "document": "carrier-manifest-discrepancy-procedure.md#3.2",
+        "sentence": "A container number is accepted only if it is a valid ISO 6346 number: four letters, six digits and a check digit that matches the first ten characters."
+      },
+      "review": {
+        "state": "approved",
+        "reviewedBy": "pack-domain-expert",
+        "reviewedAt": "2026-12-01T09:00:00.000Z"
+      }
+    },
+    {
+      "iri": "ont:WeighbridgeReading",
+      "kind": "entity",
+      "label": "Weighbridge reading",
+      "description": "A container event of type WEIGHBRIDGE: the gross weight of the container measured on a calibrated weighbridge. It is the evidence for a weight correction and for the re-weigh fee.",
+      "layer": "core",
+      "provenance": {
+        "document": "carrier-manifest-discrepancy-procedure.md#2.4",
+        "sentence": "The gross weight of a container measured on a calibrated weighbridge and recorded in the TMS as a container event of type WEIGHBRIDGE."
+      },
+      "review": {
+        "state": "approved",
+        "reviewedBy": "pack-domain-expert",
+        "reviewedAt": "2026-12-01T09:00:00.000Z"
+      }
+    },
+    {
+      "iri": "ont:WeightDiscrepancy",
+      "kind": "entity",
+      "label": "Weight discrepancy",
+      "description": "A finding that a container's compared weight deviates from its declared weight by more than the tolerance. Produced by a deterministic rule, not by a model.",
+      "layer": "core",
+      "provenance": {
+        "document": "carrier-manifest-discrepancy-procedure.md#4.1",
+        "sentence": "A container is a weight discrepancy when its manifest weight or its measured weight deviates from the declared weight by more than 5 %."
+      },
+      "review": {
+        "state": "approved",
+        "reviewedBy": "pack-domain-expert",
+        "reviewedAt": "2026-12-01T09:00:00.000Z"
+      }
+    },
+    {
+      "iri": "ont:ReweighFee",
+      "kind": "entity",
+      "label": "Re-weigh fee",
+      "description": "The charge for a container whose measured weight deviates from its declared weight by more than the fee threshold. Charge type REWEIGH_FEE.",
+      "layer": "core",
+      "provenance": {
+        "document": "carrier-manifest-discrepancy-procedure.md#7.1",
+        "sentence": "A re-weigh fee is charged to the customer for each container whose measured weight deviates from the declared weight by more than 5 %."
+      },
+      "review": {
+        "state": "approved",
+        "reviewedBy": "pack-domain-expert",
+        "reviewedAt": "2026-12-01T09:00:00.000Z"
+      }
+    },
+    {
+      "iri": "ont:ExceptionRecord",
+      "kind": "entity",
+      "label": "Exception record",
+      "description": "A record opened on a shipment when something does not match, holding a summary and references to the evidence. One record per discrepancy case.",
+      "layer": "core",
+      "provenance": {
+        "document": "carrier-manifest-discrepancy-procedure.md#5.2",
+        "sentence": "One exception record is opened for the shipment, of kind \"weight discrepancy\"."
+      },
+      "review": {
+        "state": "approved",
+        "reviewedBy": "pack-domain-expert",
+        "reviewedAt": "2026-12-01T09:00:00.000Z"
+      }
+    },
+    {
+      "iri": "ont:WeightToleranceRule",
+      "kind": "rule",
+      "label": "Weight tolerance rule",
+      "layer": "core",
+      "provenance": {
+        "document": "carrier-manifest-discrepancy-procedure.md#4.1",
+        "sentence": "A container is a weight discrepancy when its manifest weight or its measured weight deviates from the declared weight by more than 5 %. A deviation of exactly 5 % is within tolerance."
+      },
+      "review": {
+        "state": "approved",
+        "reviewedBy": "pack-domain-expert",
+        "reviewedAt": "2026-12-01T09:00:00.000Z"
+      },
+      "statement": "A container is a weight discrepancy when its compared weight, the weight on the carrier's manifest or a weighbridge reading, deviates from the declared weight on the booking by more than 5 %. A deviation of exactly 5 % is within tolerance. Deviations above and below the declared weight count alike.",
+      "appliesTo": ["ont:Container", "ont:WeightDiscrepancy"],
+      "parameters": { "tolerancePct": 5 }
+    },
+    {
+      "iri": "ont:Iso6346CheckDigit",
+      "kind": "rule",
+      "label": "ISO 6346 check digit rule",
+      "layer": "core",
+      "provenance": {
+        "document": "carrier-manifest-discrepancy-procedure.md#3.2",
+        "sentence": "A manifest line whose container number fails the check is not matched to the booking."
+      },
+      "review": {
+        "state": "approved",
+        "reviewedBy": "pack-domain-expert",
+        "reviewedAt": "2026-12-01T09:00:00.000Z"
+      },
+      "statement": "A container number is valid only if it has four letters, six digits and a seventh digit equal to the ISO 6346 check digit computed from the first ten characters. A manifest line whose container number fails the check is not matched to the booking.",
+      "appliesTo": ["ont:Container"],
+      "parameters": { "checkAlgorithm": "ISO6346-MOD11" }
+    },
+    {
+      "iri": "ont:ReweighFeeRule",
+      "kind": "rule",
+      "label": "Re-weigh fee rule",
+      "layer": "core",
+      "provenance": {
+        "document": "carrier-manifest-discrepancy-procedure.md#7.1",
+        "sentence": "A re-weigh fee is charged to the customer for each container whose measured weight deviates from the declared weight by more than 5 %."
+      },
+      "review": {
+        "state": "approved",
+        "reviewedBy": "pack-domain-expert",
+        "reviewedAt": "2026-12-01T09:00:00.000Z"
+      },
+      "statement": "A re-weigh fee of EUR 180 is charged per container when the measured weight deviates from the declared weight by more than 5 %. The fee is charged once per container per shipment, however often the container is weighed.",
+      "appliesTo": ["ont:ReweighFee", "ont:Container"],
+      "parameters": {
+        "thresholdPct": 5,
+        "feeAmountMinor": 18000,
+        "feeCurrency": "EUR",
+        "feeChargeType": "REWEIGH_FEE",
+        "oncePer": ["ont:Container", "ont:Shipment"]
+      }
+    },
+    {
+      "iri": "ont:WeightCorrectionLimitRule",
+      "kind": "rule",
+      "label": "Weight correction limit rule",
+      "layer": "core",
+      "provenance": {
+        "document": "carrier-manifest-discrepancy-procedure.md#6.2",
+        "sentence": "A correction may be made without approval when the measured weight deviates from the declared weight by no more than 10 %."
+      },
+      "review": {
+        "state": "approved",
+        "reviewedBy": "pack-domain-expert",
+        "reviewedAt": "2026-12-01T09:00:00.000Z"
+      },
+      "statement": "The booked weight of a container may be corrected to a weighbridge reading without approval when the reading deviates from the declared weight by no more than 10 %. A correction above 10 % needs the approval of the operations lead.",
+      "appliesTo": ["ont:Container"],
+      "parameters": { "limitPct": 10 }
+    },
+    {
+      "iri": "hf:subjectToReweighFee",
+      "kind": "relationship",
+      "label": "subject to re-weigh fee",
+      "description": "The re-weigh fee recorded against a container whose measured weight deviates from its declared weight by more than 5 %.",
+      "layer": "extension",
+      "provenance": {
+        "document": "reweigh-fee-policy-v2.md#3.2",
+        "sentence": "A container whose measured weight deviates from its declared weight by more than 5 % is subject to the re-weigh fee, and the fee is recorded against that container on the shipment."
+      },
+      "review": { "state": "approved", "reviewedBy": "user-carla", "reviewedAt": "2026-12-13T10:05:00.000Z" },
+      "from": "ont:Container",
+      "to": "ont:ReweighFee"
+    },
+    {
+      "iri": "hf:ReweighFeePolicyRule",
+      "kind": "rule",
+      "label": "Re-weigh fee rule (Hanse policy 2.0)",
+      "description": "Hanse's statement of the re-weigh fee, drafted from version 2.0 of its policy and completed by the operations lead. Refines ont:ReweighFeeRule, which workflows keep citing.",
+      "layer": "extension",
+      "provenance": {
+        "document": "reweigh-fee-policy-v2.md#3.1",
+        "sentence": "Hanse Freight charges a re-weigh fee of EUR 180 per container when the measured weight deviates from the declared weight by more than 5 %."
+      },
+      "review": {
+        "state": "approved",
+        "reviewedBy": "user-carla",
+        "reviewedAt": "2026-12-13T10:05:00.000Z",
+        "edited": true
+      },
+      "statement": "A re-weigh fee of EUR 180 is charged per container when the measured weight deviates from the declared weight by more than 5 %, once per container per shipment.",
+      "appliesTo": ["ont:ReweighFee"],
+      "parameters": {
+        "thresholdPct": 5,
+        "feeAmountMinor": 18000,
+        "feeCurrency": "EUR",
+        "feeChargeType": "REWEIGH_FEE",
+        "oncePer": ["ont:Container", "ont:Shipment"]
+      }
+    }
+  ],
+  "glossary": [
+    {
+      "term": "Gross weight",
+      "definition": "Weight of cargo, packaging and container together, in kilograms."
+    },
+    { "term": "Tare weight", "definition": "Weight of the empty container." },
+    {
+      "term": "Verified gross mass (VGM)",
+      "definition": "Shipper's verified declaration of the gross weight of a packed container."
+    },
+    { "term": "Weighbridge", "definition": "Calibrated scale for weighing a loaded container." },
+    { "term": "Re-weigh", "definition": "Weighing of a container to verify its declared weight." },
+    {
+      "term": "Tolerance",
+      "definition": "Accepted deviation of a container's weight from its declared weight, in percent."
+    }
+  ],
+  "toolMappings": [
+    { "tool": "tms___getShipment", "entities": ["ont:Shipment", "ont:Container"] },
+    { "tool": "tms___listContainerEvents", "entities": ["ont:Container", "ont:WeighbridgeReading"] },
+    { "tool": "tms___createException", "entities": ["ont:ExceptionRecord", "ont:WeightDiscrepancy"] },
+    { "tool": "tms___correctWeight", "entities": ["ont:Container"] },
+    { "tool": "tms___postCharge", "entities": ["ont:ReweighFee", "ont:Container"] }
+  ]
+}

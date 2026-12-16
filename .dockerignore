@@ -1,14 +1,20 @@
+# Build context of both images is the repository root (infra/lib/build-stack.ts runs `docker build ... .`).
+# The Dockerfiles copy every workspace's package.json because `npm ci` checks them against the lockfile, so
+# whole workspace folders must never be excluded here: only generated output, local state and secrets.
 **/node_modules
 **/dist
-**/cdk.out
-.data
+**/coverage
+**/*.log
+**/*.tsbuildinfo
+infra/cdk.out
 .git
-.env
-*.log
-coverage
-docs
-.env.*
-!.env.example
-.local-aws
 .claude
-*.zip
+.vitest
+.aws
+.env
+.env.*
+**/*.pem
+**/*.key
+credentials*
+demo/evidence
+evals/results

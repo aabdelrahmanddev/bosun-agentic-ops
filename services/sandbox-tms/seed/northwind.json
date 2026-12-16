@@ -1,0 +1,329 @@
+{
+  "dataset": "northwind",
+  "company": "Northwind Logistics Inc.",
+  "consignees": [
+    {
+      "code": "PUGETO",
+      "name": "Puget Sound Outfitters",
+      "city": "Seattle",
+      "country": "US",
+      "contactEmail": "receiving@puget-outfitters.example",
+      "paymentTerms": "NET30",
+      "creditLimitMinor": 4000000,
+      "currency": "USD"
+    },
+    {
+      "code": "PRAIRG",
+      "name": "Prairie Grain Co-op",
+      "city": "Winnipeg",
+      "country": "CA",
+      "contactEmail": "shipping@prairie-grain.example",
+      "paymentTerms": "NET15",
+      "creditLimitMinor": 6000000,
+      "currency": "USD"
+    },
+    {
+      "code": "HARBLE",
+      "name": "Harbor Light Electronics",
+      "city": "Portland",
+      "country": "US",
+      "contactEmail": "inbound@harbor-light.example",
+      "paymentTerms": "NET45",
+      "creditLimitMinor": 8000000,
+      "currency": "USD"
+    }
+  ],
+  "carriers": [
+    {
+      "scac": "CSML",
+      "name": "Cascadia Marine Lines"
+    },
+    {
+      "scac": "TPCX",
+      "name": "Transpacific Express Carriers"
+    }
+  ],
+  "shipments": [
+    {
+      "reference": "NW-OCN-2201",
+      "status": "DELIVERED",
+      "consigneeCode": "PUGETO",
+      "carrierScac": "TPCX",
+      "originPort": "KRPUS",
+      "destinationPort": "USSEA",
+      "vessel": "TPX Hallasan",
+      "voyage": "0612E",
+      "eta": "2026-11-18",
+      "goodsDescription": "Tents and camping furniture, cartons, 2 x 40' HC",
+      "containers": [
+        {
+          "containerNo": "TPCU9850321",
+          "isoType": "45G1",
+          "declaredKg": 9600,
+          "correctedKg": null,
+          "sealNo": "NW6552039",
+          "events": [
+            {
+              "type": "GATE_IN",
+              "occurredAt": "2026-10-30T04:20:00Z",
+              "location": "KRPUS New Port Terminal, gate",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "WEIGHBRIDGE",
+              "occurredAt": "2026-10-30T04:37:00Z",
+              "location": "KRPUS New Port Terminal, weighbridge",
+              "measuredKg": 9690,
+              "note": "Verified gross mass, method 1"
+            },
+            {
+              "type": "LOADED",
+              "occurredAt": "2026-11-01T06:20:00Z",
+              "location": "KRPUS New Port Terminal, quay",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "DISCHARGED",
+              "occurredAt": "2026-11-15T11:20:00Z",
+              "location": "USSEA Terminal 18, quay",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "CUSTOMS_RELEASE",
+              "occurredAt": "2026-11-16T15:20:00Z",
+              "location": "USSEA Terminal 18, customs",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "GATE_OUT",
+              "occurredAt": "2026-11-17T18:20:00Z",
+              "location": "USSEA Terminal 18, gate",
+              "measuredKg": null,
+              "note": null
+            }
+          ]
+        },
+        {
+          "containerNo": "TPCU1547920",
+          "isoType": "45G1",
+          "declaredKg": 9850,
+          "correctedKg": null,
+          "sealNo": "NW6627446",
+          "events": [
+            {
+              "type": "GATE_IN",
+              "occurredAt": "2026-10-30T04:37:00Z",
+              "location": "KRPUS New Port Terminal, gate",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "WEIGHBRIDGE",
+              "occurredAt": "2026-10-30T05:06:00Z",
+              "location": "KRPUS New Port Terminal, weighbridge",
+              "measuredKg": 9810,
+              "note": "Verified gross mass, method 1"
+            },
+            {
+              "type": "LOADED",
+              "occurredAt": "2026-11-01T05:37:00Z",
+              "location": "KRPUS New Port Terminal, quay",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "DISCHARGED",
+              "occurredAt": "2026-11-15T08:37:00Z",
+              "location": "USSEA Terminal 18, quay",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "CUSTOMS_RELEASE",
+              "occurredAt": "2026-11-16T11:37:00Z",
+              "location": "USSEA Terminal 18, customs",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "GATE_OUT",
+              "occurredAt": "2026-11-17T14:37:00Z",
+              "location": "USSEA Terminal 18, gate",
+              "measuredKg": null,
+              "note": null
+            }
+          ]
+        }
+      ],
+      "charges": [
+        {
+          "chargeId": "chg_seed_0001",
+          "containerNo": "TPCU1547920",
+          "chargeType": "HANDLING",
+          "amountMinor": 8500,
+          "currency": "USD",
+          "status": "POSTED",
+          "postedAt": "2026-11-20T18:05:00Z",
+          "voidedAt": null,
+          "voidReason": null
+        }
+      ]
+    },
+    {
+      "reference": "NW-OCN-2202",
+      "status": "IN_TRANSIT",
+      "consigneeCode": "HARBLE",
+      "carrierScac": "TPCX",
+      "originPort": "JPYOK",
+      "destinationPort": "USPDX",
+      "vessel": "TPX Shiretoko",
+      "voyage": "0619E",
+      "eta": "2026-12-20",
+      "goodsDescription": "Printed circuit assemblies, palletised, 1 x 20' DV",
+      "containers": [
+        {
+          "containerNo": "TPCU8120144",
+          "isoType": "22G1",
+          "declaredKg": 8200,
+          "correctedKg": null,
+          "sealNo": "NW1450266",
+          "events": [
+            {
+              "type": "GATE_IN",
+              "occurredAt": "2026-12-05T01:10:00Z",
+              "location": "JPYOK Honmoku Pier, gate",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "WEIGHBRIDGE",
+              "occurredAt": "2026-12-05T01:27:00Z",
+              "location": "JPYOK Honmoku Pier, weighbridge",
+              "measuredKg": 8250,
+              "note": "Verified gross mass, method 1"
+            },
+            {
+              "type": "LOADED",
+              "occurredAt": "2026-12-07T03:10:00Z",
+              "location": "JPYOK Honmoku Pier, quay",
+              "measuredKg": null,
+              "note": null
+            }
+          ]
+        }
+      ],
+      "charges": []
+    },
+    {
+      "reference": "NW-OCN-2203",
+      "status": "GATED_IN",
+      "consigneeCode": "PRAIRG",
+      "carrierScac": "CSML",
+      "originPort": "CAVAN",
+      "destinationPort": "JPYOK",
+      "vessel": "Cascadia Rainier",
+      "voyage": "0277W",
+      "eta": "2026-12-29",
+      "goodsDescription": "Food-grade lentils in bulk liners, 3 x 20' DV",
+      "containers": [
+        {
+          "containerNo": "CSMU7451677",
+          "isoType": "22G1",
+          "declaredKg": 24300,
+          "correctedKg": null,
+          "sealNo": "NW4849903",
+          "events": [
+            {
+              "type": "GATE_IN",
+              "occurredAt": "2026-12-11T17:45:00Z",
+              "location": "CAVAN Deltaport, gate",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "WEIGHBRIDGE",
+              "occurredAt": "2026-12-11T18:00:00Z",
+              "location": "CAVAN Deltaport, weighbridge",
+              "measuredKg": 24420,
+              "note": "Verified gross mass, method 1"
+            }
+          ]
+        },
+        {
+          "containerNo": "CSMU5390192",
+          "isoType": "22G1",
+          "declaredKg": 24250,
+          "correctedKg": null,
+          "sealNo": "NW2194400",
+          "events": [
+            {
+              "type": "GATE_IN",
+              "occurredAt": "2026-12-11T18:02:00Z",
+              "location": "CAVAN Deltaport, gate",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "WEIGHBRIDGE",
+              "occurredAt": "2026-12-11T18:17:00Z",
+              "location": "CAVAN Deltaport, weighbridge",
+              "measuredKg": 24520,
+              "note": "Verified gross mass, method 1"
+            }
+          ]
+        },
+        {
+          "containerNo": "CSMU6634185",
+          "isoType": "22G1",
+          "declaredKg": 24400,
+          "correctedKg": null,
+          "sealNo": "NW6085374",
+          "events": [
+            {
+              "type": "GATE_IN",
+              "occurredAt": "2026-12-11T18:19:00Z",
+              "location": "CAVAN Deltaport, gate",
+              "measuredKg": null,
+              "note": null
+            },
+            {
+              "type": "WEIGHBRIDGE",
+              "occurredAt": "2026-12-11T18:39:00Z",
+              "location": "CAVAN Deltaport, weighbridge",
+              "measuredKg": 24350,
+              "note": "Verified gross mass, method 1"
+            }
+          ]
+        }
+      ],
+      "charges": []
+    },
+    {
+      "reference": "NW-OCN-2204",
+      "status": "BOOKED",
+      "consigneeCode": "PUGETO",
+      "carrierScac": "CSML",
+      "originPort": "USSEA",
+      "destinationPort": "KRPUS",
+      "vessel": "Cascadia Olympus",
+      "voyage": "0279W",
+      "eta": "2027-01-06",
+      "goodsDescription": "Returned display fixtures, 1 x 40' DV",
+      "containers": [
+        {
+          "containerNo": "CSMU3246376",
+          "isoType": "42G1",
+          "declaredKg": 7400,
+          "correctedKg": null,
+          "sealNo": "NW9628010",
+          "events": []
+        }
+      ],
+      "charges": []
+    }
+  ]
+}
