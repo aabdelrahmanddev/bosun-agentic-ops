@@ -52,6 +52,24 @@ function counted(count: number | undefined, one: string, many: string): string {
   return `${count.toLocaleString('en-GB')} ${count === 1 ? one : many}`;
 }
 
+/**
+ * How the platform reaches the system, in one fact: the access type decides whether a secret exists at all. An
+ * AWS role has none, so the card never says one is stored.
+ */
+function accessWords(connection: Connection): string {
+  switch (connection.auth) {
+    case 'aws_iam':
+      return AUTH_WORDS.aws_iam;
+    case 'oauth_client_credentials':
+      return connection.hasCredential
+        ? `${AUTH_WORDS.oauth_client_credentials}. It is never shown.`
+        : 'A service credential, not stored yet';
+    case 'oauth_consent':
+      return connection.hasCredential
+        ? `${AUTH_WORDS.oauth_consent}; the token is in the vault`
+        : 'Waiting for you to approve access at the provider';
+  }
+}
 function ConnectionCard({
   connection,
   onTest,
@@ -63,19 +81,19 @@ function ConnectionCard({
   onResume: (() => void) | undefined;
 }) {
   return (
-    <Card title={connection.displayName} aside={<StatusStamp status={connection.status} />}>
+    <Card
+      title={connection.displayName}
+      aside={<StatusStamp status={connection.status} />}
+      actions={onTest === undefined ? undefined : <Button onClick={onTest}>Test with a read</Button>}
+    >
       <dl className="facts">
         <div>
           <dt>What flows</dt>
           <dd>{TYPE_FLOWS[connection.type]}</dd>
         </div>
         <div>
-          <dt>Credential stored</dt>
-          <dd>{connection.hasCredential ? 'Yes, in the vault. It is never shown.' : 'No'}</dd>
-        </div>
-        <div>
           <dt>Access</dt>
-          <dd>{AUTH_WORDS[connection.auth]}</dd>
+          <dd>{accessWords(connection)}</dd>
         </div>
         {connection.type === 'tool_target' ? (
           <div>
@@ -92,7 +110,13 @@ function ConnectionCard({
             </dd>
           </div>
         )}
-        {connection.type === 'tool_target' && connection.lastSyncAt === undefined ? null : (
+        {connection.type === 'tool_target' ? (
+          // A tool target is called through the gateway, not synced into the context graph.
+          <div>
+            <dt>Connected since</dt>
+            <dd>{formatDateTime(connection.createdAt)}</dd>
+          </div>
+        ) : (
           <div>
             <dt>Last sync</dt>
             <dd>
@@ -108,11 +132,6 @@ function ConnectionCard({
             Approve access
           </button>
         </p>
-      )}
-      {onTest === undefined ? null : (
-        <div>
-          <Button onClick={onTest}>Test with a read</Button>
-        </div>
       )}
     </Card>
   );

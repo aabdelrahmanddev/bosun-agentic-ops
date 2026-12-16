@@ -185,6 +185,11 @@ textarea {
   align-items: start;
 }
 
+/* Cards side by side that should end on one line: each stretches to the tallest in its row. */
+.split-even--stretch {
+  align-items: stretch;
+}
+
 @media (max-width: 960px) {
   .split,
   .split-even {

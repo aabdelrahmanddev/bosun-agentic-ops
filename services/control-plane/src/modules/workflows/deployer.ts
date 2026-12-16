@@ -31,18 +31,22 @@ function gate(message: string, details: JsonObject = {}): PlatformError {
 
 /**
  * Takes a workflow version live in an environment (SYSTEM_DESIGN.md section 6.2): checks the gates, deploys the
- * state machine version in the pool account, brings the environment's policy engine in line with the tenant's
- * selections for the tools the version binds, writes the environment's deployment record, and moves the
- * registry's pointer of the environment. Rollback moves the pointer back to the version that was live before; the
- * state machine versions stay as they are, so a rollback is immediate. Both write the deployment record in the
- * transaction that moves the pointer (see `deployment-record.ts` for why there).
+ * state machine version in the pool account, brings the environment's policy engine in line for the variant groups
+ * whose tools the version binds, writes the environment's deployment record, and moves the registry's pointer of
+ * the environment. Rollback moves the pointer back to the version that was live before; the state machine versions
+ * stay as they are, so a rollback is immediate. Both write the deployment record in the transaction that moves the
+ * pointer (see `deployment-record.ts` for why there).
  *
  * Policy variants (D-033): a version's durable limits are fixed when it is compiled, from the variants selected
- * then, while the engine's temporal limit is per environment. A prod promotion therefore requires the version to
- * have been compiled under the option now selected for every variant group whose tool it binds, and changes the
- * prod engine for those groups only. A prod rollback requires the target to have been compiled under the option
- * the prod engine enforces. Either way the engine never claims a limit the version going live was not compiled
- * with.
+ * then, while the engine's temporal limit is per environment.
+ * - Test follows the selection, which applies there at once. A test promotion has no variant gate: it leaves the
+ *   test engine on the option in force for every group the version binds, so a version compiled under another
+ *   option runs under the engine's limit with its own durable limit, and is listed as stale.
+ * - Prod takes a selection only with a version compiled under it. A prod promotion requires the version to have
+ *   been compiled under the option now selected for every group whose tool it binds, and installs exactly those
+ *   options, for those groups only. A prod rollback requires the target to have been compiled under the option the
+ *   prod engine enforces. Either way the prod engine never claims a limit the version going live was not compiled
+ *   with.
  */
 export class Deployer {
   readonly #deps: Deps;
@@ -91,15 +95,25 @@ export class Deployer {
       }
       throw error;
     }
-    // Exactly the options the bundle was compiled under, which the gate checked against the selection: the
-    // selection is not read again, so one committed while the state machine deployed cannot reach the engine. A
-    // group the bundle carries no option of (possible only in test, which has no gate) is left as it is.
-    await this.#policies.syncEnvironment(tenantId, to, auth.userId, signal, {
-      variants: this.#policies.pack
-        .boundGroups(bundle)
-        .flatMap((bound) => (bound.compiled === undefined ? [] : [bound.compiled])),
-      cause: { promotion: { promotionId, workflow: name, version, bundleHash: bundle.bundleHash } },
-    });
+    const bound = this.#policies.pack.boundGroups(bundle);
+    const cause = { promotion: { promotionId, workflow: name, version, bundleHash: bundle.bundleHash } };
+    if (to === 'test') {
+      // Test stays on the option in force, not the one the bundle was compiled under where that differs: a
+      // selection applies to test at once, also one committed while this promotion is in flight, which is why
+      // `applySelection` reads the selection again after writing.
+      await this.#policies.applySelection(tenantId, to, auth.userId, signal, {
+        groups: bound.map((group) => group.groupId),
+        cause,
+      });
+    } else {
+      // Exactly the options the bundle was compiled under, which the gate checked against the selection (it refused
+      // a bundle that carries no option of a group it binds): the selection is not read again, so one committed
+      // while the state machine deployed cannot reach the prod engine.
+      await this.#policies.syncEnvironment(tenantId, to, auth.userId, signal, {
+        variants: bound.flatMap((group) => (group.compiled === undefined ? [] : [group.compiled])),
+        cause,
+      });
+    }
     return this.#deps.db.tenant(tenantId, async (sql) => {
       await lockEnvironment(sql, to);
       const workflow = await findWorkflow(sql, name, true);

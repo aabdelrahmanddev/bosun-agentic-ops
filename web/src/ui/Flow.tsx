@@ -117,6 +117,8 @@ export function Flow({ label, steps, selected, onSelect }: FlowProps) {
               <button
                 type="button"
                 className="flow__step"
+                // A stable hook for scripts (the screenshot tool opens a step's drawer with it).
+                data-step={step.id}
                 aria-pressed={step.id === selected}
                 data-kind={step.kind}
                 data-issue={step.issue}

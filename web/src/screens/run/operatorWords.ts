@@ -14,14 +14,19 @@ export const REQUEST_STAMP: Record<OperatorRequestState, { kind: StampKind; word
   superseded: { kind: 'neutral', word: 'Replaced' },
 };
 
-/** Why a run is parked: a short label for lists and the full sentence for the decision screen. */
-export const PARK_WORDS: Record<ParkReason, { short: string; why: string }> = {
+/**
+ * Why a run is parked: a short label for the title, plain words for a list, and the full sentence for the
+ * decision screen.
+ */
+export const PARK_WORDS: Record<ParkReason, { short: string; plain: string; why: string }> = {
   outcome_unknown: {
     short: 'Outcome unknown',
+    plain: 'The system did not answer, so nobody knows whether the change was made',
     why: 'The call was sent, but no answer came back, and the platform could not establish afterwards whether the change was made. It never repeats a write blind, so the run waits for a person who can check the system.',
   },
   denied: {
     short: 'Blocked by policy',
+    plain: 'A policy blocked the call, and the step asks a person what to do',
     why: 'Policy refused the call, and this step is set to ask an operator rather than fail the run.',
   },
 };
@@ -77,8 +82,11 @@ export const LEDGER_WORDS: Record<LedgerState, string> = {
   FAILED_DEFINITE: 'Failed: the system refused the change, so nothing was made.',
 };
 
-/** "Correct weight · correct-weight, BXFU8775537": the call a request is about. */
+/**
+ * "Correct weight · BXFU8775537": the call a request is about, by the tool and the item. The step is named only
+ * when there is no tool, since a step is usually named after its tool.
+ */
 export function requestCall(request: OperatorRequest): string {
-  const where = request.itemKey === undefined ? request.stepId : `${request.stepId}, ${request.itemKey}`;
-  return request.tool === undefined ? where : `${toolLabel(request.tool)} · ${where}`;
+  const what = request.tool === undefined ? `Step ${request.stepId}` : toolLabel(request.tool);
+  return request.itemKey === undefined ? what : `${what} · ${request.itemKey}`;
 }

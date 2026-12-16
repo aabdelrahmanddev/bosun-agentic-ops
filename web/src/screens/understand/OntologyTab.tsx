@@ -158,7 +158,7 @@ function ElementDetail({ element, labelOf, onSelect }: ElementDetailProps) {
   return (
     <Card title={element.label} aside={<ReviewStamp element={element} />}>
       <p className="caption">
-        {KIND_WORD[element.kind]} · {element.iri}
+        {KIND_WORD[element.kind]} · <span className="onto__iri">{element.iri}</span>
       </p>
       {edit === undefined ? (
         <>

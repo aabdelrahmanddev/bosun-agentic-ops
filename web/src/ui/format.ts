@@ -12,13 +12,16 @@ export function formatMoney(value: MoneyValue): string {
   );
 }
 
-/** Platform cost in millionths of a US dollar. Small costs keep four decimals so they do not read as zero. */
-export function formatCost(microUsd: number | undefined): string {
+/**
+ * Platform cost in millionths of a US dollar. Small costs keep four decimals so they do not read as zero. A
+ * column of costs passes `fixedDigits`, so every row of it has the same precision.
+ */
+export function formatCost(microUsd: number | undefined, fixedDigits?: number): string {
   if (microUsd === undefined) {
     return NOT_MEASURED;
   }
   const usd = microUsd / 1_000_000;
-  const digits = usd !== 0 && usd < 1 ? 4 : 2;
+  const digits = fixedDigits ?? (usd !== 0 && usd < 1 ? 4 : 2);
   return new Intl.NumberFormat(LOCALE, {
     style: 'currency',
     currency: 'USD',
@@ -87,6 +90,14 @@ export function toolLabel(mcpName: string): string {
   return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
 }
 
+/**
+ * The tail of a run id: its random part, enough to tell runs of one workflow apart in a list. The full id is
+ * on the run's own page.
+ */
+export function shortRunId(runId: string): string {
+  return runId.slice(-6).toLowerCase();
+}
+
 /** The first twelve characters of a hash, enough to compare two by eye. The full value is in the title. */
 export function shortHash(hash: string): string {
   return hash.slice(0, 12);
@@ -95,4 +106,17 @@ export function shortHash(hash: string): string {
 /** `ops-approver` reads "ops approver". */
 export function roleLabel(role: string): string {
   return role.replaceAll('-', ' ');
+}
+
+/** `containerNo` reads "Container no": the name of an argument, in words. */
+export function fieldLabel(name: string): string {
+  const words = name.replaceAll(/(?<=[a-z0-9])(?=[A-Z])/g, ' ').toLowerCase();
+  return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
+}
+
+const AND_LIST = new Intl.ListFormat(LOCALE, { style: 'long', type: 'conjunction' });
+
+/** `['a', 'b', 'c']` reads "a, b and c". */
+export function listWords(items: readonly string[]): string {
+  return AND_LIST.format(items);
 }

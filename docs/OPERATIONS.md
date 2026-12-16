@@ -3,7 +3,7 @@
 How to deploy, roll back, watch and tear down a Bosun stage, and what it costs. Everything here runs from the
 repository root. Commands that touch AWS need credentials for the stage's account (`docs/ENVIRONMENT.md`).
 
-Last updated: 2026-12-13. Nothing in this document has been run against AWS yet (`docs/BLOCKED.md`, B-01).
+Last updated: 2026-12-14. Nothing in this document has been run against AWS yet (`docs/BLOCKED.md`, B-01).
 
 ## Stages
 
@@ -35,7 +35,9 @@ make deploy STAGE=dev
 ```
 
 `make doctor` checks the toolchain, the identity, one read per required service, and access to each pinned model
-with one real, minimal invocation. Fix every `FAIL` before deploying.
+with one real, minimal invocation, and prints the results. Fix every `FAIL` before deploying. It writes no file:
+`npx tsx scripts/doctor.ts --stage dev --markdown` prints the same table in Markdown, to paste into
+`docs/ENVIRONMENT.md`.
 
 `make deploy` needs `BOSUN_OWNER_EMAIL` (alarm and budget address). Optional: `BOSUN_ACCOUNT_CELL`,
 `BOSUN_ACCOUNT_POOL`, `BOSUN_ACCOUNT_SANDBOX` and matching `BOSUN_PROFILE_*` for a multi-account stage,
@@ -46,12 +48,24 @@ bootstrap. Each account needs `npx cdk bootstrap aws://<account>/us-east-1` once
 Every step is idempotent. A deploy that stopped can be run again, or continued from a step:
 
 ```bash
-npx tsx scripts/deploy.ts --stage dev --from tenants
+make deploy STAGE=dev FROM=tenants
 ```
+
+`FROM` is passed to the script as `--from`, so this is the same as
+`npx tsx scripts/deploy.ts --stage dev --from tenants`. Do not write `make deploy --from tenants`: `make` takes
+`--from` as an option of its own, refuses it and runs nothing.
 
 Steps: `guardrails`, `build`, `images`, `cell`, `web`, `pool`, `sandbox`, `tenants`, `migrations`. Images are tagged
 with the hash of their source and built once per hash. The control plane applies its own registry migrations
 at start-up under an advisory lock; the sandbox migrations and seed run through the Data API.
+
+The load balancer sends traffic only to a control-plane task that has migrated the registry and started its
+workers (`/readyz`), as long as one such task exists. When none is ready, as on a first deployment whose migration
+keeps failing, it sends requests to the unready task anyway once that task has failed its health checks (it fails
+open). On a first deployment nothing outside the VPC reaches the load balancer yet: CloudFront, the only way in,
+comes with the Web stack, which is deployed after the Cell stack. ECS replaces the unhealthy task; after three
+replacements the deployment circuit breaker marks the deployment failed and starts no more tasks, since a first
+deployment has no earlier one to roll back to (D-039).
 
 After a deploy, seed the demo data:
 
@@ -63,8 +77,8 @@ make seed STAGE=dev
 
 | What | How | Notes |
 |---|---|---|
-| Control plane image | Automatic: the ECS deployment circuit breaker rolls back a deployment whose tasks fail `/health`. By hand: check out the previous commit and run `make deploy --from images` | Images are content-addressed, so the previous digest is rebuilt only if it was deleted |
-| Registry schema | Forward only. A bad migration is fixed by a new migration | Never edit an applied migration file |
+| Control plane image | Automatic: the ECS deployment circuit breaker rolls back a deployment whose new tasks never pass the load balancer's `/readyz` check (ready once the registry is migrated and the workers run) or fail the container's `/health`. By hand: check out the previous commit and run `make deploy STAGE=<stage> FROM=images` | Images are content-addressed, so the previous digest is rebuilt only if it was deleted |
+| Registry schema | Not rolled back: migrations are forward-only and expand-then-contract (`docs/CONTRIBUTING.md`, rule 14), so roll back the image and leave the schema. A migration that never succeeds keeps the new task's `/readyz` at 503, so the circuit breaker restores the previous tasks and `make deploy` fails; on a first deployment, which has no previous tasks, it stops starting new ones (D-039). Correct that migration file itself, or replace it with another file under the same four-digit number, and deploy again. A new migration after it would never run: the runner applies the files in order and stops at the first failure. Editing the failed file is safe because it was never recorded: each file runs in one transaction with its `schema_migrations` row, keyed by that number, so a failure leaves no row and no checksum (`services/control-plane/src/db/migrate.ts`) | Never edit a migration a stage has applied: its recorded checksum is compared at every start, and a changed file keeps every new task of that stage from getting ready. A file that failed on one stage may have been applied on another, so check every stage before correcting it. Once a `-- contract:` migration has run, images older than the release it names can no longer be rolled back to |
 | Workflow version | In the app (Describe) or `POST /api/workflows/:name/rollback` with the environment: the version that was live before the current one becomes live again | Running executions finish on the version they started with |
 | A policy that blocks wrongly | Govern: select the previous variant, or switch the tenant environment to log-only | Log-only records decisions without enforcing: use it minutes, not days |
 | Infrastructure | `git revert` the change, then `make deploy` | CloudFormation rolls a failed stack update back by itself |
@@ -95,7 +109,7 @@ after the first deploy). Budget alerts are also sent straight to that address.
 | Alarm | Means | First steps |
 |---|---|---|
 | `bosun-<stage>-monthly` budget at 60 % / 85 % actual, 100 % forecast | Spend is on course to pass $100 this month | At 85 %: `make destroy` for any stage not in use. Check Cost Explorer by the `project=workflow-os` tag |
-| `cell-api-5xx-rate` | More than 1 % of API requests fail | Logs `/bosun/<stage>/control-plane`, filter `level = "error"`; check `/readyz` and the registry |
+| `cell-api-5xx-rate` | More than 1 % of API requests fail | Logs `/bosun/<stage>/control-plane`, filter `level = "error"`; check the registry's connections and capacity (`/readyz` only says a task finished starting, so it stays 200 during a registry outage, on purpose) |
 | `cell-api-p99-latency` | p99 above 2 s | Registry capacity widget; a paused registry wakes in 15–30 s in `dev` |
 | `cell-tasks-unhealthy`, `cell-tasks-none-healthy` | The control plane is failing health checks or down | ECS service events; the last deployment; roll back the image |
 | `cell-run-event-queue-age` | The projector is behind: run views are stale | Control-plane logs for projector errors; the runs themselves are not affected |
@@ -106,7 +120,7 @@ after the first deploy). Budget alerts are also sent straight to that address.
 | `pool-executor-errors-<env>` | A workflow step handler failed | Logs `/bosun/<stage>/executor` by `runId`; the execution's history in Step Functions |
 | `pool-ledger-throttles-<env>` | Ledger requests are throttled: writes through the gateway are denied (fail closed) | DynamoDB is on demand; a sudden burst is the likely cause. Find the run that loops |
 | `pool-interceptor-error-rate-<tenant>-<env>` | More than 1 % of interceptor invocations fail: that tenant's tool calls are denied | Logs `/bosun/<stage>/interceptor` by `runId`; a signature or key error points at a key rotation or a bad deploy |
-| `pool-call-recording-failures` | More than ten tool calls in 15 minutes were let through without being recorded (D-035): replays of custom rules use fewer of the tenants' own calls | Logs `/bosun/<stage>/interceptor`, field `metric` = `CallRecordingFailed`, by `reason` (`error`, `timeout`, `no_time`); the data bucket's S3 metrics. Calls are not affected |
+| `pool-call-recording-failures` | More than ten call or answer records in 15 minutes were not written (D-035). One tool call writes up to three (the call from each interceptor, and the answer), so four slow calls can fire it. Replays of custom rules use fewer of the tenants' own calls | Logs `/bosun/<stage>/interceptor`, field `metric` = `CallRecordingFailed`, by `reason` (`error`, `timeout`, `no_time`); the data bucket's S3 metrics. Calls are not affected |
 
 A write whose outcome the ledger cannot establish is not an alarm: the run parks and opens an operator request
 (Run → "Parked for an operator", or "Review and decide" on the run's log). An owner or operator checks the target

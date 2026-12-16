@@ -6,9 +6,18 @@
 .graph__frame {
   position: relative;
   height: var(--graph-height);
+  min-height: calc(var(--s-8) * 2.5);
   border: var(--hair) solid var(--line);
   border-radius: var(--r-2);
   background: var(--surface);
+}
+
+.graph__frame--row {
+  height: calc(var(--s-8) * 2.5);
+}
+
+.graph__frame--ring {
+  height: calc(var(--graph-height) * 0.75);
 }
 
 .graph__edges {

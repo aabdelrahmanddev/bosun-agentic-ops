@@ -22,7 +22,14 @@ One shape, three uses. If a screen needs a second navigation device, the screen 
 
 1. **One primary action per screen.** It is the only filled button. Everything else is a quiet button or a link.
 2. **Show the thing, then the detail.** A policy decision is a card that says *Allowed* or *Blocked* and the rule in
-   one sentence. The exact policy is one click away, in a drawer. JSON is always available and never the default.
+   one sentence, which names its scope ("Per run, without approval: …"). When what happened at the system is not
+   known, the card says *Outcome unknown* first: in place of *Allowed*, or beside *Blocked* when the gateway
+   refused an attempt of an open write (D-036). It says an earlier attempt may have landed only when the gateway
+   denied a resend or the log holds an earlier call under the same key that may have. Otherwise an attempt
+   refused with the policy session says it was not sent, and that any later attempt carries the same key, so the
+   write is made at most once. It promises no later attempt: on the step's last attempt, or once the run has
+   renewed its policy session five times, the write waits for an operator instead. The exact policy is one click
+   away, in a drawer. JSON is always available and never the default.
 3. **Plain words.** "Blocked: re-weigh fees for one run may not exceed €500." Not "DENY policy fee-cumulative-500".
 4. **Nothing decorative.** No charts that do not answer a question, no icons without a label, no badge counts
    except the approvals inbox.
@@ -119,7 +126,7 @@ The stamp's title, and the line next to it in drawers, says what the label claim
 
 | Waypoint | Screen | Primary action | Shows |
 |---|---|---|---|
-| Connect | Connections | Connect a system | Each system as a card: name, what flows, "credential stored: yes", last sync. Never a secret field |
+| Connect | Connections | Connect a system | Each system as a card: name and status, what flows, access (an AWS role has no secret to store; a service credential or consent token is held in the vault and never shown), tools listed or documents and tables indexed, connected since (a tool target) or last sync (a source). Never a secret field |
 | Understand | Ontology | Approve (on the open element) | The neighbourhood of one element as a small graph; core elements locked; each rule with its source sentence. A second tab asks the context graph a question as a chosen persona |
 | Describe | Workflow | Describe the task (one text box), then Promote to test | The generated workflow drawn on a line; click a step to edit it in a drawer; JSON on demand; compile result |
 | Govern | Policies | Select a variant, or Write a rule | Policies as cards with their assurance label and plain rule; the policy engine's mode per environment; each variant's report (verification status, replay over recorded or labelled synthetic sessions); the custom-rule path in four visible steps, confirmed on both readings, then log-only before enforce |

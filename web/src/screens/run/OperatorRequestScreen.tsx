@@ -21,7 +21,7 @@ import {
   PARK_WORDS,
   REQUEST_STAMP,
 } from './operatorWords.ts';
-import { STATUS_STAMP } from './RunLogScreen.tsx';
+import { runStamp } from './RunLogScreen.tsx';
 // The same two columns as the approval screen: the case on the left, the decision on the right.
 import '../approvals/Approvals.css';
 
@@ -131,7 +131,8 @@ export function OperatorDecision({ detail, replacement }: OperatorDecisionProps)
   const { request, decision, runStatus, canDecide, cannotDecideReason } = detail;
   const personName = usePersonName([decision?.decidedBy]);
   const runLog = `/run/${request.runId}`;
-  const status = STATUS_STAMP[runStatus];
+  // An open request is what the parked run waits for.
+  const status = runStamp(runStatus, request.state === 'open' ? 'operator' : undefined);
 
   return (
     <div className="approval">

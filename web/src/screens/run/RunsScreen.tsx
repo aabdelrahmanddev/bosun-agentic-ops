@@ -1,19 +1,20 @@
-import { type AnyRouteResponse, JsonObjectSchema } from '@bosun/contracts';
+import { type AnyRouteResponse, JsonObjectSchema, type ParkReason } from '@bosun/contracts';
 import { type FormEvent, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { type QueryState, useMutation, useRoute } from '../../api/hooks.ts';
 import { usePersonName } from '../../app/people.ts';
+import { useHandlesOperatorRequests } from '../../app/roles.ts';
 import { useServices } from '../../app/services.ts';
 import { Button } from '../../ui/Button.tsx';
 import { Drawer } from '../../ui/Drawer.tsx';
 import { Select, TextArea } from '../../ui/Field.tsx';
-import { formatCost, formatDateTime } from '../../ui/format.ts';
+import { formatCost, formatDateTime, shortRunId } from '../../ui/format.ts';
 import { Page } from '../../ui/Page.tsx';
 import { Stamp } from '../../ui/Stamp.tsx';
 import { Async, EmptyState, ErrorNote, Skeleton } from '../../ui/States.tsx';
 import { Table } from '../../ui/Table.tsx';
 import { OperatorRequests } from './OperatorRequests.tsx';
-import { STATUS_STAMP } from './RunLogScreen.tsx';
+import { runStamp } from './RunLogScreen.tsx';
 
 /** Runs started by a trigger appear by themselves: the list is asked for again this often. */
 const LIST_REFRESH_MS = 5000;
@@ -119,6 +120,25 @@ function StartDrawer({ workflows, onClose }: { workflows: Workflows; onClose: ()
   );
 }
 
+/**
+ * What a parked run waits for, from the open requests the screen already knows: an approval (the same call as
+ * the inbox badge) or an operator request (the list above the table, for the people who answer them).
+ */
+function useParkedFor(): (runId: string) => ParkReason | undefined {
+  const handles = useHandlesOperatorRequests();
+  const approvals = useRoute('listApprovals', { query: { state: 'pending' } });
+  const operator = useRoute('listOperatorRequests', handles === true ? {} : null);
+  return (runId) => {
+    if (operator.data?.requests.some((request) => request.runId === runId && request.state === 'open')) {
+      return 'operator';
+    }
+    if (approvals.data?.approvals.some((approval) => approval.runId === runId)) {
+      return 'approval';
+    }
+    return undefined;
+  };
+}
+
 export function RunsScreen() {
   const { environment } = useServices();
   const [starting, setStarting] = useState(false);
@@ -128,6 +148,7 @@ export function RunsScreen() {
   const runnable = (workflows.data?.workflows ?? []).filter(
     (workflow) => workflow.live[environment] !== undefined,
   );
+  const parkedFor = useParkedFor();
 
   return (
     <Page
@@ -151,43 +172,53 @@ export function RunsScreen() {
 
       <OperatorRequests />
 
-      <Async query={runs} what="The runs" skeleton={<Skeleton lines={5} />}>
-        {(data) =>
-          data.runs.length === 0 ? (
-            runnable.length === 0 ? null : (
-              <EmptyState title="No run yet">
-                Start one with sample data, or let the workflow's trigger start it. The run opens as a live
-                log.
-              </EmptyState>
+      <section className="section" aria-labelledby="runs-title">
+        <h2 className="section-title" id="runs-title">
+          Runs
+        </h2>
+        <Async query={runs} what="The runs" skeleton={<Skeleton lines={5} />}>
+          {(data) =>
+            data.runs.length === 0 ? (
+              runnable.length === 0 ? null : (
+                <EmptyState title="No run yet">
+                  Start one with sample data, or let the workflow's trigger start it. The run opens as a live
+                  log.
+                </EmptyState>
+              )
+            ) : (
+              <Table
+                caption="Runs, newest first"
+                rows={data.runs}
+                rowKey={(run) => run.runId}
+                columns={[
+                  {
+                    header: 'Run',
+                    cell: (run) => (
+                      <Link
+                        to={`/run/${run.runId}`}
+                        aria-label={`${run.workflow}, run ${shortRunId(run.runId)}`}
+                      >
+                        <strong>{run.workflow}</strong>{' '}
+                        <span className="soft mono">· {shortRunId(run.runId)}</span>
+                      </Link>
+                    ),
+                  },
+                  {
+                    header: 'Status',
+                    cell: (run) => {
+                      const stamp = runStamp(run.status, parkedFor(run.runId));
+                      return <Stamp kind={stamp.kind} label={stamp.word} />;
+                    },
+                  },
+                  { header: 'Started', cell: (run) => formatDateTime(run.startedAt) },
+                  { header: 'Started by', cell: (run) => personName(run.initiator) },
+                  { header: 'Cost', cell: (run) => formatCost(run.costMicroUsd), numeric: true },
+                ]}
+              />
             )
-          ) : (
-            <Table
-              caption="Runs, newest first"
-              rows={data.runs}
-              rowKey={(run) => run.runId}
-              columns={[
-                {
-                  header: 'Run',
-                  cell: (run) => (
-                    <Link to={`/run/${run.runId}`}>
-                      <strong>{run.workflow}</strong>
-                    </Link>
-                  ),
-                },
-                {
-                  header: 'Status',
-                  cell: (run) => (
-                    <Stamp kind={STATUS_STAMP[run.status].kind} label={STATUS_STAMP[run.status].word} />
-                  ),
-                },
-                { header: 'Started', cell: (run) => formatDateTime(run.startedAt) },
-                { header: 'Started by', cell: (run) => personName(run.initiator) },
-                { header: 'Cost', cell: (run) => formatCost(run.costMicroUsd), numeric: true },
-              ]}
-            />
-          )
-        }
-      </Async>
+          }
+        </Async>
+      </section>
 
       {starting ? <StartDrawer workflows={runnable} onClose={() => setStarting(false)} /> : null}
     </Page>

@@ -3,6 +3,7 @@ import {
   type Environment,
   JsonValueSchema,
   type RunEvent,
+  type RunEventOf,
   RunEventSchema,
   type RunId,
   type RunStatus,
@@ -24,6 +25,11 @@ import { type Clock, isoNow } from './ports.ts';
  * The fold depends only on the set of events, not on the order or the number of times they were delivered:
  * events are ordered by sequence number and one is kept per number before anything is derived. A projector
  * can therefore re-fold whenever a batch arrives, and a redelivered or late event changes nothing it should not.
+ *
+ * A task that Step Functions runs again can also put an event again under a new number (D-038). The fold
+ * takes such a copy as it comes: a step that completed stays completed, an attempt that ended takes no wait or
+ * denial any more, the failure of an attempt that a later one replaced ends nothing, and a wait that is already
+ * open opens nothing more.
  */
 
 // --- Building ---------------------------------------------------------------------------------------
@@ -112,10 +118,19 @@ type MutableStep = { -readonly [Key in keyof StepRecord]: StepRecord[Key] };
 
 function foldSteps(runId: RunId, events: readonly RunEvent[]): readonly StepRecord[] {
   const steps = new Map<string, MutableStep>();
+  // A step's record in the step store is written once, by its first completion, and every later task of the
+  // step answers from it without running again. An event of an attempt after that is a late copy, or one of
+  // an attempt that started before the record was written: it changes nothing.
+  const completed = new Set<string>();
+  // The attempt of each step's latest `step.started`. Step Functions starts the next attempt once it stops
+  // waiting for one, which can still be running and fail afterwards.
+  const latestAttempt = new Map<string, number>();
   for (const event of events) {
     if (isRunLevel(event)) continue;
     const key = stepKey(event);
     if (event.type === 'step.started') {
+      if (completed.has(key)) continue;
+      latestAttempt.set(key, event.attempt);
       const earlier = steps.get(key);
       steps.set(key, {
         runId,
@@ -132,19 +147,27 @@ function foldSteps(runId: RunId, events: readonly RunEvent[]): readonly StepReco
     // Without its `step.started` a step has no kind and no start; it appears once that event arrives.
     const step = steps.get(key);
     if (step === undefined) continue;
+    // Only a new attempt (`step.started`) opens an ended one again: a wait or a denial that arrives after the
+    // end is a late copy of one the attempt already went through.
+    const open = step.endedAt === undefined;
     switch (event.type) {
       case 'step.retried':
+        if (completed.has(key)) break;
         step.attempt = Math.max(step.attempt, event.attempt);
         step.status = 'running';
         break;
       case 'step.completed':
         step.attempt = Math.max(step.attempt, event.attempt);
+        if (completed.has(key)) break;
+        completed.add(key);
         step.status = event.port === 'denied' ? 'denied' : 'completed';
         if (event.port !== undefined) step.port = event.port;
         if (event.outputRef !== undefined) step.outputRef = event.outputRef;
         step.endedAt = event.time;
         break;
       case 'step.failed':
+        // The failure of an attempt that a later one replaced does not end the later one.
+        if (completed.has(key) || event.attempt < (latestAttempt.get(key) ?? 0)) break;
         step.attempt = Math.max(step.attempt, event.attempt);
         step.status = 'failed';
         step.endedAt = event.time;
@@ -154,17 +177,18 @@ function foldSteps(runId: RunId, events: readonly RunEvent[]): readonly StepReco
         break;
       case 'tool.called':
         // A refused call inside an agent step is an observation for the agent, not the step's outcome.
-        if (event.decision === 'denied' && step.kind === 'tool') step.status = 'denied';
+        if (open && event.decision === 'denied' && step.kind === 'tool') step.status = 'denied';
         break;
       case 'approval.requested':
-        step.status = 'waiting';
+        if (open) step.status = 'waiting';
         break;
       case 'approval.decided':
+        if (!open) break;
         step.status = event.verdict === 'approve' ? 'running' : 'denied';
         if (event.verdict === 'reject') step.endedAt = event.time;
         break;
       case 'approval.expired':
-        if (event.escalatedTo === undefined) {
+        if (open && event.escalatedTo === undefined) {
           step.status = 'failed';
           step.endedAt = event.time;
         }
@@ -180,6 +204,14 @@ function foldSteps(runId: RunId, events: readonly RunEvent[]): readonly StepReco
   return [...steps.values()].map((step) => StepRecordSchema.parse(step));
 }
 
+/**
+ * The name of a wait: its step and, inside a `foreach`, its element. The elements of a `Map` over reads or
+ * agents run at once, so several waits can be open together; `run.resumed` ends the one of its own name.
+ */
+function waitKey(event: RunEventOf<'run.parked'> | RunEventOf<'run.resumed'>): string {
+  return `${event.stepId ?? ''}\u0000${event.itemKey ?? ''}`;
+}
+
 function foldRun(events: readonly RunEvent[]): RunSummary | undefined {
   const started = events.find((event) => event.type === 'run.started');
   if (started === undefined || started.type !== 'run.started') return undefined;
@@ -189,6 +221,8 @@ function foldRun(events: readonly RunEvent[]): RunSummary | undefined {
   let finalCost: number | undefined;
   let modelCost = 0;
   let lastSeq = started.seq;
+  // The run is parked while any wait is open. A wait delivered twice is one wait, so a set, not a count.
+  const openWaits = new Set<string>();
   for (const event of events) {
     lastSeq = Math.max(lastSeq, event.seq);
     if (event.type === 'model.called') modelCost += event.costMicroUsd;
@@ -196,10 +230,12 @@ function foldRun(events: readonly RunEvent[]): RunSummary | undefined {
     if (FINAL_STATUSES.includes(status)) continue;
     switch (event.type) {
       case 'run.parked':
+        openWaits.add(waitKey(event));
         status = 'parked';
         break;
       case 'run.resumed':
-        status = 'running';
+        openWaits.delete(waitKey(event));
+        status = openWaits.size > 0 ? 'parked' : 'running';
         break;
       case 'run.completed':
         status = 'completed';

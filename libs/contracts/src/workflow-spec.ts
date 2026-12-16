@@ -76,7 +76,7 @@ export const StepIdempotencySchema = z.strictObject({
   /**
    * Business fields of the step input that identify the effect (`[reference, containerNo, chargeType]`).
    * With a key, the idempotency key is a hash of these fields, which also stops a second run of the same
-   * business event. Without one, the key is scoped to the run and step.
+   * business event. Without one, the key is scoped to the run, the step and, in a `foreach`, the item.
    */
   key: z.array(z.string().min(1)).min(1).optional(),
 });

@@ -1,4 +1,4 @@
-import type { PolicyRecord, RunStatus } from '@bosun/contracts';
+import type { ParkReason, PolicyRecord, RunStatus } from '@bosun/contracts';
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { useMutation, useRoute } from '../../api/hooks.ts';
@@ -15,18 +15,34 @@ import { Page } from '../../ui/Page.tsx';
 import { Stamp, type StampKind } from '../../ui/Stamp.tsx';
 import { EmptyState, ErrorNote, Skeleton } from '../../ui/States.tsx';
 import { PolicyDrawer } from '../govern/PolicyCard.tsx';
-import { buildLog } from './logModel.ts';
+import { buildLog, openWaits, waitingFor } from './logModel.ts';
 import { RunLog } from './RunLog.tsx';
 import './Run.css';
 
 export const STATUS_STAMP: Record<RunStatus, { kind: StampKind; word: string }> = {
   queued: { kind: 'neutral', word: 'Queued' },
   running: { kind: 'neutral', word: 'Running' },
-  parked: { kind: 'waiting', word: 'Waiting on a person' },
+  // What a parked run waits for is not in its status; `runStamp` names it when the caller knows.
+  parked: { kind: 'waiting', word: 'Waiting' },
   completed: { kind: 'allowed', word: 'Completed' },
   failed: { kind: 'blocked', word: 'Failed' },
   cancelled: { kind: 'blocked', word: 'Cancelled' },
 };
+
+/** What a parked run waits for, in words: an approver, an operator, or a service that is down. */
+const PARKED_FOR: Record<ParkReason, string> = {
+  approval: 'Waiting for approval',
+  operator: 'Waiting for an operator',
+  model_unavailable: 'Waiting for the model',
+  context_unavailable: 'Waiting for the context graph',
+};
+
+/** A run's status as a stamp, naming what a parked run waits for when that is known. */
+export function runStamp(status: RunStatus, parkedFor?: ParkReason): { kind: StampKind; word: string } {
+  return status === 'parked' && parkedFor !== undefined
+    ? { kind: 'waiting', word: PARKED_FOR[parkedFor] }
+    : STATUS_STAMP[status];
+}
 
 const FINAL: readonly RunStatus[] = ['completed', 'failed', 'cancelled'];
 
@@ -139,13 +155,12 @@ export function RunLogScreen() {
 
   const summary = run.data?.run;
   const status = summary?.status;
-  const stamp = status === undefined ? undefined : STATUS_STAMP[status];
   const waiting = items.findLast((item) => item.type === 'approval' && item.state === 'waiting');
-  // A run parked for an operator links to its open request, for the people who answer it.
-  const lastPark = live.events.findLast(
-    (event) => event.type === 'run.parked' || event.type === 'run.resumed',
-  );
-  const parkedForOperator = lastPark?.type === 'run.parked' && lastPark.reason === 'operator';
+  // Elements of a `foreach` can wait at the same time: the run waits until the last of their waits has ended.
+  const waits = useMemo(() => openWaits(live.events), [live.events]);
+  const stamp = status === undefined ? undefined : runStamp(status, waitingFor(waits));
+  // A run with a wait for an operator links to its open request, for the people who answer it.
+  const parkedForOperator = waits.some((wait) => wait.reason === 'operator');
   const handlesOperator = useHandlesOperatorRequests();
   const operatorRequests = useRoute(
     'listOperatorRequests',

@@ -1,9 +1,10 @@
-import type {
-  EnforcementMode,
-  Environment,
-  PolicyRecord,
-  PolicyVariant,
-  ReplaySource,
+import {
+  type EnforcementMode,
+  type Environment,
+  isPlatformError,
+  type PolicyRecord,
+  type PolicyVariant,
+  type ReplaySource,
 } from '@bosun/contracts';
 
 /**
@@ -99,4 +100,57 @@ export function nextActivation(policy: PolicyRecord): ActivationStep | undefined
     };
   }
   return undefined;
+}
+
+/** A variant by its title, as Govern shows it: "Fees up to €500 per run". An id the pack no longer offers stays as is. */
+export function variantTitle(variants: readonly PolicyVariant[], variantId: string): string {
+  return variants.find((variant) => variant.variantId === variantId)?.title ?? variantId;
+}
+
+/** The variants a refused promotion or rollback names (D-033), when the refusal is that gate. */
+export interface VariantMismatch {
+  tool: string;
+  compiledVariant: string | undefined;
+  /** What the version would have to match: the selection (a promotion) or what prod enforces (a rollback). */
+  required: { variantId: string | undefined; source: 'selected' | 'enforced' };
+}
+
+const text = (value: unknown) => (typeof value === 'string' && value.length > 0 ? value : undefined);
+
+/** Reads the details of a promotion or rollback refused because the version was compiled under another variant. */
+export function variantMismatch(error: unknown): VariantMismatch | undefined {
+  if (!isPlatformError(error, 'conflict')) {
+    return undefined;
+  }
+  const { details } = error;
+  if (details.gate !== true || details.reason !== 'variant_mismatch') {
+    return undefined;
+  }
+  const rollback = 'enforcedVariant' in details;
+  return {
+    tool: text(details.tool) ?? 'this tool',
+    compiledVariant: text(details.compiledVariant),
+    required: rollback
+      ? { variantId: text(details.enforcedVariant), source: 'enforced' }
+      : { variantId: text(details.selectedVariant), source: 'selected' },
+  };
+}
+
+/**
+ * The refusal in plain words, with the variants' titles: "This version was compiled under ‘Fees up to €250 per
+ * run’; the selection is now ‘Fees up to €500 per run’. Compile a new version first."
+ */
+export function variantMismatchWords(mismatch: VariantMismatch, variants: readonly PolicyVariant[]): string {
+  const name = (variantId: string | undefined) =>
+    variantId === undefined ? undefined : `‘${variantTitle(variants, variantId)}’`;
+  const compiled = name(mismatch.compiledVariant);
+  const required = name(mismatch.required.variantId);
+  const before =
+    compiled === undefined
+      ? 'This version was compiled before a limit could be chosen for this tool'
+      : `This version was compiled under ${compiled}`;
+  if (mismatch.required.source === 'enforced') {
+    return `${before}; prod enforces ${required ?? 'no limit from the pack'}. Roll back only to a version compiled under it, or promote a new one.`;
+  }
+  return `${before}; the selection is now ${required ?? 'none'}. Compile a new version first.`;
 }

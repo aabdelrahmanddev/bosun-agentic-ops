@@ -31,7 +31,7 @@ async function target(): Promise<{ environment?: DemoEnvironment; reason?: strin
 const { environment, reason } = await target();
 const RUN_TIMEOUT_MS = 60 * 60_000;
 
-describe('demo end to end: stages 4 to 8 on real models', () => {
+describe('demo end to end: stages 4 to 8 on real models (runs only with BOSUN_E2E=1 and a deployed, seeded stage)', () => {
   if (environment === undefined) {
     it.skip(`skipped, needs ${NEEDS} (${reason ?? 'unknown reason'})`, () => {});
     return;

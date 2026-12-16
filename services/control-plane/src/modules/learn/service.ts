@@ -72,7 +72,7 @@ const SYSTEM =
   'stands out. A person reviews each proposal; nothing you propose is applied by itself.';
 
 /** The trace as the model sees it: what happened, without payloads, which stay in the tenant's bucket. */
-function describe(events: readonly RunEvent[]): string {
+export function describeTrace(events: readonly RunEvent[]): string {
   return events
     .map((event) => {
       switch (event.type) {
@@ -88,8 +88,12 @@ function describe(events: readonly RunEvent[]): string {
           return `#${event.seq} ${event.stepId}: approval requested from ${event.requiredRole}`;
         case 'approval.decided':
           return `#${event.seq} ${event.stepId}: approval ${event.verdict}`;
-        case 'approval.expired':
-          return `#${event.seq} ${event.stepId}: approval expired`;
+        case 'approval.expired': {
+          // An escalating approval's first stage also ends this way, and the run then waits for the next
+          // role: a reviewer told only "expired" would take an escalation for a request nobody answered.
+          const request = event.escalatedTo === undefined ? 'ended' : `moved to ${event.escalatedTo}`;
+          return `#${event.seq} ${event.stepId}: approval not decided in time; the request ${request}`;
+        }
         case 'run.failed':
           return `#${event.seq} run failed: ${event.error.code}`;
         default:
@@ -141,7 +145,7 @@ export class LearnService {
         role: 'agent',
         purpose: 'propose-improvements',
         system: SYSTEM,
-        prompt: `Run ${runId}:\n${describe(events)}`,
+        prompt: `Run ${runId}:\n${describeTrace(events)}`,
         output: {
           name: 'propose_improvements',
           description: 'The proposed improvements.',

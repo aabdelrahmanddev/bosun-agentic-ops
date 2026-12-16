@@ -1,6 +1,12 @@
-import type { AnyRouteResponse, CompileIssue, WorkflowDraft, WorkflowVersion } from '@bosun/contracts';
+import {
+  type AnyRouteResponse,
+  type CompileIssue,
+  VersionNumberSchema,
+  type WorkflowDraft,
+  type WorkflowVersion,
+} from '@bosun/contracts';
 import { type FormEvent, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useMutation, useRoute } from '../../api/hooks.ts';
 import { useServices } from '../../app/services.ts';
 import { Button, buttonClass } from '../../ui/Button.tsx';
@@ -12,6 +18,7 @@ import { Page } from '../../ui/Page.tsx';
 import { Stamp } from '../../ui/Stamp.tsx';
 import { Async, EmptyState, ErrorNote, Skeleton } from '../../ui/States.tsx';
 import { useToast } from '../../ui/Toast.tsx';
+import { variantMismatch, variantMismatchWords } from '../govern/plain.ts';
 import { CompileResult } from './CompileResult.tsx';
 import { stepsOfIssue, toFlowSteps, withStep } from './flowModel.ts';
 import { StepDrawer, type StepEdit } from './StepDrawer.tsx';
@@ -81,17 +88,23 @@ function Editor({ start, onSaved }: { start: EditorStart; onSaved: OnSaved }) {
   const create = useMutation('createWorkflow', ['listWorkflows', 'getWorkflow']);
   const update = useMutation('updateWorkflowVersion', ['getWorkflowVersion']);
   const compile = useMutation('compileWorkflowVersion', ['getWorkflow', 'getWorkflowVersion', 'getBundle']);
+  // What is live decides which versions Govern lists as behind the selected limit (D-033).
   const promote = useMutation('promoteWorkflowVersion', [
     'listWorkflows',
     'getWorkflow',
     'getWorkflowVersion',
+    'listPolicyVariants',
   ]);
 
   const step = draft.spec.steps.find((candidate) => candidate.id === selected);
   const hasErrors = issues.some((issue) => issue.severity === 'error');
   const compiled = !dirty && version?.bundleHash !== undefined;
   const busy = create.pending || update.pending || compile.pending || promote.pending;
-  const failure = create.error ?? update.error ?? compile.error ?? promote.error;
+  const failure = create.error ?? update.error ?? compile.error;
+  // A prod promotion refused because the version was compiled under another limit (D-033) names the limits by
+  // id; the variants give their titles.
+  const mismatch = variantMismatch(promote.error);
+  const variants = useRoute('listPolicyVariants', mismatch === undefined ? null : {});
 
   const apply = (edit: StepEdit) => {
     const spec = withStep(draft.spec, edit.step);
@@ -216,6 +229,15 @@ function Editor({ start, onSaved }: { start: EditorStart; onSaved: OnSaved }) {
       {failure === undefined ? null : (
         <ErrorNote what="The workflow could not be saved or compiled." error={failure} />
       )}
+      {promote.error === undefined ? null : (
+        <ErrorNote
+          what="The version was not promoted."
+          error={promote.error}
+          message={
+            mismatch === undefined ? undefined : variantMismatchWords(mismatch, variants.data?.variants ?? [])
+          }
+        />
+      )}
       {hasErrors ? (
         <p className="note note--deny">
           This version does not compile. Nothing runs until the errors below are fixed.
@@ -289,12 +311,20 @@ interface SavedProps {
   onSaved: OnSaved;
 }
 
+/**
+ * The workflow at the version the address names (`?version=2`), else at its latest version. Another screen links
+ * to a version so that its actions are at hand, even once a newer draft exists: Govern links to the version live
+ * in test that the selected limit no longer holds back from prod.
+ */
 function Saved({ name, findings, onSaved }: SavedProps) {
+  const [search] = useSearchParams();
+  const asked = VersionNumberSchema.safeParse(Number(search.get('version') ?? undefined));
   const workflow = useRoute('getWorkflow', { params: { name } });
   const latest = workflow.data?.workflow.latestVersion;
+  const shown = asked.success ? asked.data : latest;
   const version = useRoute(
     'getWorkflowVersion',
-    latest === undefined ? null : { params: { name, version: latest } },
+    shown === undefined ? null : { params: { name, version: shown } },
   );
   if (workflow.status === 'error') {
     return (
@@ -304,15 +334,26 @@ function Saved({ name, findings, onSaved }: SavedProps) {
   return (
     <Async query={version} what="The workflow version" skeleton={<Skeleton block />}>
       {(data) => (
-        <Editor
-          key={data.version.ref}
-          start={{
-            draft: data.draft,
-            issues: findings?.ref === data.version.ref ? findings.issues : [],
-            version: data.version,
-          }}
-          onSaved={onSaved}
-        />
+        <div className="stack">
+          {latest === undefined || data.version.version === latest ? null : (
+            <p className="note">
+              This is version {data.version.version} of {name}; the latest is version {latest}.{' '}
+              {data.version.stage === 'draft'
+                ? ''
+                : `Saving a change here makes a new version from this one, not from version ${latest}. `}
+              <Link to={`/describe/${name}`}>Open the latest version</Link>
+            </p>
+          )}
+          <Editor
+            key={data.version.ref}
+            start={{
+              draft: data.draft,
+              issues: findings?.ref === data.version.ref ? findings.issues : [],
+              version: data.version,
+            }}
+            onSaved={onSaved}
+          />
+        </div>
       )}
     </Async>
   );

@@ -95,6 +95,14 @@ describe('StepTaskInputSchema', () => {
       taskToken: 'AQC-token',
     },
     operator: { ...stepBase, task: 'operator', reason: 'outcome_unknown', taskToken: 'AQC-token' },
+    wait_end: {
+      ...stepBase,
+      task: 'wait_end',
+      ended: {
+        by: 'approval',
+        result: { decision: 'approved', approvalId: APPROVAL_ID, decidedBy: 'user-carla' },
+      },
+    },
     compensate: { ...stepBase, task: 'compensate', error: { Error: 'Bosun.PolicyDenied', Cause: '{}' } },
     finish: { ...taskBase, task: 'finish', outcome: 'completed' },
   };
@@ -161,6 +169,37 @@ describe('StepTaskInputSchema', () => {
     expect(StepTaskInputSchema.safeParse({ ...tasks.finish, stepId: 'post-fees' }).success).toBe(false);
   });
 
+  it('parses the end of a wait in each of its three shapes, for an element of a foreach too', () => {
+    const ended = (value: object) => StepTaskInputSchema.safeParse({ ...tasks.wait_end, ended: value });
+    expect(ended({ by: 'operator', result: { decision: 'continue' } }).success).toBe(true);
+    expect(ended({ by: 'expiry', origin: 'gate' }).success).toBe(true);
+    expect(ended({ by: 'expiry', origin: 'policy_denial' }).success).toBe(true);
+    expect(
+      StepTaskInputSchema.parse({ ...tasks.wait_end, statePath: 'steps/post-fees/items/1', item }),
+    ).toMatchObject({ task: 'wait_end', item, ended: { by: 'approval' } });
+  });
+
+  it('refuses an end of a wait whose answer does not match the wait, or that carries more', () => {
+    const ended = (value: object) => StepTaskInputSchema.safeParse({ ...tasks.wait_end, ended: value });
+    const approved = tasks.wait_end.ended.result;
+    // Each wait's answer belongs to its own shape, and an expiry carries no answer.
+    expect(ended({ by: 'operator', result: approved }).success).toBe(false);
+    expect(ended({ by: 'approval', result: { decision: 'retry' } }).success).toBe(false);
+    expect(ended({ by: 'approval', result: { ...approved, decidedBy: undefined } }).success).toBe(false);
+    expect(ended({ by: 'approval' }).success).toBe(false);
+    expect(ended({ by: 'expiry', origin: 'gate', result: approved }).success).toBe(false);
+    expect(ended({ by: 'expiry' }).success).toBe(false);
+    expect(ended({ by: 'timeout', origin: 'gate' }).success).toBe(false);
+    expect(StepTaskInputSchema.safeParse({ ...tasks.wait_end, ended: undefined }).success).toBe(false);
+    // It waits for nobody and decides nothing: no task token, no tenant.
+    for (const extra of [{ taskToken: 'AQC-token' }, { tenantId: 'northwind' }, { lane: 'approved' }]) {
+      expect(
+        StepTaskInputSchema.safeParse({ ...tasks.wait_end, ...extra }).success,
+        JSON.stringify(extra),
+      ).toBe(false);
+    }
+  });
+
   it('bounds the key and the index of a foreach element', () => {
     expect(TaskItemSchema.safeParse(item).success).toBe(true);
     expect(TaskItemSchema.safeParse({ index: -1, key: 'a' }).success).toBe(false);
@@ -200,16 +239,23 @@ describe('task outputs', () => {
   });
 
   it('parses the decisions that resume a waiting run', () => {
-    expect(ApprovalTaskOutputSchema.parse({ decision: 'approved', approvalId: APPROVAL_ID }).decision).toBe(
-      'approved',
-    );
-    expect(ApprovalTaskOutputSchema.parse({ decision: 'rejected', approvalId: APPROVAL_ID }).decision).toBe(
-      'rejected',
-    );
-    expect(ApprovalTaskOutputSchema.safeParse({ decision: 'approve', approvalId: APPROVAL_ID }).success).toBe(
-      false,
-    );
-    expect(ApprovalTaskOutputSchema.safeParse({ decision: 'approved' }).success).toBe(false);
+    const decided = { approvalId: APPROVAL_ID, decidedBy: 'user-carla' };
+    expect(ApprovalTaskOutputSchema.parse({ ...decided, decision: 'approved' }).decision).toBe('approved');
+    expect(ApprovalTaskOutputSchema.parse({ ...decided, decision: 'rejected' })).toEqual({
+      ...decided,
+      decision: 'rejected',
+    });
+    expect(ApprovalTaskOutputSchema.safeParse({ ...decided, decision: 'approve' }).success).toBe(false);
+    expect(
+      ApprovalTaskOutputSchema.safeParse({ decision: 'approved', decidedBy: 'user-carla' }).success,
+    ).toBe(false);
+    // The run's timeline says who decided, so an answer without the decider is refused.
+    expect(
+      ApprovalTaskOutputSchema.safeParse({ decision: 'approved', approvalId: APPROVAL_ID }).success,
+    ).toBe(false);
+    expect(
+      ApprovalTaskOutputSchema.safeParse({ ...decided, decision: 'approved', decidedBy: '' }).success,
+    ).toBe(false);
     for (const decision of ['retry', 'continue', 'abandon']) {
       expect(OperatorTaskOutputSchema.parse({ decision }).decision).toBe(decision);
     }

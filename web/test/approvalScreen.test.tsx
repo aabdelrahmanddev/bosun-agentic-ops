@@ -47,7 +47,7 @@ describe('the approval screen', () => {
     expect(screen.getByText('BXFU9066937')).toBeTruthy();
     expect(screen.getByText('REWEIGH_FEE')).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Why you are asked' })).toBeTruthy();
-    expect(screen.getByText(/this third fee would bring the total to €540\.00/)).toBeTruthy();
+    expect(screen.getByText(/this third fee would bring the run's total to €540\.00/)).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'The risk' })).toBeTruthy();
     // The amount is stated twice on purpose: as a value of the call, and against the approver's limit.
     expect(screen.getAllByText('€180.00')).toHaveLength(2);
@@ -164,5 +164,10 @@ describe('the approval screen', () => {
     );
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
     expect(screen.getByText(/Matches the weighbridge readings/)).toBeTruthy();
+    // Said once, by the stamp; and what was asked is history now.
+    expect(screen.getAllByText('Approved')).toHaveLength(1);
+    expect(screen.getByRole('heading', { name: 'The decision' })).toBeTruthy();
+    expect(screen.getByText(/The workflow asked to call/)).toBeTruthy();
+    expect(screen.queryByText(/The workflow will call/)).toBeNull();
   });
 });

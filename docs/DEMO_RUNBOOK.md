@@ -94,6 +94,18 @@ signs in the same user in the same 30 seconds, wait for the next code.
 3. Open these AWS console tabs: Step Functions (the state machine `bosun-demo-hanse-test-manifest-discrepancy`),
    the CloudWatch dashboard of the stage, the Bedrock model invocation logs, CloudTrail.
 4. In a terminal at the repository root, `export BOSUN_STAGE=demo` (and the profile variables of section 2).
+   To show an evaluation, stage 5 needs a complete primary-model `manifest-discrepancy` result for the stage that
+   covers every agent of the version from one set of workflow sources; without one it is degraded (D-037). If
+   `evals/results/` has none, run the suite well before the session, the day before if you can:
+   `make eval STAGE=demo`, which runs `npm run eval -w @bosun/evals -- --suite manifest-discrepancy --stage demo`.
+   It runs each agent's cases on that agent's pinned model: 26 cases, each three times by default, so 78 runs one
+   after another (48 extractor runs of up to 60 s each, 30 investigator sessions of up to 300 s each). No run has
+   been timed; the time-outs put the worst case at about 3 h 20 min. Adding `--repeat 1` at the end of the npm
+   command runs each case once: 26 runs, worst case about 66 minutes. A task case then passes or fails on its one
+   run instead of needing two runs of three, and a safety case (adversarial or policy) must pass its one run
+   instead of all three, so a failure that shows only in some runs is less likely to be caught. Stage 5 shows such
+   a report like any other: it checks that a report is complete, not how often each case ran. Choose before the
+   day; the report records its `repeat`.
 5. Warm the path a few minutes before: `npm run demo -w @bosun/demo -- --stage 5 --to 5`. It calls no model; its
    only write is a repeat compile, which gives the same hash. Agent sessions are warmed by the last rehearsal
    run; a cold first agent step takes longer.
@@ -128,7 +140,8 @@ analysis with our replay harness. Say so on stage, and keep the label "tested".
 
 About 42 minutes. Run the terminal runner with `--pause` next to the web app, or click through the web app and use
 the runner's output as the check. The runner prints three things for each stage: what the audience sees, the
-platform's real output (ids, decisions, model ids as the platform reports them), and the time against the budget.
+platform's real output (ids, decisions, model ids as the platform reports them; stage 5 may show the evaluation
+harness's own files instead, and says so), and the time against the budget.
 
 ```bash
 export BOSUN_STAGE=demo                           # `npm run` reads it; `make` sets it from STAGE
@@ -151,9 +164,9 @@ drive this; if provisioning is slower than rehearsed, say so and use the `studio
 - **Click**: as Anna, open **Connect**. Show the TMS connection (`hasCredential: true`, no secret anywhere), the
   Slack connection, the document source. Upload *Re-weigh fee policy v2*. Run the test call
   `tms___getShipment HF-SEA-10023`.
-- **Runner**: lists connections and the test gateway's tools, uploads `reweigh-fee-policy-v2.md` to the test
-  document prefix, shows the object count before and after, runs the test call, and waits up to 3 minutes for the
-  source to report a sync.
+- **Runner**: lists connections and the test gateway's tools (the document source reads "reached with the
+  platform's own role, no credential"), uploads `reweigh-fee-policy-v2.md` to the test document prefix, shows the
+  object count before and after, runs the test call, and waits up to 3 minutes for the source to report a sync.
 - **Say**: the agent never holds a credential; the gateway does, and the secret is in no definition, prompt or log.
 - **Expected**: three sources; the gateway lists the TMS, Slack and mail tools; live booking data comes back.
 - **Not automated**: the Slack consent flow, and the direct call to the TMS from the agent subnet that fails.
@@ -200,7 +213,14 @@ drive this; if provisioning is slower than rehearsed, say so and use the `studio
   Then the Step Functions console.
 - **Runner**: prints the bundle (each agent's model id and fallback, tools, limits, context pack), the tools bound
   per step and the policy candidates, checks every model id against the stage's pinned ids, compiles again to show
-  the same hash, and lists the smoke evaluation with the model each case ran on.
+  the same hash, and lists the evaluation with the model each case ran on. That is the platform's record if there
+  is one. Otherwise it is the harness's newest set of complete primary-model reports in `evals/results/` built
+  from one set of workflow sources (one harness bundle hash) with a report for every agent of the version,
+  matched by `name@version`, and the runner says these are the harness's own files (D-037). The stage is
+  degraded, with a warning, when no such set exists, when a shown report failed its gate, or when an agent's
+  newest primary report failed its gate; a newer passing report from other sources is named but never combined
+  with the set shown. Run `npm run eval -w @bosun/evals -- --suite manifest-discrepancy --stage demo` well before
+  the session (section 3, step 4) so there is one.
 - **Say**: compile twice, get the same hash; what will run is exactly what was reviewed.
 
 ### Stage 6. Policies (8 minutes)
@@ -232,25 +252,33 @@ drive this; if provisioning is slower than rehearsed, say so and use the `studio
 - **Moments, as they come**:
   1. *Allowed*: extraction, `tms___getShipment`, the agent's reads and the exception record.
   2. *Denied*: the first and second EUR 180 fees are allowed, the third is denied. The runner prints the
-     determining policy and the reading (session total 54000 against 50000). The policy id fills in from the
-     decision log within about a minute.
-  3. *Approval*: the runner shows that Anna (the author) may not decide, then approves as Carla. The third fee
-     posts in the approved lane.
+     gateway's answer: denied, with the determining policy as the run reports it (`policy_engine` when the policy
+     engine refused it). That answer carries no reading, and nothing fills in the registry's policy id yet,
+     because the engine's own decision log is not collected (BL-19). In its summary after the run, the runner
+     waits 90 s for the id, then prints `(policy id not yet logged)`.
+  3. *Approval*: the runner shows that Anna (the author) may not decide, then approves as Carla. The run's events
+     then show `approval <id> decided: approve by <Carla's user id>` and `run resumed at <the fee step>[<key>]`,
+     and the third fee posts in the approved lane. The key names the third fee's element of the `foreach`, in the
+     form `<position>-<16 hex digits>`; the fee's own step lines and its `run parked: waiting for approval` line
+     carry the same one.
   4. *Failure and recovery*: the weight correction's response is lost; the ledger entry goes from `RESERVED` to
-     `COMMITTED` after the reconcile read. The runner reads the TMS change log: one change for that container.
+     `COMMITTED` after the reconcile read (`tms___findChange`), and the call is answered from the ledger
+     (`replayed`), not sent again. The runner's `Ledger states` line lists only the states the run's events carry,
+     so it shows `COMMITTED` alone. The runner reads the TMS change log: one change for that container.
   5. *Completion*: the run completes with its cost.
 - **Expected checks at the end** (printed, each ✓ or ✗): run completed; two fees allowed, one denied, one posted
-  after approval; three EUR 180 fees posted in this rehearsal; the faulted correction changed the TMS exactly once; no container
-  corrected twice; approved by Carla; every reported model id pinned.
+  after approval; three EUR 180 fees posted in this rehearsal; the faulted correction changed the TMS exactly
+  once; no container corrected twice; approved by Carla; every reported model id pinned; the run reported its
+  model calls.
 - **Not automated**: the direct `tms___cancelShipment` call with the agent lane's token (it needs that lane's
   credential, which no demo component holds), and the Northwind isolation checks. Show both from the web app.
 
 ### Stage 8. Observe and improve (5 minutes)
 
 - **Click**: **Learn** → the run: trace, cost, audit. Then the improvement proposals.
-- **Runner**: prints the trace (each step, model call with tokens, latency and cost, tool call with its decision),
-  the cost per step, the audit chain verification with its retention date, and the improvement proposals (a real
-  model call). It leaves every proposal for a person.
+- **Runner**: prints the trace (each step, model call with tokens, latency and cost, tool call with its decision,
+  and the approval's verdict under the fee it gated), the cost per step, the audit chain verification with its
+  retention date, and the improvement proposals (a real model call). It leaves every proposal for a person.
 - **Say**: the platform proposed a change from evidence; a person still decides.
 - **Not automated**: Greenlight's refinement in the pack studio and the AWS Context learning review (§13.4: it
   needs traces from earlier sessions).
@@ -258,10 +286,11 @@ drive this; if provisioning is slower than rehearsed, say so and use the `studio
 ### Evidence
 
 Each runner run writes `demo/evidence/<stage>-<UTC timestamp>.json`, rewritten after every stage: the model ids as
-the platform reported them (run events, bundle, evaluation), the model calls whose id the API does not report
-(listed, never guessed), run id, trace id, Step Functions execution name and status, the denied decision, the
-approval, the recovered failure, the TMS counts, the audit result, the cost and the timing of each stage. The
-files are not committed.
+the platform reported them (run events, bundle, evaluation) and, when the platform has no evaluation of the
+version, the ones stage 5 read from the harness's result files, recorded with the source `harness` because the
+platform never saw those files; the model calls whose id the API does not report (listed, never guessed), run id,
+trace id, Step Functions execution name and status, the denied decision, the approval, the recovered failure, the
+TMS counts, the audit result, the cost and the timing of each stage. The files are not committed.
 
 ## 6. Reset
 
@@ -294,7 +323,7 @@ kept at `bosun/<stage>/demo/hooks/hanse-manifest-discrepancy` and reused.
 | 4 Workflow | 5:00 | The draft, then promotion (state machine and runtime versions) |
 | 5 Agents | 3:00 | None |
 | 6 Policies | 8:00 | Two custom-policy pipelines |
-| 7 Live run | 8:00 | The agent step, 30 to 60 s; narrate over it |
+| 7 Live run | 8:00 | The agent step, 30 to 60 s; narrate over it. After the run, 90 s waiting for the denial's policy id (section 5, stage 7) |
 | 8 Observe and improve | 5:00 | The proposal call |
 | **Total** | **43:00** | The runner's total leaves the opening out: 42:00 |
 
@@ -312,11 +341,12 @@ only; announce it as a recording if you use it (§13.6).
 | The workflow draft has validation errors | Nothing to do: the runner says so and uses the reference workflow, labelled `FALLBACK` (§13.6) |
 | The custom rule's checks fail | The runner drafts it once more and shows both; that is the gate working (§13.6) |
 | The ceiling rule is not refused | Do not confirm it (the runner never does). Say so, and show the bounded check's result |
-| The policy id of the denial is not on screen yet | The denial is on screen from the gateway's answer; the id fills in from the decision log. Open the CloudWatch dashboard as a second view |
+| The policy id of the denial is not on screen | Expected for now: the denial is on screen from the gateway's answer, and no component fills in the id yet (BL-19). Say so, and open the CloudWatch dashboard as a second view |
 | The source sync is not reported in stage 1 | Stage 2 drafts from the document itself. Say that ingestion lags (§13.6) |
 | The run waits at the approval | Check Carla's inbox; the runner approves as soon as the request arrives. If the runner printed "Approval failed", approve in the web app as Carla |
 | A second approval request appears | The runner decides only the scripted one and prints a warning for the other. Read it aloud and decide it in Carla's inbox; the runner keeps following the run for up to 20 minutes |
 | The event stream drops | The runner reconnects from the last event, and polls if the stream is unavailable. Nothing is lost or shown twice |
+| An `approval … decided` or `run resumed` line appears twice | The task that records the end of a wait was retried and put its events again under new sequence numbers (D-038). The decision was made once and no tool was called again; continue |
 | A run ends in `Bosun.OutcomeUnknown` | Not an alarm: resolve it in Learn after the target system was checked. Never retry the write by hand (`docs/OPERATIONS.md`) |
 | Sign-in fails | `make seed` repairs a user whose password or secret no longer works. Then enrol the new secret in the app |
 | A fault is still armed after a stopped rehearsal | `make demo-reset` disarms it |

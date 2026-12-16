@@ -2,6 +2,7 @@ import {
   CALL_RECORDING_FAILED_METRIC,
   ENVIRONMENTS,
   EXECUTOR_ENV,
+  EXECUTOR_FUNCTION_TIMEOUT_SECONDS,
   ExecutorEnvSchema,
   kmsAliases,
   TAG_KEYS,
@@ -98,6 +99,9 @@ describe('Pool stack', () => {
       .filter((name) => name !== EXECUTOR_ENV.AWS_REGION);
     for (const [, fn] of functions) {
       expect(fn.Properties).toMatchObject({ Runtime: 'nodejs24.x', Architectures: ['arm64'] });
+      // The compiler sizes the longest step and every state time-out on this value; a function that ran
+      // shorter or longer would cut steps off, or outlive the record tasks' states (D-038, D-040).
+      expect(fn.Properties?.Timeout).toBe(EXECUTOR_FUNCTION_TIMEOUT_SECONDS);
       const variables = property<{ Variables: Record<string, unknown> }>(fn, 'Environment').Variables;
       expect(Object.keys(variables).filter((name) => !known.has(name))).toEqual([]);
       expect(required.filter((name) => !(name in variables))).toEqual([]);

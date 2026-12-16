@@ -102,6 +102,42 @@
   accent-color: var(--accent);
 }
 
+/* The browser's own radio is a grey disc in dark mode: drawn here from the app's tokens instead. */
+.choice__option input[type="radio"] {
+  display: grid;
+  flex: none;
+  place-content: center;
+  appearance: none;
+  border: var(--hair) solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--surface);
+  transition: border-color var(--t-fast);
+}
+
+.choice__option input[type="radio"]::before {
+  width: calc(var(--mark) / 2);
+  height: calc(var(--mark) / 2);
+  border-radius: 50%;
+  background: var(--accent);
+  transform: scale(0);
+  transition: transform var(--t-fast);
+  content: "";
+}
+
+.choice__option input[type="radio"]:checked {
+  border-color: var(--accent);
+}
+
+.choice__option input[type="radio"]:checked::before {
+  transform: scale(1);
+}
+
+@media (forced-colors: active) {
+  .choice__option input[type="radio"] {
+    appearance: auto;
+  }
+}
+
 .choice__text {
   display: grid;
   gap: var(--s-1);

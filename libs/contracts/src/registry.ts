@@ -93,13 +93,16 @@ export type Membership = z.infer<typeof MembershipSchema>;
 export const ConnectionTypeSchema = z.enum(['tool_target', 'document_source', 'structured_source']);
 export type ConnectionType = z.infer<typeof ConnectionTypeSchema>;
 
-/** How the credential is obtained. In every case it goes straight to the vault and is never returned. */
+/**
+ * How the platform gets access. An OAuth credential goes straight to the vault and is never returned; `aws_iam`
+ * has none, because the platform reaches the system with its own role.
+ */
 export const ConnectionAuthSchema = z.enum(['oauth_consent', 'oauth_client_credentials', 'aws_iam']);
 export type ConnectionAuth = z.infer<typeof ConnectionAuthSchema>;
 
 /**
  * A connection to a tenant system. It never carries a secret: `hasCredential` only says that the vault
- * holds one for it.
+ * holds one for it, which is never the case for `aws_iam`.
  */
 export const ConnectionSchema = z.object({
   connectionId: ConnectionIdSchema,

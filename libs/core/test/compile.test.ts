@@ -1,6 +1,7 @@
 import {
   ASL_PLACEHOLDERS,
   type DurableLimit,
+  EXECUTOR_FUNCTION_TIMEOUT_SECONDS,
   type JsonValue,
   PolicyVariantSchema,
   ReleaseBundleSchema,
@@ -26,6 +27,7 @@ import {
   FOREACH_CONCURRENCY,
   MAX_STATE_NAME_LENGTH,
   substituteAslPlaceholders,
+  TASK_REPORT_MARGIN_SECONDS,
 } from '../src/index.ts';
 import { allStates, checkAsl } from './support/asl-checker.ts';
 import { FakeClock } from './support/fakes.ts';
@@ -54,6 +56,57 @@ const asList = (value: Json | undefined): Json[] => {
   if (!Array.isArray(value)) throw new Error('not a list');
   return value;
 };
+
+/**
+ * Every wait hands its answer to a `wait_end` task and that task to the Choice that routes on the answer; the
+ * last expiry of an approval goes through one on its way to the failure. A record that fails goes where it would
+ * have gone, with the data the next state reads untouched. Answers the number of waits checked.
+ */
+function expectWaitEndsRecorded(states: Map<string, { [key: string]: Json }>): number {
+  const state = (name: Json | undefined) => {
+    const found = states.get(String(name));
+    if (found === undefined) throw new Error(`no state ${String(name)}`);
+    return found;
+  };
+  const expectRecord = (name: string, record: { [key: string]: Json }, ended: Json): Json | undefined => {
+    expect(record.Resource, name).toBe('arn:aws:states:::lambda:invoke');
+    expect(record.ResultPath, name).toBeNull();
+    expect(asRecord(asRecord(record.Parameters).Payload), name).toMatchObject({ task: 'wait_end', ended });
+    expect(record.Catch, name).toEqual([
+      { ErrorEquals: ['States.ALL'], ResultPath: '$.waitEndError', Next: record.Next },
+    ]);
+    return record.Next;
+  };
+  const waits = [...states].filter(([, candidate]) =>
+    String(candidate.Resource).endsWith('.waitForTaskToken'),
+  );
+  for (const [name, wait] of waits) {
+    const payload = asRecord(asRecord(wait.Parameters).Payload);
+    const resultPath = String(wait.ResultPath);
+    // A caught error lands beside the answer the Choice reads, neither inside it nor over it.
+    const overlaps =
+      `${resultPath}.`.startsWith('$.waitEndError.') || '$.waitEndError.'.startsWith(`${resultPath}.`);
+    expect(overlaps, name).toBe(false);
+    const by = payload.task === 'approval' ? 'approval' : 'operator';
+    const choice = state(expectRecord(name, state(wait.Next), { by, 'result.$': resultPath }));
+    expect(choice.Type, name).toBe('Choice');
+    for (const rule of asList(choice.Choices).map(asRecord)) {
+      expect(rule.Variable, name).toBe(`${resultPath}.decision`);
+    }
+    if (payload.task !== 'approval') continue;
+    const [onTimeout] = asList(wait.Catch).map(asRecord);
+    if (String(onTimeout?.Next).endsWith('.escalated')) continue;
+    // The last stage: its expiry, by the state machine's clock or the approval service's, is recorded first.
+    expect(onTimeout?.ErrorEquals, name).toEqual(['States.Timeout', STEP_ERRORS.approvalExpired]);
+    const failed = state(
+      expectRecord(name, state(onTimeout?.Next), { by: 'expiry', origin: payload.origin ?? null }),
+    );
+    expect(failed.Type === 'Fail' ? failed.Error : asRecord(failed.Result).Error, name).toBe(
+      STEP_ERRORS.approvalExpired,
+    );
+  }
+  return waits.length;
+}
 
 describe('compileWorkflow: the manifest-discrepancy workflow', () => {
   const result = compileWorkflow(compileInput());
@@ -179,6 +232,15 @@ describe('compileWorkflow: the manifest-discrepancy workflow', () => {
             resolved[key.slice(0, -2)] = member.replace(/^States\.Format\('(.*)\{\}', .*\)$/, '$10');
           } else if (typeof member === 'string' && member.endsWith('.approval.approvalId')) {
             resolved[key.slice(0, -2)] = 'apr_01JF4ZKB7T0R2W4Y6A8C1E3G5J';
+          } else if (typeof member === 'string' && member.endsWith('.approval')) {
+            // What the approval service answered, as the wait left it at its result path.
+            resolved[key.slice(0, -2)] = {
+              decision: 'approved',
+              approvalId: 'apr_01JF4ZKB7T0R2W4Y6A8C1E3G5J',
+              decidedBy: 'user-carla',
+            };
+          } else if (typeof member === 'string' && member.endsWith('.operator')) {
+            resolved[key.slice(0, -2)] = { decision: 'retry' };
           } else {
             const sample = samples[String(member)];
             if (sample === undefined) throw new Error(`${name}: no sample for the path ${String(member)}`);
@@ -190,6 +252,38 @@ describe('compileWorkflow: the manifest-discrepancy workflow', () => {
       const parsed = StepTaskInputSchema.safeParse(resolve(asRecord(parameters.Payload)));
       expect(parsed.success ? [] : parsed.error.issues, name).toEqual([]);
     }
+  });
+
+  it('times a task out only after the executor would have answered, and never beside a running one', () => {
+    const { plan } = bundle;
+    if (plan === undefined) throw new Error('no plan');
+    const timeoutOf = new Map(plan.steps.map((step) => [String(step.id), step.timeoutSeconds]));
+    const kinds = new Set<string>();
+    for (const [name, task] of states) {
+      if (task.Type !== 'Task' || String(task.Resource).endsWith('.waitForTaskToken')) continue;
+      const payload = asRecord(asRecord(task.Parameters).Payload);
+      const kind = String(payload.task);
+      kinds.add(kind);
+      const seconds = Number(task.TimeoutSeconds);
+      if (kind === 'step' || kind === 'foreach') {
+        // The step's own time, which the executor starts after reading the run state, and the margin to report
+        // it; within the function's time-out, which the validator leaves room for (D-040).
+        expect(seconds, name).toBe((timeoutOf.get(String(payload.stepId)) ?? 0) + TASK_REPORT_MARGIN_SECONDS);
+        expect(seconds, name).toBeLessThanOrEqual(EXECUTOR_FUNCTION_TIMEOUT_SECONDS);
+      } else {
+        // No time of its own: the state outlasts the function and its start (at most 10 s), so Step Functions
+        // retries only an invocation that has ended, after all of its events (D-038).
+        expect(seconds, name).toBeGreaterThan(EXECUTOR_FUNCTION_TIMEOUT_SECONDS + 10);
+      }
+      // A function that Lambda stopped at its time-out is retried like one that failed to finish.
+      const retried = asList(task.Retry).flatMap((rule) => asList(asRecord(rule).ErrorEquals));
+      if (retried.includes(STEP_ERRORS.retryable)) {
+        expect(retried, name).toEqual(
+          expect.arrayContaining(['States.Timeout', 'Lambda.Unknown', 'Sandbox.Timedout']),
+        );
+      }
+    }
+    expect([...kinds].sort()).toEqual(['compensate', 'finish', 'foreach', 'step', 'wait_end']);
   });
 
   it('carries no payload in the state: a task keeps only its port, and inputs travel by reference', () => {
@@ -263,15 +357,36 @@ describe('compileWorkflow: the manifest-discrepancy workflow', () => {
     });
     const escalated = state('post-fees.item.approval.escalated');
     expect(asRecord(asRecord(escalated.Parameters).Payload).stage).toBe('escalated');
-    expect(asList(escalated.Catch)[0]).toMatchObject({ Next: 'post-fees.item.approval.expired' });
+    // The last expiry, by the state machine's clock or the approval service's, is recorded before it fails.
+    expect(asList(escalated.Catch)[0]).toMatchObject({
+      ErrorEquals: ['States.Timeout', STEP_ERRORS.approvalExpired],
+      Next: 'post-fees.item.approval.unanswered',
+    });
+    expect(asRecord(asRecord(state('post-fees.item.approval.unanswered').Parameters).Payload)).toMatchObject({
+      task: 'wait_end',
+      ended: { by: 'expiry', origin: 'policy_denial' },
+    });
+    expect(state('post-fees.item.approval.unanswered').Next).toBe('post-fees.item.approval.expired');
     expect(state('post-fees.item.approval.expired')).toMatchObject({
       Type: 'Fail',
       Error: STEP_ERRORS.approvalExpired,
     });
     // Without an escalation role the first expiry is final.
     expect(asList(state('correct-weight.item.approval').Catch)[0]).toMatchObject({
-      Next: 'correct-weight.item.approval.expired',
+      ErrorEquals: ['States.Timeout', STEP_ERRORS.approvalExpired],
+      Next: 'correct-weight.item.approval.unanswered',
     });
+
+    // Both stages hand the decision to the task that records it, and that task to the Choice.
+    expect(approval.Next).toBe('post-fees.item.approval.answered');
+    expect(escalated.Next).toBe('post-fees.item.approval.answered');
+    const answered = state('post-fees.item.approval.answered');
+    expect(answered.Resource).toBe('arn:aws:states:::lambda:invoke');
+    expect(asRecord(asRecord(answered.Parameters).Payload)).toMatchObject({
+      task: 'wait_end',
+      ended: { by: 'approval', 'result.$': '$.step.approval' },
+    });
+    expect(answered.Next).toBe('post-fees.item.approval.decision');
 
     const decision = state('post-fees.item.approval.decision');
     expect(decision.Choices).toEqual([
@@ -349,6 +464,9 @@ describe('compileWorkflow: the manifest-discrepancy workflow', () => {
         task: 'operator',
         reason: 'outcome_unknown',
       });
+      // The operator's answer is recorded on its way to the decision.
+      expect(park.Next).toBe(`${name}.reconcile-answered`);
+      expect(state(`${name}.reconcile-answered`).Next).toBe(`${name}.reconcile-decision`);
       const decision = state(`${name}.reconcile-decision`);
       expect(asList(decision.Choices).map((choice) => asRecord(choice).StringEquals)).toEqual([
         'retry',
@@ -365,6 +483,13 @@ describe('compileWorkflow: the manifest-discrepancy workflow', () => {
       Result: { Error: STEP_ERRORS.outcomeUnknown },
       ResultPath: '$.error',
     });
+  });
+
+  it('records the end of every wait before routing on it, and a failed record changes no route', () => {
+    // Approvals inside a Map with and without escalation, and operator parks inside a Map and at the top level.
+    expect(expectWaitEndsRecorded(states)).toBe(9);
+    // The executor numbers run events, so the end of a wait is a task, retried like the tasks that close the run.
+    expect(state('notify-team.reconcile-answered').Retry).toEqual(state(ASL_STATES.finish).Retry);
   });
 
   it('routes every failure through the compensation chain, newest write first, to a terminal failure', () => {
@@ -592,8 +717,15 @@ describe('compileWorkflow: other shapes', () => {
       Resource: 'arn:aws:states:::lambda:invoke.waitForTaskToken',
       TimeoutSeconds: 7200,
       ResultPath: '$.steps.release_gate.approval',
-      Next: 'release-gate.decision',
+      Next: 'release-gate.answered',
     });
+    // At the top level too, the decision and the last expiry are recorded on their way.
+    expect(expectWaitEndsRecorded(states)).toBeGreaterThan(9);
+    expect(states.get('release-gate.answered')?.Next).toBe('release-gate.decision');
+    expect(asList(states.get('release-gate.escalated')?.Catch)[0]).toMatchObject({
+      Next: 'release-gate.unanswered',
+    });
+    expect(states.get('release-gate.unanswered')?.Next).toBe('release-gate.expired');
     expect(asRecord(asRecord(gate?.Parameters).Payload)).toMatchObject({ task: 'approval', origin: 'gate' });
     expect(asList(gate?.Catch)[0]).toMatchObject({
       ErrorEquals: ['States.Timeout'],
@@ -620,6 +752,16 @@ describe('compileWorkflow: other shapes', () => {
     });
   });
 
+  it('retries a lost record of a wait even when the step itself may run only once', () => {
+    const { states } = compile((spec) => {
+      stepOf(spec, 'notify-team').retry = { maxAttempts: 1 };
+    });
+    const retried = (name: string) =>
+      asList(states.get(name)?.Retry).flatMap((retrier) => asList(asRecord(retrier).ErrorEquals));
+    expect(retried('notify-team')).not.toContain(STEP_ERRORS.retryable);
+    expect(retried('notify-team.reconcile-answered')).toContain(STEP_ERRORS.retryable);
+  });
+
   it('parks a denied step for the operator when onDeny is "escalate", and fails it when it is "fail"', () => {
     const { states, bundle } = compile((spec) => {
       stepOf(spec, 'notify-team').onDeny = { action: 'escalate' };
@@ -636,6 +778,15 @@ describe('compileWorkflow: other shapes', () => {
     });
     // A parked run waits for as long as the run may last.
     expect(park?.TimeoutSeconds).toBe(259_200);
+    expect(park?.Next).toBe('notify-team.operator-answered');
+    expect(asRecord(asRecord(states.get('notify-team.operator-answered')?.Parameters).Payload).ended).toEqual(
+      {
+        by: 'operator',
+        'result.$': '$.steps.notify_team.operator',
+      },
+    );
+    expect(states.get('notify-team.operator-answered')?.Next).toBe('notify-team.operator-decision');
+    expectWaitEndsRecorded(states);
     const decision = states.get('notify-team.operator-decision');
     expect(decision?.Choices).toEqual([
       { Variable: '$.steps.notify_team.operator.decision', StringEquals: 'retry', Next: 'notify-team' },

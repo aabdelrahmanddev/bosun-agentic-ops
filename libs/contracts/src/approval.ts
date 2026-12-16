@@ -108,6 +108,9 @@ export const ApprovalRequestMessageSchema = ApprovalRequestSchema.omit({
 }).extend({
   /** The Step Functions task token the approval service answers with `SendTaskSuccess` or `SendTaskFailure`. */
   taskToken: z.string().min(1),
+  /** Queue delivery order is independent of the order of the waiting tasks. */
+  stage: z.enum(['first', 'escalated']).default('first'),
+  attempt: z.int().nonnegative().max(2147483647).default(0),
 });
 export type ApprovalRequestMessage = z.infer<typeof ApprovalRequestMessageSchema>;
 

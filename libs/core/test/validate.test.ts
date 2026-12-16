@@ -1,10 +1,18 @@
-import { type CompileIssue, DEMO_TOOL_CATALOGUE, RISK_CLASSES, WorkflowSpecSchema } from '@bosun/contracts';
+import {
+  type CompileIssue,
+  DEMO_TOOL_CATALOGUE,
+  EXECUTOR_FUNCTION_TIMEOUT_SECONDS,
+  RISK_CLASSES,
+  WorkflowSpecSchema,
+} from '@bosun/contracts';
 import { describe, expect, it } from 'vitest';
 import {
   createRuleRegistry,
   FREIGHT_RULES,
   hasErrors,
+  MAX_STEP_TIMEOUT_SECONDS,
   type PriceTable,
+  TASK_REPORT_MARGIN_SECONDS,
   validateWorkflow,
 } from '../src/index.ts';
 import {
@@ -646,6 +654,20 @@ describe('validateWorkflow', () => {
         ['steps', 0, 'timeout'],
       ]);
       expect(find(issues, 'timeout_too_long').path).toEqual(['steps', 1, 'timeout']);
+    });
+
+    it('takes a step of up to the executor function’s time-out less the report margin, and none longer', () => {
+      // An agent session at its default fits exactly; one second more would be stopped by Lambda before the
+      // task could report its own time-out (D-040).
+      const withTimeout = (timeout: string) =>
+        issuesOf((spec) => {
+          stepOf(spec, 'investigate').timeout = timeout;
+        });
+      expect(MAX_STEP_TIMEOUT_SECONDS + TASK_REPORT_MARGIN_SECONDS).toBe(EXECUTOR_FUNCTION_TIMEOUT_SECONDS);
+      expect(codes(withTimeout('PT300S'))).toEqual([]);
+      const tooLong = find(withTimeout('PT301S'), 'timeout_too_long');
+      expect(tooLong.path).toEqual(['steps', 3, 'timeout']);
+      expect(tooLong.message).toBe('One attempt of a step lasts at most 300 seconds.');
     });
 
     it('reports a deadline beyond one year and a time-out beyond the deadline', () => {

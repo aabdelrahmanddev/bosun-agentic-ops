@@ -4,7 +4,7 @@ The threat model of Bosun **as built**, not as designed. For each threat: what s
 infrastructure today, where that control lives, and which test proves it. Controls that the design calls for but
 that are not built yet are listed separately at the end, each with its backlog item.
 
-Last updated: 2026-12-13. Nothing here has been exercised against AWS yet (`docs/BLOCKED.md`, B-01): every
+Last updated: 2026-12-14. Nothing here has been exercised against AWS yet (`docs/BLOCKED.md`, B-01): every
 "proven by" below is a local test or a `cdk synth` assertion, not a probe against a deployed stage.
 
 The design's threat model is `SYSTEM_DESIGN.md` §9.5; decisions that changed it are in `docs/DECISIONS.md`.
@@ -37,6 +37,7 @@ The design's threat model is `SYSTEM_DESIGN.md` §9.5; decisions that changed it
 | Threat | Control as built | Where | Proven by |
 |---|---|---|---|
 | An approved action is changed before it runs | The approval binds to the action hash; the interceptor recomputes it from the call it sees and refuses a mismatch | `libs/core/src/action.ts`, `services/interceptor/src/request.ts` | interceptor and core tests |
+| A delayed delivery replaces an escalated approval callback | The registry orders callbacks by stage and retry count under the decision lock. A role change requires the designated role and matching action. Decisions wait for the corresponding callback (D-041). | `services/control-plane/src/modules/approvals/service.ts` | `services/control-plane/test/approvals.test.ts` |
 | A workflow bundle is altered after it was compiled | Bundles are content-addressed (SHA-256 of the canonical JSON) and the agent host refuses a bundle whose hash differs from the signed run context | `libs/core/src/hashing.ts`, `agents/host/src/bundle-store.ts` | agent host tests |
 | An audit record is altered or removed | Records are written to an S3 bucket with **Object Lock in compliance mode**; each record carries the hash of the previous one in its run | `infra/lib/pool-stack.ts`, `libs/core/src/audit.ts` | `infra/test/pool.test.ts`, `libs/core/test/audit*.test.ts` |
 | The gateway's policy engine is switched to log-only | Only the `deployer` role may call `UpdateGateway`, and only on this stage's gateways; a redeploy resets every engine to `ENFORCE` (D-026). The control plane reads the mode back after a switch | `infra/lib/pool-stack.ts` | `infra/test/isolation.test.ts`, control-plane tests |
@@ -46,7 +47,7 @@ The design's threat model is `SYSTEM_DESIGN.md` §9.5; decisions that changed it
 
 | Threat | Control as built | Where |
 |---|---|---|
-| An approver or author disputes an action | The decision is taken in the web inbox under the approver's signed-in session; the approval record carries user, time, reason and token id, and the ledger entry and audit record follow it | `services/control-plane/src/modules/approvals/`, `libs/core/src/audit.ts` |
+| An approver or author disputes an action | The decision is taken in the web inbox under the approver's signed-in session; the approval record carries user, time, reason and token id, and the ledger entry and audit record follow it. The run's own timeline also names the decider: the control plane passes the verified token's user id to the state machine with the decision, and the executor records it in `approval.decided` (D-038) | `services/control-plane/src/modules/approvals/`, `services/executor/src/waits.ts`, `libs/core/src/audit.ts` |
 
 ### Information disclosure
 
@@ -56,7 +57,7 @@ The design's threat model is `SYSTEM_DESIGN.md` §9.5; decisions that changed it
 | Tenant A's components reach tenant B's resources in the shared pool account | One gateway, policy engine, interceptor pair, agent runtime, lane secret set and IAM role set per tenant environment; every role is checked against every other tenant's resources at synthesis, including a tenant whose id is a prefix of another's | `infra/lib/tenant-stack.ts`, `infra/lib/app.ts` (`assertUnambiguousTenantIds`) | `infra/test/isolation.test.ts` |
 | The control plane, acting for one tenant, reads or starts another's runs | `reader` and `starter` sessions carry `bosun:tenant` (and `bosun:environment` for `starter`); every object prefix, ledger partition (`dynamodb:LeadingKeys`), state machine and execution they may touch follows those tags (D-027) | `infra/lib/pool-stack.ts`, `services/control-plane/src/adapters/aws/sessions.ts` | `infra/test/isolation.test.ts` |
 | A user sees context they are not cleared for | Context queries are signed with the persona role a workflow runs as; persona roles are per tenant and can be assumed only by that tenant's agent hosts and the control plane's context explorer | `infra/lib/tenant-stack.ts`, `agents/host/src/adapters/context-mcp.ts` | `infra/test/isolation.test.ts` |
-| Credentials for company systems leak through an agent | No component holds them: they live in AgentCore Identity's token vault and the gateway attaches them; the agent host and executor hold only short-lived lane tokens | `infra/lib/tenant-stack.ts` | `infra/test/isolation.test.ts`, `infra/test/stacks.test.ts` |
+| Credentials for company systems leak through an agent | No component holds them: they live in AgentCore Identity's token vault and the gateway attaches them; the agent host and executor hold only short-lived lane tokens. The document and table sources have no credential at all: the platform reaches them with its own role (`aws_iam`), and the registry records `hasCredential: false` for them | `infra/lib/tenant-stack.ts`, `services/control-plane/src/modules/connections/service.ts` | `infra/test/isolation.test.ts`, `infra/test/stacks.test.ts`, `services/control-plane/test/connections.test.ts` |
 | Secrets in logs | Control-plane logs redact authorization headers, cookies and webhook signatures; app secrets are only in Secrets Manager; the repository is scanned on every commit and in CI | `services/control-plane/src/main.ts`, `scripts/secret-scan.sh` | lefthook and CI gate |
 
 ### Denial of service
@@ -64,7 +65,7 @@ The design's threat model is `SYSTEM_DESIGN.md` §9.5; decisions that changed it
 | Threat | Control as built | Where |
 |---|---|---|
 | One tenant floods the API | Rate limit per tenant (600 requests a minute by default) with `retry-after` | `services/control-plane/src/app.ts` |
-| A runaway agent loop or cost | Turn, tool-call and token limits in the agent host; a step timeout in Step Functions; a call counter in the interceptor; the monthly AWS budget with alerts, deployed before anything else | `agents/host/src/agent-run.ts`, `libs/core/src/asl.ts`, `infra/lib/guardrails-stack.ts` |
+| A runaway agent loop or cost | Turn, tool-call and token limits in the agent host; a step time-out kept by the executor and, 30 s later, by Step Functions (D-040); a call counter in the interceptor; the monthly AWS budget with alerts, deployed before anything else | `agents/host/src/agent-run.ts`, `libs/core/src/asl.ts`, `infra/lib/guardrails-stack.ts` |
 | A blind retry repeats a side effect | Every side-effecting call has a platform-derived idempotency key and a ledger entry; an outcome that is unknown waits out the in-flight window and is reconciled by lookup or resend, never retried blind (D-025) | `libs/core/src/ledger.ts`, `services/interceptor/` |
 
 ### Elevation of privilege
@@ -72,9 +73,10 @@ The design's threat model is `SYSTEM_DESIGN.md` §9.5; decisions that changed it
 | Threat | Control as built | Where | Proven by |
 |---|---|---|---|
 | A prompt injection in a document leads to a privileged action | Every tool call is decided at the gateway by Policy in AgentCore with default deny; the agent's tools are only those its step declares; Bedrock Guardrails screen model input and output in the executor and the agent host; monetary and outbound writes need a bound approval | `policies/freight/`, `infra/lib/tenant-stack.ts`, `services/executor/src/adapters/bedrock-model.ts`, `agents/host/src/model.ts` | `policies/test/*`, executor and host tests |
-| An agent that reads untrusted content also holds a write tool (Rule of Two) | The compiler refuses a workflow in which an agent step reads untrusted input and holds a side-effecting tool without an approval gate | `libs/core/src/validate.ts` | `libs/core/test/*` |
+| An agent that reads untrusted content also holds a write tool (Rule of Two) | The compiler refuses a workflow in which an agent step reads untrusted input while its agent holds any tool that changes state (`rule_of_two_violation`). Approval is no exemption: an agent's own call cannot be approval-gated, so a write that must be gated becomes a tool step (D-029) | `libs/core/src/validate.ts` | `libs/core/test/*` |
 | An agent resets its own limits by changing session | The policy session id is derived from the run id and a generation carried in the signed run context; the interceptor refuses a request whose session header does not match, and durable counters are keyed by run in the ledger | `libs/core/src/run-context.ts`, `services/interceptor/` | interceptor tests |
 | A tenant writes a policy that permits too much | Platform `forbid` policies cap every tool and win over any permit; a custom policy is validated and replayed before it reaches prod, and is labelled "analysed", not "proven", until the proof job exists (BL-01) | `policies/freight/`, `services/control-plane/src/modules/policies/` | policy pack tests |
+| Text a tenant or a model wrote runs in the shell of someone who follows the app's advice, which may hold AWS credentials | A value a tenant or a model wrote never goes verbatim into a command the platform tells people to run. The one such command, in the evaluation 409, carries the spec's suite only when it is a plain name: lower-case letters and digits joined by single hyphens, bare or as `evals/suites/<name>`. Any other value is printed as the placeholder `<suite>`, like `<stage>` (D-037) | `services/control-plane/src/adapters/aws/evaluations.ts` | `services/control-plane/test/evaluation-runner.test.ts` |
 
 ## Least privilege
 

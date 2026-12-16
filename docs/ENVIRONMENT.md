@@ -2,7 +2,7 @@
 
 What the build ran on and what the deployment targets. No secret is recorded here or anywhere in the repository.
 
-Last updated: 2026-12-13.
+Last updated: 2026-12-16.
 
 ## AWS access
 
@@ -14,7 +14,9 @@ Last updated: 2026-12-13.
 | Account plan | Free plan, to be upgraded by the product owner | Stated by the product owner on 2026-12-12 |
 
 No AWS call succeeded during the build. See `docs/BLOCKED.md`, B-01 and B-02. Once a profile exists, `make doctor`
-fills in the "live check" column of the tables below and fails loudly on any mismatch.
+runs the live checks and prints their results, marking each failure `FAIL`; it writes no file.
+`npx tsx scripts/doctor.ts --markdown` prints the same results as a Markdown table: paste it here and fill in the
+"live check" column of the tables below from it.
 
 ## Region
 
@@ -63,8 +65,7 @@ product owner has one. The stacks, roles and boundaries are the same; only the a
 | Tags on every resource | `project=workflow-os`, `env=<stage>`, `owner=<from stage config>` | `infra/bin/bosun.ts` |
 | Teardown | `make destroy STAGE=dev` | `Makefile` |
 
-The task brief's default was $200; the design sets $100 with an alarm at $60 and a stop at $85, and the brief says
-the design wins.
+The $85 alert requires manual teardown. The stack has no budget action that stops spending automatically.
 
 ## Local toolchain
 
@@ -74,5 +75,5 @@ the design wins.
 | npm | 11.19 | workspaces |
 | TypeScript | 7.0 | strict |
 | AWS CDK CLI | 2.1150 (project dependency) | run through `npm run synth` |
-| Docker | not installed | Needed only by `cdk deploy` to build the two container images; `cdk synth` does not need it |
+| Docker | not installed | Not needed: `make deploy` builds the two container images in AWS CodeBuild (D-016, B-05), and `cdk synth` does not need it |
 | Rust, cvc5 | not installed | Needed only by the proof job (B-04) |

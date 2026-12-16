@@ -2350,8 +2350,9 @@ to cancel another shipment.
 
 ## 16. As built (Phase A, 2026-12-13)
 
-Phase A of §14.2 is built and its local checks pass. **Nothing has been deployed** (`docs/BLOCKED.md`: no AWS
-credentials on the build machine, the account is still on the free plan, Greenlight preview access unconfirmed), so
+The Phase A demo implementation passes local checks. **The §14.2 exit criteria remain open.** No deployment,
+live isolation probes, chaos runs, ten consecutive rehearsals or measured costs exist yet. As of 2026-12-16,
+the build machine has no AWS credentials, and account plan and Greenlight access need confirmation. As a result,
 every AWS behaviour in this document is still as verified on the pages cited, not as observed. `docs/VERIFICATION.md`
 lists what was checked locally and the AWS behaviours to confirm first.
 
@@ -2362,14 +2363,15 @@ are otherwise unchanged and remain the target.
 | Area | The design says | As built | Record |
 |---|---|---|---|
 | Scope | The whole roadmap | Phase A only. Billing, the trial placement, automated pool-account creation, the placement service, Amazon Quick and Region failover are not built | D-004, BL-10 |
-| Budget | $100 a month (§13.2) | The same; a budget with alerts is the first stack of every stage | D-002 |
+| Budget | $100 a month and a hard stop at $85 (§13.2) | The first stack creates alerts at $60 and $85 actual and $100 forecast. The $85 threshold requires manual teardown. | D-002, `infra/lib/guardrails-stack.ts` |
+| Approval callbacks | A human decision resumes its waiting task (§6.9) | A later stage or retry supersedes older callbacks. The inbox blocks decisions while the new role waits for its token. Standalone gates record the selected port in the trace. | D-041 |
 | Accounts | Cell, pool and sandbox are separate accounts | The `dev` stage puts all three in one account; `demo` may use three | D-008 |
 | Network | Private subnets with VPC endpoints; AgentCore Runtime in VPC mode (§6.8) | Public subnets with public IPs and no NAT gateway; the load balancer is internal, reached from CloudFront through a VPC origin; the runtime uses PUBLIC network mode | D-020, BL-02 |
 | Images | Built by the platform's pipeline | Built in AWS CodeBuild during `make deploy`; no local Docker needed | D-016 |
 | Policy verification | Greenlight verifies the pack (§6.6) | The pack is tested with the official Cedar and Dogwood evaluators and labelled "tested"; nothing is labelled "verified" | D-009, D-019, BL-08 |
 | Custom policies | Per-call rules are "proven" by a symbolic proof (TD-24) | Validated and replayed against the tenant's own recorded calls, labelled "analysed"; the proof job is not built | D-010, D-035, BL-01 |
-| Policy variants | Selected by the owner; prod changes soak in log-only first (§6.6) | A selection applies to test at once and to prod at the next promotion, compiled into that version so the ledger limit and the engine's limit change together; the prod soak is not built | D-023, D-033, BL-20 |
-| Policy sessions | A temporal-policy change invalidates sessions (§6.6) | A run renews its policy session after the gateway's 409, at most five times; durable limits do not depend on the session | D-032 |
+| Policy variants | Selected by the owner; prod changes soak in log-only first (§6.6) | A selection applies to test at once, and a test promotion keeps the test engine on the selection, never on the version's own compiled option where that differs, including a selection made while the promotion is in flight. Prod takes it only with a version compiled under it: a promotion gate, then a sync of exactly that version's options for the tools it binds, audited as `policy.variant.applied`. A prod rollback needs its target compiled under what prod enforces. Live versions compiled under an earlier selection are listed as `staleVersions`. The prod soak is not built | D-023, D-033, BL-20 |
+| Policy sessions | A temporal-policy change invalidates sessions (§6.6) | A run renews its policy session after the gateway's 409, at most five times; durable limits do not depend on the session. A 409 or a denial of a resend leaves an open write open, with its share of the limit | D-032, D-036 |
 | Untrusted text | Rule of Two (§9.3) | The compiler tracks untrusted text and refuses an agent that reads it while holding a write; every write an agent holds is limited to one call per run at the ledger. Tool results still count as trusted | D-029, BL-21 |
 | Agent Contexts | Created per tenant environment | Created by the deployer through the SDK at run time and removed by `make destroy` | D-011 |
 | Sandbox TMS | A real running system of record | AWS Lambda on Aurora PostgreSQL through the Data API, with a change log and a switch that commits a write and drops its response; a reset voids posted charges instead of deleting them | D-014, D-031 |
@@ -2381,6 +2383,8 @@ are otherwise unchanged and remain the target.
 | Model attribution | A tagged application inference profile per tenant (§5.3) | One per tenant environment and model; the pooled executor holds `application-inference-profile/*` in its own account because profile ids are generated | D-034 |
 | Webhooks | Signed deliveries | As designed; the signing secret lives only in Secrets Manager and the registry keeps its name | D-028 |
 | Tracing | AgentCore Observability and OpenTelemetry (§11.1) | ADOT preloaded in the agent host image; CloudWatch Transaction Search enabled by two API calls at deploy | D-024 |
+| End of a wait | An approval compiles to a `.waitForTaskToken` task whose `Catch` leads to escalation or expiry (§6.3, §7.3) | Every answer to an approval stage or an operator park, and the last approval stage's expiry, passes through a plain `wait_end` task that records how the wait ended (`approval.decided` with the decider, `approval.expired`, `run.resumed`) and continues to the same state whether it succeeds or not; an escalation is recorded by the escalated stage's own task. The decider's user id travels in the `SendTaskSuccess` output. `run.parked` and `run.resumed` name the step and, in a `foreach`, the element, and the run stays parked while any wait is open, since elements over a read can wait at the same time | D-038 |
+| Time-outs | Every `Task` times out at its step's time-out (§6.3), which also bounds an agent outside its host (§6.8) | The executor keeps each attempt within the step's time-out, every call and model try in it included, and the step's `Task` state times out 30 s later, within the executor function's 330 s. A step time-out may be at most 300 s. Tasks with no time-out of their own (the record of a wait's end, compensation, the closing tasks) time out at 360 s, after the function, so Step Functions never retries one beside an invocation that still runs | D-040 |
 | Lost responses | Reconciled by the ledger (§6.4) | The state machine retries a pending write after the ledger's in-flight window (135 s); a native write in `UNKNOWN` is resent under its key; a write nobody can settle parks for an operator, who decides retry, continue or abandon | D-025 |
 | Enforcement mode | The owner switches enforcement on (§6.6) | The control plane may switch `LOG_ONLY` and `ENFORCE` through the pool's `deployer` role and reads the mode back; a redeploy can only reset it to `ENFORCE`; drift is shown | D-026 |
 | Cross-account roles | `starter` and `reader` are tenant-scoped (§9.2) | Both refuse a session without their tags; every state machine, execution, object prefix and ledger partition they reach follows the session's tenant (and environment for `starter`) | D-026, D-027 |
@@ -2389,3 +2393,5 @@ are otherwise unchanged and remain the target.
 | Egress | Allow-list and redaction in the response interceptor (§9.3) | Not built; every outbound write needs a bound approval | BL-17 |
 | Sensitive documents | Lake Formation filtering (§6.7) | Not built; sensitive documents stay out of the graph | BL-18 |
 | Rotation and WAF | Secret rotation; AWS WAF on CloudFront | Off in `dev` and `demo` | BL-03, BL-04 |
+| Deploy safety | A platform deploy does not fail or repeat any in-flight step (NFR-23) | While a ready control-plane task exists, the load balancer sends traffic only to tasks that have migrated the registry and started their workers (`/readyz`), so on an update a migration that never succeeds leaves the old tasks serving and fails the deploy through the circuit breaker. A load balancer whose targets are all unhealthy routes to all of them, so on a first deployment whose migration keeps failing the only task does receive requests; none can come from outside the VPC yet, because CloudFront arrives with the Web stack, after the Cell stack. Registry migrations expand, then contract, enforced by a test | D-039, `docs/CONTRIBUTING.md` rule 14 |
+| Evaluation gate | The suite runs in test before promotion and its result gates prod (§11) | The harness runs on the pinned models from a workstation and writes `evals/results/`; a deployed stage cannot run or record a suite, so prod promotion stays closed | D-037, BL-22 |

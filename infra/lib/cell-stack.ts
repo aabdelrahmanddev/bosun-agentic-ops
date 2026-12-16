@@ -537,7 +537,9 @@ export class CellStack extends Stack {
       // connection wakes the cluster (15-30 s) and fails after its 5 s connect time-out, the next attempt follows
       // 10 s later, then the migration, so ready by about 75 s; the target group then needs two passing checks
       // 30 s apart, healthy by about 135 s. 180 s leaves a margin. A task that never gets ready is replaced after
-      // it, and the circuit breaker rolls back after three such tasks, failing the stack and `make deploy`.
+      // it. After three such tasks the circuit breaker fails the deployment: an update rolls back to the previous
+      // one, failing the stack and `make deploy`; a first deployment has nothing to roll back to, so it is marked
+      // failed and no more tasks start (D-039).
       healthCheckGracePeriod: Duration.seconds(180),
       enableExecuteCommand: false,
     });
@@ -572,8 +574,10 @@ export class CellStack extends Stack {
       protocol: elbv2.ApplicationProtocol.HTTP,
       targets: [service],
       deregistrationDelay: Duration.seconds(15),
-      // Readiness, not liveness: a task whose migrations never succeed must not take traffic or complete a
-      // deployment. `/readyz` stays 200 once ready, so a registry outage does not mark every task unhealthy.
+      // Readiness, not liveness: a task whose migrations never succeed takes no traffic while another task is
+      // ready, and never completes a deployment. With no ready task the load balancer routes to all of them (it
+      // fails open), as on a first deployment, which nothing outside the VPC can reach yet (D-039). `/readyz`
+      // stays 200 once ready, so a registry outage does not mark every task unhealthy.
       healthCheck: {
         path: CONTROL_PLANE_READY_PATH,
         healthyHttpCodes: '200',

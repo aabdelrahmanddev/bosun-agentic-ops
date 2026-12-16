@@ -25,9 +25,11 @@ declare module 'fastify' {
 /**
  * Whether the process may take traffic (`/readyz`): false until `main.ts` has migrated the registry and started
  * the workers, then true for the life of the process. The load balancer's target group checks it, so a task whose
- * migrations never succeed never becomes healthy and the deployment circuit breaker rolls the deploy back. It is
- * deliberately not a deep check once ready: a registry blip would mark every task unhealthy at once, and ECS would
- * replace them all in the middle of the outage.
+ * migrations never succeed never becomes healthy and the deployment circuit breaker marks the deployment failed,
+ * rolling back to the earlier deployment if there is one. It keeps traffic off such a task only while another task
+ * is ready: a load balancer whose targets are all unhealthy sends requests to all of them, as on a first deployment
+ * (D-039). It is deliberately not a deep check once ready: a registry blip would mark every task unhealthy at once,
+ * and ECS would replace them all in the middle of the outage.
  */
 export class Readiness {
   #ready = false;

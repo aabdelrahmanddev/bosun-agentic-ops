@@ -69,6 +69,12 @@ export interface ReplaySessions {
   readonly sessions: readonly RecordedSession[];
 }
 
+/**
+ * The passes `applySelection` makes over an engine before it gives up. A pass after the first means the selection
+ * changed while the previous pass was writing, which takes someone selecting again within seconds.
+ */
+const SELECTION_PASSES = 3;
+
 export class PoliciesService {
   readonly #deps: Deps;
   readonly #pack: Pack;
@@ -140,7 +146,8 @@ export class PoliciesService {
 
   /**
    * The option of each variant group that an environment's engine enforces, as the registry recorded it when it
-   * put the policy there (`syncEnvironment` is the only writer). A group with no option active there is absent.
+   * put the policy there (`syncEnvironment` and `applySelection` are the only writers). A group with no option
+   * active there is absent.
    */
   async enforcedByGroup(sql: Sql, environment: Environment): Promise<Map<string, string>> {
     const records = await loadPolicies(sql, { kind: 'variant' });
@@ -371,12 +378,11 @@ export class PoliciesService {
       return environmentsOf(sql);
     });
     for (const environment of environments.filter((candidate) => candidate === 'test')) {
-      // Test takes the selection as it now stands for the tool, read back after the commit above.
-      const inForce = await this.#deps.db.tenant(tenantId, (sql) => this.effectiveVariants(sql));
-      await this.syncEnvironment(tenantId, environment, auth.userId, signal, {
-        variants: inForce
-          .filter((variant) => variant.tool === request.tool)
-          .map((variant) => variant.variantId),
+      // Every group of the tool: a selection is kept per tool, so it decides what is in force for each of them.
+      await this.applySelection(tenantId, environment, auth.userId, signal, {
+        groups: this.#pack.loaded.manifest.variantGroups
+          .filter((candidate) => candidate.tool === request.tool)
+          .map((candidate) => candidate.id),
         cause: { selection: { tool: request.tool, variantId: request.variantId } },
       });
     }
@@ -390,12 +396,49 @@ export class PoliciesService {
   }
 
   /**
+   * Puts an environment's engine on the option in force, the selection or the group's default, for each of the
+   * given variant groups, and removes the other options of those groups; other groups are left as they are. This
+   * is how a selection applies to test at once (D-033): `select` calls it for the groups of the tool it changed,
+   * and a test promotion for the groups its version binds, whatever that version was compiled under.
+   *
+   * No lock spans a sync: each engine call is followed by its own registry write, so that a failure part-way leaves
+   * the registry saying what the engine holds. Two syncs can therefore interleave, and one that read the selection
+   * just before another selection committed could write the older option after that selection's own sync ended.
+   * So each pass reads the selection again once it has written, and another pass follows while it has moved: when
+   * the syncs in flight have ended without an error, the engine holds the last selection.
+   */
+  async applySelection(
+    tenantId: TenantId,
+    environment: Environment,
+    actor: string,
+    signal: AbortSignal,
+    scope: { groups: readonly string[]; cause: JsonObject },
+  ): Promise<void> {
+    const inForce = async (sql: Sql): Promise<string[]> => {
+      const selected = await this.effectiveByGroup(sql);
+      return scope.groups.flatMap((groupId) => {
+        const variantId = selected.get(groupId);
+        return variantId === undefined ? [] : [variantId];
+      });
+    };
+    for (let pass = 1; pass <= SELECTION_PASSES; pass += 1) {
+      const { variants } = await this.#sync(tenantId, environment, actor, signal, inForce, scope.cause);
+      const now = await this.#deps.db.tenant(tenantId, inForce);
+      if (now.length === variants.length && now.every((variantId, index) => variantId === variants[index]))
+        return;
+    }
+    throw conflict(
+      `The variant selection kept changing while the ${environment} policy engine was being brought in line with ` +
+        'it. Try again.',
+    );
+  }
+
+  /**
    * Installs exactly the given variants in an environment's engine, one per variant group, and removes the other
    * options of those groups; groups not named are left as they are, so promoting a workflow never changes the limit
-   * of a tool it does not bind (D-033). It does not read the selection: the caller says what to install. A selection
-   * passes what it just committed for its tool (test); a promotion passes the options its bundle was compiled
-   * under, so a selection committed while the promotion is in flight cannot slip into the engine. A change of the
-   * engine is audited as `policy.variant.applied`, with what caused it.
+   * of a tool it does not bind (D-033). It does not read the selection: a prod promotion passes the options its
+   * bundle was compiled under, which its gate checked against the selection, so a selection committed while the
+   * promotion is in flight cannot slip into prod. Test follows the selection instead (`applySelection`).
    */
   async syncEnvironment(
     tenantId: TenantId,
@@ -404,8 +447,39 @@ export class PoliciesService {
     signal: AbortSignal,
     scope: { variants: readonly string[]; cause: JsonObject },
   ): Promise<{ added: string[]; removed: string[] }> {
+    const { added, removed } = await this.#sync(
+      tenantId,
+      environment,
+      actor,
+      signal,
+      async () => scope.variants,
+      scope.cause,
+    );
+    return { added, removed };
+  }
+
+  /**
+   * One pass over an environment's engine: installs the variants `target` names, read in the transaction that reads
+   * the registry's record of what the engine holds, and removes the other options of their groups. A change of the
+   * engine is audited as `policy.variant.applied`, with what caused it.
+   */
+  async #sync(
+    tenantId: TenantId,
+    environment: Environment,
+    actor: string,
+    signal: AbortSignal,
+    target: (sql: Sql) => Promise<readonly string[]>,
+    cause: JsonObject,
+  ): Promise<{ variants: readonly string[]; added: string[]; removed: string[] }> {
+    const admin = this.#deps.ports.policyAdmin;
+    const gatewayArn = await admin.gatewayArn({ tenantId, environment, signal });
+    const now = this.#deps.clock.now();
+    const { variants, records } = await this.#deps.db.tenant(tenantId, async (sql) => ({
+      variants: await target(sql),
+      records: await loadPolicies(sql, { kind: 'variant' }),
+    }));
     const offered = this.#pack.variants();
-    const effective = scope.variants.map((variantId) => {
+    const effective = variants.map((variantId) => {
       const variant = offered.find((candidate) => candidate.variantId === variantId);
       if (variant === undefined)
         throw new PlatformError('internal', `"${variantId}" is not a variant of the pack.`);
@@ -420,10 +494,6 @@ export class PoliciesService {
       const group = this.#pack.groupOf(variantId);
       return group !== undefined && groups.includes(group.id);
     };
-    const admin = this.#deps.ports.policyAdmin;
-    const gatewayArn = await admin.gatewayArn({ tenantId, environment, signal });
-    const now = this.#deps.clock.now();
-    const records = await this.#deps.db.tenant(tenantId, (sql) => loadPolicies(sql, { kind: 'variant' }));
     const added: string[] = [];
     const removed: string[] = [];
     for (const variant of effective) {
@@ -503,12 +573,12 @@ export class PoliciesService {
           actor,
           action: 'policy.variant.applied',
           subject: environment,
-          details: { environment, added, removed, cause: scope.cause },
+          details: { environment, added, removed, cause },
           at: now,
         }),
       );
     }
-    return { added, removed };
+    return { variants, added, removed };
   }
 
   /**

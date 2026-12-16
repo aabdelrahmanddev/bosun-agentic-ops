@@ -88,8 +88,11 @@ Lifecycle of §6.2:
    candidate for each tool it calls. With the freight pack's permits and the selected variant the bundle compiles
    with no warning.
 2. **test → staging.** The evaluation suite passes on the pinned models of the stage (`infra/lib/config.ts`). Run
-   `npm run eval -w @bosun/evals -- --suite manifest-discrepancy` with AWS credentials and a price table. It writes
+   `npm run eval -w @bosun/evals -- --suite manifest-discrepancy --stage <stage>` (or `make eval STAGE=<stage>`)
+   with AWS credentials; without `--stage` the harness takes `BOSUN_STAGE`, then `dev`. Prices come from
+   `--prices <file>`, `evals/prices.local.json`, or by default the table pinned in `infra/lib/config.ts`. It writes
    one `EvaluationResult` per agent and model to `evals/results/` and exits 0 only if every gate criterion holds.
+   A deployed stage does not record that result yet, so promotion to prod stays closed there (D-037, BL-22).
    A role's fallback model is cleared for this workflow only when the suite also passes on it
    (`--model fallback`). Policy verification and replay reports must be attached, and security must approve.
 3. **staging → prod.** The weighted shift (10 % → 50 % → 100 %) must stay within the canary thresholds, and a

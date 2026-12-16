@@ -66,8 +66,8 @@ Output, both points:
 - "The gateway may retry requests to interceptor Lambda functions in case of failures or timeouts", so
   interceptors must be idempotent.
 - **Not stated**: what the gateway does when the interceptor errors or times out for an MCP target, and the order
-  between the request interceptor and the policy engine for MCP targets. Both are conformance tests
-  (`services/interceptor/test/conformance`), and the interceptor is written so that either order is safe.
+  between the request interceptor and the policy engine for MCP targets. Both need live conformance checks
+  (VERIFICATION.md §9). The local interceptor tests cannot establish the managed gateway's behaviour.
 
 ## Policy in AgentCore [V, 2026-12-13]
 
@@ -135,6 +135,23 @@ is the check to run on every policy file.
   curation proposals (list, get, accept, reject). Calls are SigV4-signed and run as the signer.
 - Sources: Glue Data Catalog and Bedrock Knowledge Bases. Regions: us-east-1, us-west-2, eu-west-1.
 - No CloudFormation support, no export, 2 concurrent `ExecuteSql` per account.
+
+## Lambda and Step Functions time-outs [V, 2026-12-14]
+
+Pages: "Configure Lambda Event Function timeout" and "Understanding the Lambda execution environment lifecycle" in
+the Lambda developer guide; "Handling errors in Step Functions workflows" in the Step Functions developer guide.
+The compiler's time-outs and retries rest on these (D-038, D-040).
+
+- A function's time-out is at most 1,800 s (30 minutes). The executor's is 330 s
+  (`EXECUTOR_FUNCTION_TIMEOUT_SECONDS`).
+- The `Init` phase is limited to 10 s. If it does not finish, Lambda runs it again at the first invocation, inside
+  the function's time-out. The limit does not apply with provisioned concurrency, SnapStart or Lambda Managed
+  Instances, none of which the stacks use.
+- A function that times out or crashes during an invocation has its environment reset: the runtime is shut down.
+- Step Functions reports a Lambda time-out as `Sandbox.Timedout` on newer runtimes and `Lambda.Unknown` on older
+  ones; the guide does not name which runtimes are newer, and suggests matching both.
+- `States.Timeout` is a task state running past its `TimeoutSeconds`; `States.TaskFailed` matches every error
+  except `States.Timeout`.
 
 ## Models [V for the ids, 2026-12-12; access not tested]
 

@@ -4,8 +4,18 @@ Turns `SYSTEM_DESIGN.md` into work packages. Scope is Phase A of the design's ro
 `docs/DECISIONS.md` D-004 for what that leaves out.
 
 Status values: **done** (built and its local checks pass), **built, not run on AWS** (code and local tests exist;
-nothing was deployed, see `docs/BLOCKED.md`), **not built**. Updated at the end of the build (2026-12-14); what each
+nothing was deployed, see `docs/BLOCKED.md`), **not built**. Updated 2026-12-16. What each
 package leaves out is in `docs/BACKLOG.md`, and the local checks are in `docs/VERIFICATION.md`.
+
+## Phase A closeout, 2026-12-16
+
+- [x] Recover both review rounds in the original worktree and check AWS identity. No profile or credentials (B-01).
+- [x] Check the executor, compiled routes, wait projections and web log together. Fixed standalone gate traces,
+  stale escalation links and callback delivery order (D-041).
+- [x] Retake the 22 fixture and five architecture screenshots. Capture the full run log in both themes.
+- [x] Local CI and security checks passed. Vitest passed 2,238 cases and skipped three AWS cases. All 12
+  architecture checks passed. See [verification](VERIFICATION.md) and [handoff](HANDOFF.md).
+- [ ] Deploy, exercise real models, rehearse twice and verify teardown after AWS access is available.
 
 ## Slices
 
@@ -38,7 +48,7 @@ checked with the tests that need no AWS, so **no slice is done yet**: all five a
 | WP-09 | `services/control-plane` | Registry with row-level security, sign-in, API, compile and release, deployer, trigger admission, approvals, run projector, drafting, policy path, ontology registry, live run stream | WP-02, WP-03 | S1–S5 | built, not run on AWS |
 | WP-10 | `web/` | The web app: Connect, Understand, Describe, Govern, Run, Learn, approvals inbox | WP-01 | S4–S5 | built, not run on AWS |
 | WP-11 | `context/` | Core ontology of the freight pack, source configurations, context setup | WP-01 | S4 | built, not run on AWS |
-| WP-12 | `evals/` | Evaluation datasets, harness, promotion gate | WP-02 | S5 | built, not run on AWS |
+| WP-12 | `evals/` | Evaluation datasets, harness, promotion gate. The job that runs a suite for a deployed stage and records its result is not built (D-037, BL-22) | WP-02 | S5 | built, not run on AWS |
 | WP-13 | `demo/` | Demo runner, architecture page, runbook | all | all | built, not run on AWS |
 | WP-14 | `docs/` | Operations, security, verification, handoff; design brought in line with the build | all | all | done |
 

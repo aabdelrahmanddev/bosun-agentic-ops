@@ -1,5 +1,13 @@
-import { type AnyRouteName, allRoutes } from '@bosun/contracts';
+import { type AnyRouteName, allRoutes, RunEventSchema } from '@bosun/contracts';
 import { describe, expect, it } from 'vitest';
+import {
+  DEMO_CARGO,
+  approvalId as fixtureApprovalId,
+  runId as fixtureRunId,
+  hash,
+  USERS,
+} from '../preview/fixtures/base.ts';
+import { runSummary, type ScriptedRun } from '../preview/fixtures/run.ts';
 import { SAMPLE_MANIFEST } from '../preview/fixtures/workflow.ts';
 import { createFixtureTransport } from '../preview/fixtureTransport.ts';
 import { createApiClient } from '../src/api/client.ts';
@@ -117,7 +125,8 @@ describe('the preview fixtures', () => {
       params: { name },
       body: { environment: 'test' },
     });
-    expect(rolledBack.workflow.live.test).toBe(1);
+    // Back to the version that was live in test before this one.
+    expect(rolledBack.workflow.live.test).toBe(saved.version.version - 1);
 
     // Govern.
     await api.call('listPolicies');
@@ -344,6 +353,162 @@ describe('the preview fixtures', () => {
     expect(runs).toHaveLength(1);
   });
 
+  it('give each seeded run its own shipment and cost, the failed one the cheapest', async () => {
+    const { api } = fixtureWorkspace();
+    const { runs } = await api.call('listRuns', { query: {} });
+    const costs = new Map(runs.map((run) => [run.status, run.costMicroUsd]));
+    expect(new Set(runs.map((run) => run.costMicroUsd)).size).toBe(runs.length);
+    expect(costs.get('failed')).toBeLessThan(
+      Math.min(...runs.filter((run) => run.status !== 'failed').map((run) => run.costMicroUsd)),
+    );
+    const { approvals } = await api.call('listApprovals', { query: {} });
+    expect(new Set(approvals.map((approval) => approval.summary)).size).toBe(approvals.length);
+    // The total an ended run reports is the sum of its model calls.
+    for (const run of runs.filter((candidate) => candidate.endedAt !== undefined)) {
+      const { events } = await api.call('listRunEvents', { params: { runId: run.runId }, query: {} });
+      const end = events.find((event) => event.type === 'run.completed' || event.type === 'run.failed');
+      expect(end !== undefined && 'costMicroUsd' in end && end.costMicroUsd).toBe(run.costMicroUsd);
+    }
+  });
+
+  it('hash with SHA-256, so two versions never share a short hash', async () => {
+    expect(hash('abc')).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+    const { api } = fixtureWorkspace();
+    const { versions } = await api.call('listOntologyVersions');
+    expect(new Set(versions.map((version) => version.turtleHash.slice(0, 12))).size).toBe(versions.length);
+  });
+
+  it('date the live ontology version before the bundle compiled against it was signed', async () => {
+    const { api } = fixtureWorkspace();
+    const { versions } = await api.call('listOntologyVersions');
+    const { workflows } = await api.call('listWorkflows');
+    const name = workflows[0]?.name;
+    if (name === undefined) {
+      throw new Error('The fixtures hold no workflow.');
+    }
+    const { version } = await api.call('getWorkflowVersion', { params: { name, version: 1 } });
+    // The bundle is signed when the version is promoted (the fixtures sign it then, as the deployer does).
+    const signedAt = version.promotedAt ?? version.createdAt;
+    const ontology = versions.find((candidate) => candidate.ref === version.ontologyVersion);
+    expect(ontology?.approvedAt !== undefined && ontology.approvedAt < signedAt).toBe(true);
+    expect(ontology?.uploadedAt.prod !== undefined && ontology.uploadedAt.prod < signedAt).toBe(true);
+  });
+
+  it('date every seeded record in one order, so no screen shows a thing used before it existed', async () => {
+    const { api } = fixtureWorkspace();
+    const name = 'manifest-discrepancy';
+    const at = (label: string, iso: string | undefined): [string, number] => {
+      if (iso === undefined) {
+        throw new Error(`The fixtures give no time for ${label}.`);
+      }
+      return [label, Date.parse(iso)];
+    };
+    const me = await api.call('me');
+    const { connections } = await api.call('listConnections', { query: { environment: 'test' } });
+    const { versions: ontology } = await api.call('listOntologyVersions');
+    const { elements } = await api.call('listOntologyElements');
+    const enforcement = await api.call('getEnforcementMode');
+    const { policies } = await api.call('listPolicies');
+    const { selections } = await api.call('listPolicyVariants');
+    const { versions } = await api.call('getWorkflow', { params: { name } });
+    const signed = async (version: number) =>
+      (await api.call('getBundle', { params: { name, version } })).bundle.signature?.signedAt;
+    const { runs } = await api.call('listRuns', { query: {} });
+    const { approvals } = await api.call('listApprovals', { query: {} });
+    const { requests } = await api.call('listOperatorRequests');
+    const { proposals } = await api.call('listImprovements');
+
+    const ontologyOf = (number: number) => ontology.find((version) => version.version === number);
+    const versionOf = (number: number) => versions.find((version) => version.version === number);
+    const reviewed = elements.flatMap((element) =>
+      element.review.reviewedAt === undefined ? [] : [element.review.reviewedAt],
+    );
+    const latest = (times: readonly string[]) => [...times].sort().at(-1);
+    const earliest = (times: readonly string[]) => [...times].sort().at(0);
+    const baseline = policies.filter((policy) => policy.kind === 'baseline');
+
+    const timeline = [
+      at('workspace created', me.tenant.createdAt),
+      at('baseline installed', earliest(baseline.map((policy) => policy.createdAt))),
+      at('first connection', earliest(connections.map((connection) => connection.createdAt))),
+      at('last connection', latest(connections.map((connection) => connection.createdAt))),
+      at('@11 approved', ontologyOf(11)?.approvedAt),
+      at('@11 in the test graph', ontologyOf(11)?.uploadedAt.test),
+      at('@11 in prod', ontologyOf(11)?.uploadedAt.prod),
+      at('test enforcing', enforcement.environments.find((state) => state.environment === 'test')?.updatedAt),
+      at(
+        'baseline enforcing',
+        latest(baseline.flatMap((policy) => policy.activations.map((a) => a.activatedAt))),
+      ),
+      at('workflow @1 created', versionOf(1)?.createdAt),
+      at('workflow @1 signed', await signed(1)),
+      at('€500 selected', selections[0]?.selectedAt),
+      at('elements reviewed', latest(reviewed)),
+      at('@12 approved', ontologyOf(12)?.approvedAt),
+      at('@12 in the test graph', ontologyOf(12)?.uploadedAt.test),
+      at('@12 in prod', ontologyOf(12)?.uploadedAt.prod),
+      at('workflow @2 created', versionOf(2)?.createdAt),
+      at('workflow @2 signed', await signed(2)),
+      at('first run started', earliest(runs.map((run) => run.startedAt))),
+      at('first approval asked', earliest(approvals.map((approval) => approval.createdAt))),
+      at('first operator request', earliest(requests.map((request) => request.requestedAt))),
+      at('last operator request', latest(requests.map((request) => request.requestedAt))),
+      at('suggestions drawn', earliest(proposals.map((proposal) => proposal.createdAt))),
+    ];
+    for (const [index, [label, time]] of timeline.entries()) {
+      const before = timeline[index - 1];
+      if (before !== undefined) {
+        expect(time, `${label} is not before ${before[0]}`).toBeGreaterThanOrEqual(before[1]);
+      }
+    }
+    // Prod enforces from the same moment, and the €500 selection is the one compiled into @2, not @1 (D-033).
+    expect(new Set(enforcement.environments.map((state) => state.updatedAt)).size).toBe(1);
+    expect(selections[0]?.variantId).toBe('variant_run_fee_limit_50000');
+    // Each workflow version names the ontology version that was in prod when it was created.
+    for (const version of versions) {
+      const pinned = ontology.find((candidate) => candidate.ref === version.ontologyVersion)?.uploadedAt.prod;
+      expect(pinned !== undefined && pinned < version.createdAt).toBe(true);
+    }
+    // Each run's approval and operator requests come after the run started.
+    for (const run of runs) {
+      const own = [
+        ...approvals.filter((approval) => approval.runId === run.runId).map((approval) => approval.createdAt),
+        ...requests.filter((request) => request.runId === run.runId).map((request) => request.requestedAt),
+      ];
+      expect(own.every((time) => time > run.startedAt)).toBe(true);
+    }
+  });
+
+  it('date each operator request at the park that asked for it, a replaced request included', async () => {
+    const { api } = fixtureWorkspace();
+    const { requests } = await api.call('listOperatorRequests');
+    const runIds = [...new Set(requests.map((request) => request.runId))];
+    expect(requests.some((request) => request.state === 'superseded')).toBe(true);
+    for (const runId of runIds) {
+      const { events } = await api.call('listRunEvents', { params: { runId }, query: {} });
+      const parks = events.flatMap((event) =>
+        event.type === 'run.parked' && event.reason === 'operator' ? [event.time] : [],
+      );
+      const asked = requests
+        .filter((request) => request.runId === runId)
+        .map((request) => request.requestedAt)
+        .sort();
+      expect(asked).toEqual(parks);
+    }
+  });
+
+  it('cite as many runs in a suggestion as its summary speaks of', async () => {
+    const { api } = fixtureWorkspace();
+    const { proposals } = await api.call('listImprovements');
+    const words = ['no', 'one', 'two', 'three', 'four', 'five'];
+    for (const proposal of proposals) {
+      const spoken = words.findIndex((word) =>
+        new RegExp(`\\b${word}\\b (runs|manifests)`, 'i').test(proposal.summary),
+      );
+      expect(spoken).toBe(proposal.evidenceRuns.length);
+    }
+  });
+
   it('refuse a workflow whose agent holds a monetary tool', async () => {
     const { api } = fixtureWorkspace();
     const { draft } = await api.call('draftWorkflow', { body: { description: 'Anything.' } });
@@ -432,6 +597,13 @@ describe('the scripted run (demo stage 7)', () => {
       ['allowed', 'succeeded'],
       ['denied', 'not_called'],
     ]);
+    // The approval task of an element of a `foreach` names the element it waits for (D-038).
+    const deniedFee = fees[2];
+    const waitsFor = deniedFee?.type === 'tool.called' ? deniedFee.itemKey : undefined;
+    expect(waitsFor).toEqual(expect.any(String));
+    expect(parked.events.at(-1)).toEqual(
+      expect.objectContaining({ reason: 'approval', stepId: 'post-fees', itemKey: waitsFor }),
+    );
     const summary = await workspace.api.call('getRun', { params: { runId: run.runId } });
     expect(summary.run.status).toBe('parked');
 
@@ -462,6 +634,20 @@ describe('the scripted run (demo stage 7)', () => {
     expect(events.map((event) => event.seq)).toEqual(events.map((_event, index) => index));
 
     const after = events.slice(events.findIndex((event) => event.type === 'approval.decided'));
+    // As the wait_end task and the approved lane emit them (D-038): the decision, the resume, then the step
+    // runs again on the approved lane and leaves through its default port.
+    expect(types(after.slice(0, 5))).toEqual([
+      'approval.decided',
+      'run.resumed',
+      'step.started',
+      'tool.called',
+      'step.completed',
+    ]);
+    expect(after[4]).toMatchObject({ port: 'done', outputHash: expect.any(String) });
+    // The end of the wait names the element the approval was for, as its park did.
+    const decidedFor = after[0]?.type === 'approval.decided' ? after[0].itemKey : undefined;
+    expect(decidedFor).toEqual(expect.any(String));
+    expect(after[1]).toEqual(expect.objectContaining({ stepId: 'post-fees', itemKey: decidedFor }));
     const calls = after.filter((event) => event.type === 'tool.called');
     expect(calls[0]).toMatchObject({
       tool: 'tms___postCharge',
@@ -469,12 +655,33 @@ describe('the scripted run (demo stage 7)', () => {
       decision: 'allowed',
       ledgerState: 'COMMITTED',
     });
-    expect(calls.slice(1, 4).map((event) => [event.tool, event.outcome, event.ledgerState])).toEqual([
-      ['tms___correctWeight', 'unknown', 'RESERVED'],
+    // The lost response: the attempt fails with the write open, the next one meets the ledger, looks the change
+    // up and settles it from the recorded result. A transport outcome carries no ledger state.
+    expect(calls.slice(1, 5).map((event) => [event.tool, event.outcome, event.ledgerState])).toEqual([
+      ['tms___correctWeight', 'unknown', undefined],
+      ['tms___correctWeight', 'unknown', undefined],
       ['tms___findChange', 'succeeded', undefined],
       ['tms___correctWeight', 'replayed', 'COMMITTED'],
     ]);
-    expect(types(after)).toContain('step.retried');
+    const firstWeight = after.filter(
+      (event) =>
+        'itemKey' in event && event.stepId === 'correct-weight' && event.itemKey === calls[1]?.itemKey,
+    );
+    expect(firstWeight.map((event) => (event.type === 'tool.called' ? event.tool : event.type))).toEqual([
+      'step.started',
+      'tms___correctWeight',
+      'step.failed',
+      'step.started',
+      'tms___correctWeight',
+      'tms___findChange',
+      'tms___correctWeight',
+      'step.completed',
+    ]);
+    expect(firstWeight[2]).toMatchObject({ attempt: 1, error: { code: 'reconcile_required' } });
+    expect(firstWeight[3]).toMatchObject({ attempt: 2 });
+    // Nothing the executor never emits.
+    expect(types(events)).not.toContain('step.retried');
+    expect(types(events)).not.toContain('context.queried');
     expect(types(events).at(-1)).toBe('run.completed');
 
     const detail = await workspace.api.call('getApproval', { params: { approvalId: approval.approvalId } });
@@ -501,9 +708,170 @@ describe('the scripted run (demo stage 7)', () => {
     workspace.advance(120 * workspace.tickMs);
     const { events, complete } = await workspace.api.call('listRunEvents', { params: { runId }, query: {} });
     expect(complete).toBe(true);
-    expect(events.filter((event) => event.type === 'compensation.completed')).toHaveLength(2);
-    expect(types(events).at(-1)).toBe('run.failed');
+    // The step fails without an event of its own; each void goes through the gateway, newest fee first; the
+    // closing task names the error the state machine failed with, and no step.
+    const after = events.slice(events.findIndex((event) => event.type === 'approval.decided'));
+    expect(after.map((event) => (event.type === 'tool.called' ? event.tool : event.type))).toEqual([
+      'approval.decided',
+      'run.resumed',
+      'compensation.started',
+      'tms___voidCharge',
+      'compensation.completed',
+      'compensation.started',
+      'tms___voidCharge',
+      'compensation.completed',
+      'run.failed',
+    ]);
+    const fees = events.flatMap((event) =>
+      event.type === 'tool.called' && event.tool === 'tms___postCharge' && event.lane === 'step'
+        ? [event.itemKey]
+        : [],
+    );
+    expect(
+      after.filter((event) => event.type === 'compensation.started').map((event) => event.itemKey),
+    ).toEqual([fees[1], fees[0]]);
+    expect(after.at(-1)).toEqual(
+      expect.objectContaining({
+        type: 'run.failed',
+        error: { code: 'approval_invalid', message: 'The run failed (Bosun.ApprovalRejected).' },
+      }),
+    );
+    expect(after.at(-1)).not.toHaveProperty('stepId');
     const { run } = await workspace.api.call('getRun', { params: { runId } });
     expect(run.status).toBe('failed');
+  });
+
+  it('parks for an operator after the last attempt, twice when the task is delivered again, and resumes on the answer', async () => {
+    const workspace = fixtureWorkspace();
+    const { requests } = await workspace.api.call('listOperatorRequests', { query: { state: 'open' } });
+    const open = requests[0];
+    if (open === undefined) {
+      throw new Error('The fixtures hold no open operator request.');
+    }
+    const parked = await workspace.api.call('listRunEvents', { params: { runId: open.runId }, query: {} });
+    const weight = parked.events.filter(
+      (event) => 'stepId' in event && event.stepId === 'correct-weight' && !event.type.startsWith('run.'),
+    );
+    const words = (events: typeof parked.events) =>
+      events.map((event) =>
+        event.type === 'tool.called'
+          ? `${event.tool}:${event.outcome}`
+          : event.type === 'step.started' || event.type === 'step.failed'
+            ? `${event.type}:${event.attempt}`
+            : event.type,
+      );
+    expect(words(weight)).toEqual([
+      'step.started:1',
+      'tms___correctWeight:unknown',
+      'step.failed:1',
+      ...[2, 3, 4].flatMap((attempt) => [
+        `step.started:${attempt}`,
+        'tms___correctWeight:unknown',
+        'tms___findChange:failed',
+        `step.failed:${attempt}`,
+      ]),
+    ]);
+    // The request is for the element whose write is open.
+    expect(open.itemKey).toEqual(expect.any(String));
+    expect(weight.at(-1)).toMatchObject({ itemKey: open.itemKey, error: { code: 'tool_outcome_unknown' } });
+    // The operator task delivered twice: two parks with nothing between them, each naming that element, as the
+    // executor names it (D-038).
+    const park = { type: 'run.parked', reason: 'operator', stepId: 'correct-weight', itemKey: open.itemKey };
+    expect(parked.events.slice(-2)).toEqual([expect.objectContaining(park), expect.objectContaining(park)]);
+
+    await workspace.api.call('decideOperatorRequest', {
+      params: { requestId: open.requestId },
+      body: { decision: 'retry', reason: 'The lookup works again.' },
+    });
+    workspace.advance(60 * 60_000);
+    const after = await workspace.api.call('listRunEvents', {
+      params: { runId: open.runId },
+      query: { after: parked.lastSeq },
+    });
+    // The answer ends the wait of that element; the retry enters the task anew, so its attempt counts from 1.
+    expect(after.events[0]).toEqual(
+      expect.objectContaining({ type: 'run.resumed', stepId: 'correct-weight', itemKey: open.itemKey }),
+    );
+    expect(words(after.events.slice(0, 6))).toEqual([
+      'run.resumed',
+      'step.started:1',
+      'tms___correctWeight:unknown',
+      'tms___findChange:succeeded',
+      'tms___correctWeight:replayed',
+      'step.completed',
+    ]);
+    expect(types(after.events).at(-1)).toBe('run.completed');
+    const { run } = await workspace.api.call('getRun', { params: { runId: open.runId } });
+    expect(run.status).toBe('completed');
+  });
+
+  it('stops its events when cancelled, and records the cancellation in the run, not as an event', async () => {
+    const workspace = fixtureWorkspace();
+    const { runId } = await startParkedRun(workspace);
+    const { run } = await workspace.api.call('cancelRun', {
+      params: { runId },
+      body: { reason: 'Started twice.' },
+    });
+    expect(run.status).toBe('cancelled');
+    workspace.advance(120 * workspace.tickMs);
+    const { events, complete } = await workspace.api.call('listRunEvents', { params: { runId }, query: {} });
+    expect(complete).toBe(true);
+    expect(types(events).at(-1)).toBe('run.parked');
+    expect(types(events)).not.toContain('run.cancelled');
+  });
+
+  it('folds the status as the projector does: parked while the wait of any element is open', () => {
+    const run: ScriptedRun = {
+      runId: fixtureRunId(901),
+      approvalId: fixtureApprovalId(901),
+      startedAt: Date.UTC(2026, 11, 13, 9, 0, 0),
+      initiator: USERS.carla,
+      tick: 1000,
+      cargo: DEMO_CARGO,
+    };
+    const [first, second] = ['0-050e481998748421', '1-425e0f9e8e8f6b6e'];
+    const parked = (itemKey: string) => ({
+      type: 'run.parked',
+      reason: 'operator',
+      stepId: 'recheck',
+      itemKey,
+    });
+    const resumed = (itemKey: string) => ({ type: 'run.resumed', stepId: 'recheck', itemKey });
+    const events = RunEventSchema.array().parse(
+      [
+        {
+          type: 'run.started',
+          workflow: 'manifest-discrepancy@2',
+          bundleHash: hash('bundle'),
+          initiator: run.initiator,
+          persona: 'svc-ocean-import',
+          triggerRef: 'hanse/test/runs/trigger.json',
+        },
+        parked(first),
+        parked(second),
+        // The first element's park delivered again: still one wait.
+        parked(first),
+        resumed(second),
+        resumed(first),
+      ].map((body, seq) => ({
+        tenantId: 'hanse',
+        environment: 'test',
+        runId: run.runId,
+        traceId: 'trace-1',
+        seq,
+        time: new Date(run.startedAt + seq * run.tick).toISOString(),
+        ...body,
+      })),
+    );
+    const statusAfter = (count: number) => runSummary(run, events.slice(0, count)).status;
+    expect([1, 2, 3, 4, 5, 6].map(statusAfter)).toEqual([
+      'running',
+      'parked',
+      'parked',
+      'parked',
+      // The second element answered: the first still waits.
+      'parked',
+      'running',
+    ]);
   });
 });

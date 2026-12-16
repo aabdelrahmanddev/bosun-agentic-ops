@@ -204,9 +204,10 @@ export function compiledStep(ctx: TaskContext, stepId: string): CompiledStep {
 // --- Events -----------------------------------------------------------------------------------------
 
 /**
- * Builds and puts run events. `required` is for the events a run cannot end without (`finish`): their loss
- * fails the task so that it is retried. Other events are the timeline of work whose effect is already
- * durable, and failing that work again because the timeline missed a line would be worse than the gap.
+ * Builds and puts run events. `required` is for the events a run cannot end without (`finish`), and for the
+ * end of a wait, whose task does nothing else (D-038): their loss fails the task so that it is retried. Other
+ * events are the timeline of work whose effect is already durable, and failing that work again because the
+ * timeline missed a line would be worse than the gap.
  */
 export async function emit(
   ctx: TaskContext,

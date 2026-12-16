@@ -3,11 +3,14 @@
 Things the rebuild could not do without the product owner. Each entry says what is blocked, why, what was built
 around it, and the exact steps that unblock it. Everything else continued.
 
-Last updated: 2026-12-13.
+Last updated: 2026-12-16.
 
 ## B-01 No AWS credentials on this machine
 
-**What was checked (2026-12-13).**
+On 2026-12-16 the profile list was still empty and STS returned `NoCredentials`. Both `make doctor` and
+`make eval STAGE=dev` exited 2 before making any model call. The account plan has not been independently checked.
+
+**Original checks (2026-12-13).**
 
 | Command | Result |
 |---|---|
@@ -29,7 +32,8 @@ product owner at a browser. Entering credentials is theirs to do, so nothing was
 
 **What was built around it.** All code, infrastructure-as-code, policies, tests that need no AWS, the web app,
 the architecture page and the documentation. `cdk synth` needs no account and runs in CI. The integration and
-end-to-end suites exist and skip with a clear message until `BOSUN_STAGE` and credentials are present.
+end-to-end tests exist. They skip unless `BOSUN_INTEGRATION=1` (`make test-integration`) or `BOSUN_E2E=1`
+(`make test-e2e`) is set, even where credentials are present, and their names say so.
 
 **To unblock.**
 
@@ -42,8 +46,9 @@ end-to-end suites exist and skip with a clear message until `BOSUN_STAGE` and cr
    ```bash
    aws sts get-caller-identity --profile bosun-dev
    ```
-4. Then follow `docs/OPERATIONS.md`, section "First deployment". It starts with `make doctor`, which repeats the
-   Region and model checks with real calls and writes the evidence into `docs/ENVIRONMENT.md`.
+4. Then follow `docs/OPERATIONS.md`, section "Deploy". It starts with `make doctor`, which repeats the Region and
+   model checks with real calls and prints the results; `npx tsx scripts/doctor.ts --markdown` prints them as a
+   table to paste into `docs/ENVIRONMENT.md`.
 
 ## B-02 The AWS account is on the free plan
 

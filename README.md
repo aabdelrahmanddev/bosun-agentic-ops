@@ -8,8 +8,9 @@ The core idea: **agents propose, deterministic controls decide and execute.** Ev
 Amazon Bedrock AgentCore Gateway, where Policy in AgentCore (Cedar and Dogwood) decides it, and a gateway interceptor
 with a ledger owns idempotency, approval tokens and limits that last across sessions.
 
-> **Status (2026-12-13).** Built and tested locally; **not yet deployed**. There are no AWS credentials on the build
-> machine and the account is still on the free plan, so nothing has run against AWS or a real model yet. See
+> **Status (2026-12-16).** The Phase A implementation passes local checks. **Deployment and live validation are
+> pending.** 2,238 Vitest cases and 12 architecture checks passed. The two Bedrock tests and demo E2E skipped.
+> No AWS profile is configured. The account plan, service access and model calls remain unconfirmed. See
 > [docs/BLOCKED.md](docs/BLOCKED.md) for the three steps that unblock it and [docs/VERIFICATION.md](docs/VERIFICATION.md)
 > for exactly what has and has not been verified.
 

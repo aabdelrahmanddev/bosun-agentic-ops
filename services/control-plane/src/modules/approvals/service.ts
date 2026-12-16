@@ -36,6 +36,8 @@ import { conflict, notFound, safeJson } from '../common.ts';
 import { enqueue, type OutboxRelay } from '../runs/outbox.ts';
 
 const ApprovalRow = z.object({ record: ApprovalRequestSchema });
+const CallbackRow = ApprovalRow.extend({ task_attempt: z.int().nullable() });
+const AWAITING_CALLBACK = 'The request moved to another role. Wait for the new task and try again.';
 const DecisionRow = z.object({
   approval_id: z.string(),
   verdict: z.string(),
@@ -104,29 +106,77 @@ export class ApprovalsService {
       );
       return false;
     }
-    const { taskToken, ...fields } = request;
+    const { taskToken, stage, attempt, ...fields } = request;
+    const now = this.#deps.clock.now();
     const record = ApprovalRequestSchema.parse({
       ...fields,
-      state: 'pending',
-      createdAt: this.#deps.clock.now().toISOString(),
+      state: stage === 'first' ? 'pending' : 'escalated',
+      createdAt: now.toISOString(),
     });
     await this.#deps.db.tenant(owner.tenant_id, async (sql) => {
-      await sql.exec(
-        `INSERT INTO approvals (tenant_id, approval_id, run_id, environment, state, required_role, expires_at, record, task_token)
-         VALUES ($1, $2, $3, $4, 'pending', $5, $6, $7, $8)
-         ON CONFLICT (approval_id) DO UPDATE SET task_token = EXCLUDED.task_token, updated_at = now()
-           WHERE approvals.state IN ('pending', 'escalated')`,
+      const inserted = await sql.exec(
+        `INSERT INTO approvals (tenant_id, approval_id, run_id, environment, state, required_role, expires_at, record, task_token, task_attempt)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         ON CONFLICT (approval_id) DO NOTHING RETURNING approval_id`,
         [
           owner.tenant_id,
           record.approvalId,
           record.runId,
           record.environment,
+          record.state,
           record.requiredRole,
           record.expiresAt,
           JSON.stringify(record),
           taskToken,
+          attempt,
         ],
       );
+      if (inserted === 0) {
+        // The sweeper, a decision and a delivery all lock the same row. The stage takes precedence over
+        // its retry count, so even the last retry of the old role cannot replace the new role's token.
+        const { record: held, task_attempt: previous } = await this.#load(sql, record.approvalId, true);
+        const advancing = held.state === 'pending' && stage === 'escalated';
+        if (!advancing && (held.state !== record.state || (previous !== null && previous >= attempt))) return;
+        if (
+          held.runId !== record.runId ||
+          held.environment !== record.environment ||
+          held.stepId !== record.stepId ||
+          held.itemKey !== record.itemKey ||
+          held.actionHash !== record.actionHash ||
+          (advancing ? held.escalateTo : held.requiredRole) !== record.requiredRole
+        )
+          throw conflict('The callback does not match the approval request.');
+        const next = {
+          ...held,
+          state: record.state,
+          requiredRole: record.requiredRole,
+          expiresAt: record.expiresAt,
+        };
+        await sql.exec(
+          `UPDATE approvals SET task_token = $2, task_attempt = $3, state = $4, required_role = $5,
+             expires_at = $6, record = $7, updated_at = now() WHERE approval_id = $1`,
+          [
+            record.approvalId,
+            taskToken,
+            attempt,
+            next.state,
+            next.requiredRole,
+            next.expiresAt,
+            JSON.stringify(next),
+          ],
+        );
+        if (!advancing) return;
+      }
+      if (stage === 'escalated') {
+        await recordAudit(sql, {
+          tenantId: owner.tenant_id,
+          actor: 'platform',
+          action: 'approval.escalated',
+          subject: record.approvalId,
+          details: { runId: record.runId, requiredRole: record.requiredRole },
+          at: now,
+        });
+      }
     });
     return true;
   }
@@ -147,14 +197,14 @@ export class ApprovalsService {
     return rows.map((row) => row.record);
   }
 
-  async #load(sql: Sql, approvalId: string, forUpdate = false): Promise<ApprovalRequest> {
+  async #load(sql: Sql, approvalId: string, forUpdate = false) {
     const row = await sql.maybe(
-      ApprovalRow,
-      `SELECT record FROM approvals WHERE approval_id = $1${forUpdate ? ' FOR UPDATE' : ''}`,
+      CallbackRow,
+      `SELECT record, task_attempt FROM approvals WHERE approval_id = $1${forUpdate ? ' FOR UPDATE' : ''}`,
       [approvalId],
     );
     if (row === undefined) throw notFound('The approval request');
-    return row.record;
+    return row;
   }
 
   async #decision(sql: Sql, approvalId: string): Promise<ApprovalDecision | undefined> {
@@ -176,14 +226,18 @@ export class ApprovalsService {
 
   async get(auth: AuthContext, approvalId: string) {
     return this.#deps.db.tenant(auth.tenant.tenantId, async (sql) => {
-      const approval = await this.#load(sql, approvalId);
+      const { record: approval, task_attempt: attempt } = await this.#load(sql, approvalId);
       const decision = await this.#decision(sql, approvalId);
       const eligibility = checkApproverEligibility(approval, auth.membership, this.#deps.clock.now());
       return {
         approval,
         ...(decision === undefined ? {} : { decision }),
-        canDecide: eligibility.eligible,
-        ...(eligibility.eligible ? {} : { cannotDecideReason: REASONS[eligibility.reason] }),
+        canDecide: eligibility.eligible && attempt !== null,
+        ...(!eligibility.eligible
+          ? { cannotDecideReason: REASONS[eligibility.reason] }
+          : attempt === null
+            ? { cannotDecideReason: AWAITING_CALLBACK }
+            : {}),
       };
     });
   }
@@ -191,7 +245,7 @@ export class ApprovalsService {
   /** The evidence objects of a request, read from the tenant's bucket with the reader role. */
   async evidence(auth: AuthContext, approvalId: string, signal: AbortSignal): Promise<ApprovalEvidence[]> {
     const tenantId = auth.tenant.tenantId;
-    const approval = await this.#deps.db.tenant(tenantId, (sql) => this.#load(sql, approvalId));
+    const { record: approval } = await this.#deps.db.tenant(tenantId, (sql) => this.#load(sql, approvalId));
     const prefix = tenantObjectPrefix(tenantId, approval.environment);
     const evidence: ApprovalEvidence[] = [];
     for (const ref of approval.evidenceRefs) {
@@ -226,7 +280,7 @@ export class ApprovalsService {
     const tenantId = auth.tenant.tenantId;
     const now = this.#deps.clock.now();
     const result = await this.#deps.db.tenant(tenantId, async (sql) => {
-      const approval = await this.#load(sql, approvalId, true);
+      const { record: approval, task_attempt: attempt } = await this.#load(sql, approvalId, true);
       if ((await this.#decision(sql, approvalId)) !== undefined)
         throw conflict('This request is already decided.');
       const eligibility = checkApproverEligibility(approval, auth.membership, now);
@@ -235,6 +289,7 @@ export class ApprovalsService {
         if (eligibility.reason === 'not_open' || eligibility.reason === 'expired') throw conflict(reason);
         throw new PlatformError('forbidden', reason, { details: { reason: eligibility.reason } });
       }
+      if (attempt === null) throw conflict(AWAITING_CALLBACK);
       const state = request.verdict === 'approve' ? 'approved' : 'rejected';
       const decided = ApprovalRequestSchema.parse({ ...approval, state });
       let tokenNonce: string | undefined;
@@ -299,7 +354,12 @@ export class ApprovalsService {
           environment: decided.environment,
           approvalId: decided.approvalId,
           result: {
-            success: ApprovalTaskOutputSchema.parse({ decision: state, approvalId: decided.approvalId }),
+            // The decider rides along so the executor can record who decided on the run's timeline (D-038).
+            success: ApprovalTaskOutputSchema.parse({
+              decision: state,
+              approvalId: decided.approvalId,
+              decidedBy: decision.decidedBy,
+            }),
           },
         },
         now,
@@ -326,7 +386,8 @@ export class ApprovalsService {
 
   /**
    * Escalates or expires the requests whose time has run out. An expired request fails its task with
-   * `Bosun.ApprovalExpired`, which the state machine routes like a rejection.
+   * `Bosun.ApprovalExpired`, which the state machine treats as its own time-out of the last stage: it records
+   * the expiry and fails the step (D-038).
    */
   async sweep(signal: AbortSignal): Promise<number> {
     // System access: expiry is a clock event across tenants; the due requests say whose they are.
@@ -355,12 +416,13 @@ export class ApprovalsService {
   async #expire(tenantId: TenantId, approvalId: string, signal: AbortSignal): Promise<void> {
     const now = this.#deps.clock.now();
     const outboxId = await this.#deps.db.tenant(tenantId, async (sql) => {
-      const approval = await this.#load(sql, approvalId, true);
+      const { record: approval } = await this.#load(sql, approvalId, true);
       const result = expireApproval(this.#deps.clock, approval);
       if (!result.changed) return undefined;
       const next = result.request;
       await sql.exec(
-        'UPDATE approvals SET state = $2, required_role = $3, expires_at = $4, record = $5, updated_at = now() WHERE approval_id = $1',
+        `UPDATE approvals SET state = $2, required_role = $3, expires_at = $4, record = $5, updated_at = now(),
+           task_attempt = CASE WHEN $2 = 'escalated' THEN NULL ELSE task_attempt END WHERE approval_id = $1`,
         [approvalId, next.state, next.requiredRole, next.expiresAt, JSON.stringify(next)],
       );
       await recordAudit(sql, {

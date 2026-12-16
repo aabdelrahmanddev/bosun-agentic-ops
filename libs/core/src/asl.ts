@@ -4,6 +4,7 @@ import {
   BUILT_IN_PORTS,
   type CompiledStep,
   DEFAULT_PORT,
+  EXECUTOR_FUNCTION_TIMEOUT_SECONDS,
   type ExecutionPlan,
   type JsonObject,
   type JsonValue,
@@ -14,7 +15,12 @@ import {
   STEP_ERRORS,
   type StepErrorName,
 } from '@bosun/contracts';
-import { FOREACH_CONCURRENCY, MAX_STEP_TIMEOUT_SECONDS, THROTTLE_RETRY } from './defaults.ts';
+import {
+  DEFAULT_RETRY,
+  FOREACH_CONCURRENCY,
+  TASK_REPORT_MARGIN_SECONDS,
+  THROTTLE_RETRY,
+} from './defaults.ts';
 import { parseIsoDurationSeconds } from './duration.ts';
 import { DEFAULT_IN_FLIGHT_SECONDS } from './ledger.ts';
 
@@ -26,10 +32,11 @@ import { DEFAULT_IN_FLIGHT_SECONDS } from './ledger.ts';
  * and outputs stay in the tenant's step store and every task is told where by `statePath`.
  *
  * Every task invokes the one executor function with a `StepTaskInput`. What is never in a `Retry` is as
- * important as what is: only errors the executor marks retryable, throttling, a task time-out and Lambda's
- * own service errors are retried. Each of those re-enters the executor, which asks the ledger before it
- * dispatches anything, so a retry by the state machine is never a blind repeat of a write. An outcome the
- * executor could not establish (`Bosun.OutcomeUnknown`) is caught and parked for a person.
+ * important as what is: only errors the executor marks retryable, throttling, a task time-out, Lambda's own
+ * service errors and Lambda stopping the function are retried. Each of those re-enters the executor, which
+ * asks the ledger before it dispatches anything, so a retry by the state machine is never a blind repeat of a
+ * write. An outcome the executor could not establish (`Bosun.OutcomeUnknown`) is caught and parked for a
+ * person.
  */
 
 /** Names of the states that do not belong to a step. */
@@ -46,21 +53,44 @@ export const MAX_STATE_NAME_LENGTH = 80;
 
 /**
  * Errors of the Lambda service itself, as the `lambda:invoke` integration reports them. The function did
- * not finish, so nothing is known about the step; the next attempt asks the ledger.
+ * not finish, so nothing is known about the step; the next attempt asks the ledger. A function that Lambda
+ * stopped at its own time-out is `Sandbox.Timedout` on current runtimes and `Lambda.Unknown` on older ones,
+ * so both are here (Step Functions, "Handling errors in Step Functions workflows", read 2026-12-14).
  */
 const LAMBDA_SERVICE_ERRORS = [
   'Lambda.ServiceException',
   'Lambda.AWSLambdaException',
   'Lambda.SdkClientException',
   'Lambda.Unknown',
+  'Sandbox.Timedout',
 ] as const;
 const LAMBDA_THROTTLED = 'Lambda.TooManyRequestsException';
 
 const LAMBDA_INVOKE = 'arn:aws:states:::lambda:invoke';
 const LAMBDA_INVOKE_AND_WAIT = `${LAMBDA_INVOKE}.waitForTaskToken`;
 
-/** Time allowed for the tasks that close a run. */
-const FINISH_TIMEOUT_SECONDS = 60;
+/**
+ * What a state's clock counts beyond the function's own: a new execution environment's start, which Lambda
+ * limits to 10 s outside the function's time-out, and the invocation's round trip (Lambda, "Understanding the
+ * Lambda execution environment lifecycle", read 2026-12-14).
+ */
+const FUNCTION_START_SECONDS = 30;
+
+/**
+ * The state time-out of the tasks that set no deadline of their own: the record of how a wait ended, the
+ * compensation of a step and the tasks that close the run (D-038). It outlasts the executor function, so Step
+ * Functions never times out an invocation that still runs, and never starts a retry beside one: it gets the
+ * invocation's answer, or Lambda's time-out once Lambda stopped the function and reset its environment, after
+ * which it puts nothing more. A retry therefore follows all of the first invocation's events.
+ */
+const UNTIMED_TASK_TIMEOUT_SECONDS = EXECUTOR_FUNCTION_TIMEOUT_SECONDS + FUNCTION_START_SECONDS;
+
+/**
+ * Where the `wait_end` task's caught error goes: a field that no state reads, so a failed record leaves the
+ * data its next state routes on exactly as the wait left it. A plain path, the same form as the compensation
+ * chain's `$.compensationError`, so it is valid at the top level and inside a `Map` alike.
+ */
+const WAIT_END_ERROR_PATH = '$.waitEndError';
 
 type States = Record<string, JsonObject>;
 
@@ -204,6 +234,26 @@ function portIs(scope: Scope, port: string, next: string): JsonObject {
 }
 
 /**
+ * The task that records how a wait ended (D-038), on the way from the wait to `next`. Only the executor numbers
+ * run events, so the end of a wait is recorded by a task of its own. The run's path must not depend on the
+ * timeline: the output is discarded, and a failure, once the retriers have given up on it, continues to `next`
+ * with the data `next` reads untouched. It touches no tenant system, so it is retried like the closing tasks
+ * and not by the step's plan, which the author may have cut to a single attempt.
+ */
+function waitEnd(step: CompiledStep, scope: Scope, ended: JsonObject, next: string): JsonObject {
+  return invoke(
+    { ...stepEnvelope(step, scope), task: 'wait_end', ended },
+    {
+      ResultPath: null,
+      TimeoutSeconds: UNTIMED_TASK_TIMEOUT_SECONDS,
+      Retry: retriers(DEFAULT_RETRY, { taskTimeout: true }),
+      Catch: [{ ErrorEquals: ['States.ALL'], ResultPath: WAIT_END_ERROR_PATH, Next: next }],
+      Next: next,
+    },
+  );
+}
+
+/**
  * Parks the run for an operator and acts on the decision: `retry` runs `task` again, `continue` goes on
  * with the next step, anything else fails the step with `error`.
  */
@@ -220,6 +270,7 @@ function emitOperatorPark(
     deadlineSeconds: number;
   },
 ): void {
+  const answered = `${park.name}-answered`;
   const decision = `${park.name}-decision`;
   const abandoned = `${park.name}-abandoned`;
   const resultPath = `${scope.slot}.operator`;
@@ -231,9 +282,10 @@ function emitOperatorPark(
       TimeoutSeconds: park.deadlineSeconds,
       Retry: retriers(step.retry, { taskTimeout: false }),
       ...withCatch(catchAll(scope)),
-      Next: decision,
+      Next: answered,
     },
   );
+  states[answered] = waitEnd(step, scope, { by: 'operator', 'result.$': resultPath }, decision);
   let onContinue = scope.next;
   if (park.reason === 'outcome_unknown') {
     // The failed task left no port. The operator established that the write landed, so the step is done.
@@ -274,25 +326,36 @@ function emitApprovalWait(
   },
 ): void {
   const escalated = `${wait.name}.escalated`;
+  const answered = `${wait.name}.answered`;
   const decision = `${wait.name}.decision`;
+  const unanswered = `${wait.name}.unanswered`;
   const expired = `${wait.name}.expired`;
   const resultPath = `${scope.slot}.approval`;
-  const stage = (name: 'first' | 'escalated', onTimeout: string): JsonObject =>
+  // The last stage ends the request when its own time runs out, or when the approval service fails the task
+  // because the request expired there first; either way the expiry is recorded on the way to the failure.
+  const onTimeout = (last: boolean): JsonValue =>
+    last
+      ? {
+          ErrorEquals: ['States.Timeout', STEP_ERRORS.approvalExpired],
+          ResultPath: '$.error',
+          Next: unanswered,
+        }
+      : { ErrorEquals: ['States.Timeout'], ResultPath: '$.error', Next: escalated };
+  const stage = (name: 'first' | 'escalated', last: boolean): JsonObject =>
     invokeAndWait(
       { ...stepEnvelope(step, scope), task: 'approval', origin: wait.origin, stage: name },
       {
         ResultPath: resultPath,
         TimeoutSeconds: wait.expiresSeconds,
         Retry: retriers(step.retry, { taskTimeout: false }),
-        Catch: [
-          { ErrorEquals: ['States.Timeout'], ResultPath: '$.error', Next: onTimeout },
-          ...catchAll(scope),
-        ],
-        Next: decision,
+        Catch: [onTimeout(last), ...catchAll(scope)],
+        Next: answered,
       },
     );
-  states[wait.name] = stage('first', wait.escalates ? escalated : expired);
-  if (wait.escalates) states[escalated] = stage('escalated', expired);
+  states[wait.name] = stage('first', !wait.escalates);
+  if (wait.escalates) states[escalated] = stage('escalated', true);
+  states[answered] = waitEnd(step, scope, { by: 'approval', 'result.$': resultPath }, decision);
+  states[unanswered] = waitEnd(step, scope, { by: 'expiry', origin: wait.origin }, expired);
   states[decision] = {
     Type: 'Choice',
     Choices: [{ Variable: `${resultPath}.decision`, StringEquals: 'approved', Next: wait.onApproved }],
@@ -344,6 +407,8 @@ function emitStep(states: States, step: CompiledStep, scope: Scope, deadlineSeco
   }
 
   const sideEffecting = step.kind === 'tool' && step.risk !== 'read';
+  // The executor starts the step's clock only once it has read the run state, and reports after it ran out;
+  // the margin keeps Step Functions from timing out an attempt that is about to report its own time-out.
   const runTask = (name: string, lane: JsonObject, next: string): void => {
     const catchers: JsonValue[] = [];
     if (sideEffecting) {
@@ -363,7 +428,7 @@ function emitStep(states: States, step: CompiledStep, scope: Scope, deadlineSeco
       {
         ResultSelector: { 'port.$': '$.Payload.port' },
         ResultPath: scope.slot,
-        TimeoutSeconds: step.timeoutSeconds,
+        TimeoutSeconds: step.timeoutSeconds + TASK_REPORT_MARGIN_SECONDS,
         Retry: retriers(step.retry, { taskTimeout: true }),
         ...withCatch([...catchers, ...catchAll(scope)]),
         Next: next,
@@ -499,7 +564,7 @@ export function buildStateMachine(plan: ExecutionPlan, workflow: string): AslDef
       {
         ResultSelector: { 'itemKeys.$': '$.Payload.itemKeys' },
         ResultPath: slot,
-        TimeoutSeconds: step.timeoutSeconds,
+        TimeoutSeconds: step.timeoutSeconds + TASK_REPORT_MARGIN_SECONDS,
         Retry: retriers(step.retry, { taskTimeout: true }),
         ...withCatch(catchAll(top)),
         Next: step.id,
@@ -538,7 +603,8 @@ export function buildStateMachine(plan: ExecutionPlan, workflow: string): AslDef
       { ...stepEnvelope(step, scope), task: 'compensate', 'error.$': '$.error' },
       {
         ResultPath: null,
-        TimeoutSeconds: MAX_STEP_TIMEOUT_SECONDS,
+        // It undoes every committed write of the step, each a call of its own: no step's time-out bounds it.
+        TimeoutSeconds: UNTIMED_TASK_TIMEOUT_SECONDS,
         Retry: retriers(step.retry, { taskTimeout: true }),
         Catch: [{ ErrorEquals: ['States.ALL'], ResultPath: '$.compensationError', Next: next }],
         Next: next,
@@ -556,7 +622,7 @@ export function buildStateMachine(plan: ExecutionPlan, workflow: string): AslDef
       },
       {
         ResultPath: null,
-        TimeoutSeconds: FINISH_TIMEOUT_SECONDS,
+        TimeoutSeconds: UNTIMED_TASK_TIMEOUT_SECONDS,
         Retry: retriers(
           { maxAttempts: 4, intervalSeconds: 2, rate: 2, maxDelaySeconds: 60 },
           { taskTimeout: true },

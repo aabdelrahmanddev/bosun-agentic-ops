@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Transport, TransportRequest } from '../src/api/transport.ts';
 import { ConnectScreen } from '../src/screens/connect/ConnectScreen.tsx';
@@ -47,6 +47,21 @@ describe('the Connect screen', () => {
     renderWithServices(<ConnectScreen />, transport, '/connect');
     expect(await screen.findByText('Transport management system')).toBeTruthy();
     expect(requests.some((request) => request.route === 'createConnection')).toBe(false);
+  });
+
+  it('never says a secret is stored for an AWS role, and dates every card', async () => {
+    renderWithServices(<ConnectScreen />, fixtureWorkspace().transport, '/connect');
+    const sources = await screen.findByRole('heading', { name: 'Procedures and contracts' });
+    const card = sources.closest('section');
+    if (card === null) {
+      throw new Error('The source has no card.');
+    }
+    expect(within(card).getByText('An AWS role; no stored secret')).toBeTruthy();
+    expect(within(card).queryByText(/in the vault/)).toBeNull();
+    expect(within(card).getByText('Last sync')).toBeTruthy();
+    // A tool target is not synced; it says since when it is connected instead of leaving the date out.
+    const slack = screen.getByRole('heading', { name: 'Slack' }).closest('section');
+    expect(slack === null ? null : within(slack).getByText('Connected since')).toBeTruthy();
   });
 
   it('shows how many documents and tables each source holds', async () => {

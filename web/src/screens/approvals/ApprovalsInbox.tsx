@@ -1,9 +1,10 @@
 import type { ApprovalRequest, ApprovalState } from '@bosun/contracts';
 import { Link } from 'react-router';
 import { useRoute } from '../../api/hooks.ts';
+import { useHandlesOperatorRequests } from '../../app/roles.ts';
 import { buttonClass } from '../../ui/Button.tsx';
 import { Card } from '../../ui/Card.tsx';
-import { formatDateTime, formatMoney, roleLabel } from '../../ui/format.ts';
+import { formatDateTime, roleLabel } from '../../ui/format.ts';
 import { Page } from '../../ui/Page.tsx';
 import { Stamp, type StampKind } from '../../ui/Stamp.tsx';
 import { Async, EmptyState, Skeleton } from '../../ui/States.tsx';
@@ -22,6 +23,29 @@ const isOpen = (approval: ApprovalRequest) => approval.state === 'pending' || ap
 /** The inbox refreshes by itself: a request raised by someone else's run should appear without a reload. */
 const INBOX_REFRESH_MS = 5000;
 
+/**
+ * A run can also wait for an operator, and those requests live on the Run screen. An empty inbox says so to
+ * the people who answer them, so "nothing waiting" here is not read as nothing waiting anywhere.
+ */
+function ParkedForOperator() {
+  const handles = useHandlesOperatorRequests();
+  const open = useRoute('listOperatorRequests', handles === true ? { query: { state: 'open' } } : null);
+  const count = open.data?.requests.length ?? 0;
+  if (count === 0) {
+    return null;
+  }
+  return (
+    <Link to="/run">
+      {count === 1 ? 'One run is' : `${count} runs are`} waiting for an operator on the Run screen
+    </Link>
+  );
+}
+
+/**
+ * The inbox names each request by its summary, which states the amount whenever there is one (the executor
+ * writes it from the same amount), so the amount is not repeated beside it. It is on the request itself, beside
+ * the approver's limit.
+ */
 export function ApprovalsInbox() {
   const approvals = useRoute('listApprovals', {}, { refetchMs: INBOX_REFRESH_MS });
 
@@ -37,7 +61,7 @@ export function ApprovalsInbox() {
           return (
             <>
               {waiting.length === 0 ? (
-                <EmptyState title="Nothing is waiting for you">
+                <EmptyState title="No approval is waiting for you" action={<ParkedForOperator />}>
                   When a run reaches something policy does not allow by itself, the request appears here with
                   the exact action, the reason and the evidence.
                 </EmptyState>
@@ -57,7 +81,6 @@ export function ApprovalsInbox() {
                     >
                       <p>{approval.reason}</p>
                       <p className="small soft">
-                        {approval.amount === undefined ? '' : `${formatMoney(approval.amount)} · `}
                         Asked {formatDateTime(approval.createdAt)} · expires{' '}
                         {formatDateTime(approval.expiresAt)}
                       </p>
@@ -95,12 +118,6 @@ export function ApprovalsInbox() {
                             label={APPROVAL_STAMP[approval.state].word}
                           />
                         ),
-                      },
-                      {
-                        header: 'Amount',
-                        cell: (approval) =>
-                          approval.amount === undefined ? '' : formatMoney(approval.amount),
-                        numeric: true,
                       },
                       { header: 'Asked', cell: (approval) => formatDateTime(approval.createdAt) },
                     ]}

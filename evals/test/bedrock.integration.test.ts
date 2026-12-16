@@ -13,7 +13,7 @@ import { SUITE_DIR } from './support/suite.ts';
 const enabled = process.env.BOSUN_INTEGRATION === '1';
 
 describe.skipIf(!enabled)(
-  'the extractor on Bedrock (BOSUN_INTEGRATION=1 to run; needs AWS credentials)',
+  'the extractor on Bedrock (integration: runs only with BOSUN_INTEGRATION=1; needs AWS credentials with Bedrock model access)',
   () => {
     it('extracts the demo manifest and a clean one, each output valid against its schema', {
       timeout: 180_000,

@@ -2,7 +2,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { allRoutes, McpToolNameSchema, RunIdSchema, TenantIdSchema } from '@bosun/contracts';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { Pack } from '../src/modules/policies/pack.ts';
 import { indexRecordedCalls } from '../src/modules/policies/recordings.ts';
@@ -111,24 +111,42 @@ describe('selecting a variant', () => {
   });
 
   // The pack's one variant group limits re-weigh fees per run on tms___postCharge.
+  const FEE_GROUP = 'run_fee_limit';
   const FEE_TOOL = 'tms___postCharge';
   const FIFTY = 'variant_run_fee_limit_50000';
   const HUNDRED = 'variant_run_fee_limit_100000';
   const prodNames = () => h.ports.policyAdmin.names('hanse', 'prod').sort();
+  const testNames = () => h.ports.policyAdmin.names('hanse', 'test').sort();
+  const reportOf = (variantId: string) => `/api/policies/variants/${variantId}/report`;
 
-  /** Saves the manifest workflow as its next version and compiles, evaluates and promotes it to test. */
-  async function nextVersionInTest(): Promise<number> {
+  /** The option of each variant group the registry records as active in an environment's engine. */
+  function enforced(environment: 'test' | 'prod') {
+    return h.db.tenant(hanse, (sql) => h.services.policies.enforcedByGroup(sql, environment));
+  }
+
+  /** Saves the manifest workflow as its next version and compiles it, under the selection in force now. */
+  async function nextDraft(): Promise<number> {
     const saved = allRoutes.createWorkflow.response.parse(
       await ok(h, 'ben', 'createWorkflow', { body: manifestWorkflowDraft('hf-ontology@11') }),
     );
     const version = saved.version.version;
     await ok(h, 'ben', 'compileWorkflowVersion', { params: { name: WORKFLOW, version } });
+    return version;
+  }
+
+  /** Saves the manifest workflow as its next version and compiles, evaluates and promotes it to test. */
+  async function nextVersionInTest(): Promise<number> {
+    const version = await nextDraft();
     await ok(h, 'ben', 'startEvaluation', { params: { name: WORKFLOW, version } });
-    await ok(h, 'ben', 'promoteWorkflowVersion', {
+    expect((await promoteToTest(version)).statusCode).toBe(200);
+    return version;
+  }
+
+  function promoteToTest(version: number) {
+    return request(h, 'ben', 'promoteWorkflowVersion', {
       params: { name: WORKFLOW, version },
       body: { to: 'test' },
     });
-    return version;
   }
 
   function promoteToProd(name: string, version: number) {
@@ -151,6 +169,20 @@ describe('selecting a variant', () => {
         `SELECT subject, details FROM audit_log WHERE action = 'policy.variant.applied' ORDER BY at, entry_id`,
       ),
     );
+  }
+
+  const PromotionCause = z.object({ promotion: z.object({ workflow: z.string(), version: z.number() }) });
+
+  /** The `policy.variant.applied` rows that promoting a version of the manifest workflow caused, in either engine. */
+  async function appliedByPromotion(version: number) {
+    return (await applied()).filter((row) => {
+      const cause = PromotionCause.safeParse(row.details.cause);
+      return (
+        cause.success &&
+        cause.data.promotion.workflow === WORKFLOW &&
+        cause.data.promotion.version === version
+      );
+    });
   }
 
   it('enforces a selection on test at once and refuses to take a version compiled before it to prod', async () => {
@@ -293,7 +325,6 @@ describe('selecting a variant', () => {
   });
 
   it('installs the option a version was compiled under, even when the selection changes during the promotion', async () => {
-    const reportOf = (variantId: string) => `/api/policies/variants/${variantId}/report`;
     expect((await select(FIFTY, FEE_TOOL, reportOf(FIFTY))).statusCode).toBe(200);
     const version = await nextVersionInTest();
     expect(await bundleLimit(version)).toEqual({ sumMinor: 50_000 });
@@ -324,6 +355,141 @@ describe('selecting a variant', () => {
       compiledVariant: FIFTY,
       selectedVariant: HUNDRED,
     });
+  });
+
+  it('keeps the test engine on the selection when a version compiled before it is promoted to test', async () => {
+    // A draft compiled under the option selected now; then the owner selects another, which test takes at once.
+    const version = await nextDraft();
+    expect(await bundleLimit(version)).toEqual({ sumMinor: 100_000 });
+    expect((await select(FIFTY, FEE_TOOL, reportOf(FIFTY))).statusCode).toBe(200);
+    expect(await enforced('test')).toEqual(new Map([[FEE_GROUP, FIFTY]]));
+    const before = await variants();
+    const rows = (await applied()).length;
+
+    expect((await promoteToTest(version)).statusCode).toBe(200);
+
+    expect(testNames()).toContain(FIFTY);
+    expect(testNames()).not.toContain(HUNDRED);
+    expect(await enforced('test')).toEqual(new Map([[FEE_GROUP, FIFTY]]));
+    const after = await variants();
+    expect(after.selections).toEqual(before.selections);
+    // It runs under the selected engine limit with the durable limit it was compiled with, and is listed as such.
+    expect(after.staleVersions).toContainEqual({
+      workflow: WORKFLOW,
+      version,
+      environment: 'test',
+      tool: FEE_TOOL,
+      compiledVariant: HUNDRED,
+      selectedVariant: FIFTY,
+    });
+    // The promotion changed neither engine, so no row removes the selected option.
+    expect(await appliedByPromotion(version)).toEqual([]);
+    expect(await applied()).toHaveLength(rows);
+  });
+
+  it('ends a test promotion on a selection committed while it was in flight', async () => {
+    const version = await nextDraft();
+    expect(await bundleLimit(version)).toEqual({ sumMinor: 50_000 });
+
+    // As in prod, someone selects another option while the state machine deploys. Test must end on that one.
+    h.ports.stateMachines.duringNextDeploy = async () => {
+      expect((await select(HUNDRED, FEE_TOOL, reportOf(HUNDRED))).statusCode).toBe(200);
+    };
+    expect((await promoteToTest(version)).statusCode).toBe(200);
+    expect(h.ports.stateMachines.duringNextDeploy).toBeUndefined();
+
+    expect(testNames()).toContain(HUNDRED);
+    expect(testNames()).not.toContain(FIFTY);
+    expect(await enforced('test')).toEqual(new Map([[FEE_GROUP, HUNDRED]]));
+    expect(await appliedByPromotion(version)).toEqual([]);
+    expect((await variants()).staleVersions).toContainEqual({
+      workflow: WORKFLOW,
+      version,
+      environment: 'test',
+      tool: FEE_TOOL,
+      compiledVariant: FIFTY,
+      selectedVariant: HUNDRED,
+    });
+  });
+
+  it('writes the test engine again when the selection changes while a test promotion is writing it', async () => {
+    const admin = h.ports.policyAdmin;
+    const put = admin.putPolicy.bind(admin);
+    const puts = vi.spyOn(admin, 'putPolicy');
+    let version = 0;
+    try {
+      // The owner selects FIFTY but the engine call fails: the selection stands, the test engine keeps HUNDRED.
+      puts.mockRejectedValueOnce(new Error('throttled'));
+      expect((await select(FIFTY, FEE_TOOL, reportOf(FIFTY))).statusCode).toBe(500);
+      expect((await variants()).selections.map((selection) => selection.variantId)).toEqual([FIFTY]);
+      expect(await enforced('test')).toEqual(new Map([[FEE_GROUP, HUNDRED]]));
+
+      // The next test promotion brings the engine to FIFTY; while it writes FIFTY, HUNDRED is selected again.
+      version = await nextDraft();
+      puts.mockImplementationOnce(async (request) => {
+        expect((await select(HUNDRED, FEE_TOOL, reportOf(HUNDRED))).statusCode).toBe(200);
+        return put(request);
+      });
+      expect((await promoteToTest(version)).statusCode).toBe(200);
+    } finally {
+      puts.mockRestore();
+    }
+
+    expect(testNames()).toContain(HUNDRED);
+    expect(testNames()).not.toContain(FIFTY);
+    expect(await enforced('test')).toEqual(new Map([[FEE_GROUP, HUNDRED]]));
+    // It wrote what was selected when it read the selection, read it again, and wrote the newer selection.
+    const rows = (await appliedByPromotion(version)).map((row) => row.details);
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ environment: 'test', added: [FIFTY], removed: [HUNDRED] }),
+        expect.objectContaining({ environment: 'test', added: [HUNDRED], removed: [FIFTY] }),
+      ]),
+    );
+  });
+
+  it('gives up after three passes while the selection keeps changing, and says to try again', async () => {
+    expect(await enforced('test')).toEqual(new Map([[FEE_GROUP, HUNDRED]]));
+    const admin = h.ports.policyAdmin;
+    const put = admin.putPolicy.bind(admin);
+    const puts = vi.spyOn(admin, 'putPolicy');
+    // While a pass of the owner's selection writes the engine, someone selects the other option, so the pass
+    // finds the selection moved and makes another. That happens during each of the three passes the service
+    // makes and no more, so a fourth pass would succeed. The engine writes of those other selections start no
+    // selection of their own.
+    let changes = 0;
+    let changing = false;
+    puts.mockImplementation(async (request) => {
+      if (!changing && changes < 3) {
+        changing = true;
+        changes += 1;
+        const other = request.name === FIFTY ? HUNDRED : FIFTY;
+        try {
+          expect((await select(other, FEE_TOOL, reportOf(other))).statusCode).toBe(200);
+        } finally {
+          changing = false;
+        }
+      }
+      return put(request);
+    });
+    const refused = await select(FIFTY, FEE_TOOL, reportOf(FIFTY)).finally(() => puts.mockRestore());
+
+    expect([refused.statusCode, errorCode(refused)]).toEqual([409, 'conflict']);
+    expect(refused.json().error.message).toBe(
+      'The variant selection kept changing while the test policy engine was being brought in line with it. ' +
+        'Try again.',
+    );
+    expect(changes).toBe(3);
+    // The last selection stands, and the engine still holds what the third pass wrote.
+    expect((await variants()).selections.map((selection) => selection.variantId)).toEqual([HUNDRED]);
+    expect(await enforced('test')).toEqual(new Map([[FEE_GROUP, FIFTY]]));
+
+    // Trying again, with nobody selecting in between, brings the engine in line.
+    expect((await select(HUNDRED, FEE_TOOL, reportOf(HUNDRED))).statusCode).toBe(200);
+    expect(await enforced('test')).toEqual(new Map([[FEE_GROUP, HUNDRED]]));
+    expect(testNames()).toContain(HUNDRED);
+    expect(testNames()).not.toContain(FIFTY);
   });
 
   it('replays the pack’s synthetic sessions, and says so, while the tenant has no recordings', async () => {

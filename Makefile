@@ -1,6 +1,8 @@
 # Bosun: one entry point for every routine command. STAGE is dev or demo.
 STAGE ?= dev
 export BOSUN_STAGE := $(STAGE)
+# The harness refuses to run without a suite; this is the reference workflow's.
+SUITE ?= manifest-discrepancy
 
 .PHONY: help bootstrap doctor verify lint typecheck test test-policies build synth deploy destroy seed demo demo-reset test-integration test-e2e eval preview scan
 
@@ -10,7 +12,7 @@ help: ## List the commands
 bootstrap: ## Install dependencies and git hooks
 	npm ci
 
-doctor: ## Check AWS identity, Region services and model access with real calls; writes docs/ENVIRONMENT.md evidence
+doctor: ## Check AWS identity, Region services and model access with real calls; prints the results (npx tsx scripts/doctor.ts --markdown prints them as a table to paste into docs/ENVIRONMENT.md)
 	npx tsx scripts/doctor.ts
 
 verify: lint typecheck test build synth ## Everything that needs no AWS: lint, types, tests, build, synth
@@ -33,8 +35,8 @@ build: ## Bundle services and the web app
 synth: ## cdk synth with cdk-nag, no AWS account needed
 	npm run synth
 
-deploy: ## Deploy every stack of the stage (creates the budget first)
-	npx tsx scripts/deploy.ts
+deploy: ## Deploy every stack of the stage (creates the budget first); FROM=<step> continues from that step
+	npx tsx scripts/deploy.ts $(if $(FROM),--from $(FROM))
 
 destroy: ## Remove everything this project created in the stage
 	npx tsx scripts/destroy.ts
@@ -54,8 +56,8 @@ test-integration: ## Integration tests against the deployed stage (real AWS)
 test-e2e: ## End-to-end test: the demo workflow on real models
 	BOSUN_E2E=1 npx vitest run --project @bosun/demo
 
-eval: ## Run the evaluation harness on real models
-	npm run eval -w @bosun/evals
+eval: ## Run the evaluation suite SUITE (default manifest-discrepancy) on the stage's pinned models
+	npm run eval -w @bosun/evals -- --suite $(SUITE) --stage $(STAGE)
 
 preview: ## Serve the web app against fixture data, for visual checks only
 	npm run preview:fixtures -w @bosun/web

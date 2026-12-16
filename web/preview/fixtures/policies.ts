@@ -10,7 +10,7 @@ import {
   VariantReportSchema,
   VariantSelectionSchema,
 } from '@bosun/contracts';
-import { DAY, FEE_MINOR, hash, iso, policyId, runId, USERS } from './base.ts';
+import { FEE_MINOR, hash, iso, policyId, runId, USERS } from './base.ts';
 
 const PACK = { name: 'freight-forwarding', version: 1 };
 const GATEWAY = 'arn:aws:bedrock-agentcore:us-east-1:111122223333:gateway/hanse-test';
@@ -46,6 +46,7 @@ export const POLICY = {
   notify: policyId(6),
   cancelShipment: policyId(7),
   chargeCap: policyId(8),
+  voidCharge: policyId(9),
   runLimit: policyId(20),
   custom: policyId(30),
 };
@@ -57,7 +58,7 @@ export function variants() {
       pack: PACK,
       tool: 'tms___postCharge',
       title: `Fees up to ${euros(limit)} per run`,
-      summary: `Fees in one run may total up to ${euros(limit)} without approval. Beyond that, a person with the approver role decides.`,
+      summary: `Per run, without approval: fees may total up to ${euros(limit)}. Beyond that, a person with the approver role decides.`,
       // As built: AWS Greenlight has not run on the pack (docs/BLOCKED.md B-03), so no variant is "verified".
       proofStatement: `Not proven: AWS Greenlight has not verified this pack yet. Tested on the official Dogwood evaluator with allow and deny cases and replayed against the pack's sessions: on the step lane, the postCharge calls of one run may not total more than ${euros(limit)}. Calls on the approved lane are outside this limit and capped by the baseline at €10,000.`,
       language: 'dogwood',
@@ -128,8 +129,16 @@ export function selection(selectedAt: number, variantId: string, selectedBy: str
   });
 }
 
+/** When a pack or baseline policy was installed, and when it was last set to enforce on test. */
+export interface PolicyTimes {
+  /** Installed with the workspace's pack. */
+  createdAt: number;
+  /** Set to enforce on test: the last change to the record. */
+  activatedAt: number;
+}
+
 function record(
-  now: number,
+  times: PolicyTimes,
   id: ReturnType<typeof policyId>,
   title: string,
   tools: string[],
@@ -154,21 +163,25 @@ function record(
         environment: 'test',
         mode: 'ENFORCE',
         enginePolicyId: `engine-${id.slice(-4)}`,
-        activatedAt: iso(now - 2 * DAY),
+        activatedAt: iso(times.activatedAt),
         activatedBy: USERS.sam,
       },
     ],
-    createdAt: iso(now - 2 * DAY),
-    updatedAt: iso(now - 2 * DAY),
+    createdAt: iso(times.createdAt),
+    updatedAt: iso(times.activatedAt),
     ...extra,
   });
 }
 
-export function variantPolicy(now: number, variantId: string) {
+/**
+ * The pack's run-limit policy as the selected variant makes it. A selection syncs the test engine at once (D-033),
+ * so the record was last changed, and enforces on test, from the moment of the selection.
+ */
+export function variantPolicy(installedAt: number, selectedAt: number, variantId: string) {
   const variant = variants().find((candidate) => candidate.variantId === variantId);
   const limit = variant?.parameters.perRunMinor;
   return record(
-    now,
+    { createdAt: installedAt, activatedAt: selectedAt },
     POLICY.runLimit,
     variant?.title ?? 'Fees per run',
     ['tms___postCharge'],
@@ -185,64 +198,73 @@ export function variantPolicy(now: number, variantId: string) {
         verificationReportRef: variant?.verificationReportRef,
         replayReportRef: variant?.replayReportRef,
       },
-      updatedAt: iso(now - DAY),
     },
   );
 }
 
-export function baselinePolicies(now: number) {
+/** The policies every workspace has, installed with it and enforcing on test since the engine first enforced. */
+export function baselinePolicies(times: PolicyTimes) {
   return [
     record(
-      now,
+      times,
       POLICY.cancelShipment,
       'Nobody may cancel a shipment through the platform',
       ['tms___cancelShipment'],
       `forbid (\n  principal,\n  action == AgentCore::Action::"tms___cancelShipment",\n  resource == AgentCore::Gateway::"${GATEWAY}"\n);`,
     ),
     record(
-      now,
+      times,
       POLICY.chargeCap,
-      'No charge above €10,000, with or without approval',
+      'Per charge, in every case: nothing above €10,000, with or without approval',
       ['tms___postCharge'],
       `forbid (\n${head('tms___postCharge')}\n) when { context.input.amountMinor > 1000000 };`,
     ),
     record(
-      now,
+      times,
       POLICY.reads,
       'Agents and steps may read from connected systems',
       ['tms___getShipment', 'tms___listContainerEvents', 'tms___findChange'],
       `permit (\n  principal is AgentCore::OAuthUser,\n  action in [AgentCore::Action::"tms___getShipment", AgentCore::Action::"tms___listContainerEvents", AgentCore::Action::"tms___findChange"],\n  resource == AgentCore::Gateway::"${GATEWAY}"\n);`,
     ),
     record(
-      now,
+      times,
       POLICY.createException,
       'Agents and steps may open exception records',
       ['tms___createException'],
       `permit (\n${head('tms___createException')}\n);`,
     ),
     record(
-      now,
+      times,
       POLICY.feePerCall,
-      'A step may post a re-weigh fee of up to €250 per call',
+      'Per call, without approval: a step may post a re-weigh fee of up to €250',
       ['tms___postCharge'],
       `permit (\n${head('tms___postCharge')}\n) when {\n  principal.getTag("scope") like "*lane.step*" &&\n  context.input.chargeType == "REWEIGH_FEE" && context.input.amountMinor <= 25000\n};`,
     ),
     record(
-      now,
+      times,
       POLICY.feeApproved,
-      'With a person’s approval, a charge of up to €10,000 may be posted',
+      'Per call, with a person’s approval: a charge of up to €10,000 may be posted',
       ['tms___postCharge'],
       `permit (\n${head('tms___postCharge')}\n) when {\n  principal.getTag("scope") like "*lane.approved*" && context.input.amountMinor <= 1000000\n};`,
     ),
+    // The compensation chain voids a posted fee through the gateway, as every other call goes (pack permit
+    // `permit_void_charge_step`).
     record(
-      now,
+      times,
+      POLICY.voidCharge,
+      'A workflow step may void a posted charge',
+      ['tms___voidCharge'],
+      `permit (\n${head('tms___voidCharge')}\n)\nwhen { principal.hasTag("scope") && principal.getTag("scope") like "*lane.step*" };`,
+    ),
+    record(
+      times,
       POLICY.correctWeight,
-      'A step may correct a weight by up to 10 % without approval',
+      'Per correction, without approval: a step may change a weight by up to 10 %',
       ['tms___correctWeight'],
       `permit (\n${head('tms___correctWeight')}\n) when {\n  principal.getTag("scope") like "*lane.step*" &&\n  context.input.correctedKg * 10 <= context.input.declaredKg * 11\n};`,
     ),
     record(
-      now,
+      times,
       POLICY.notify,
       'A step may post to Slack and send e-mail',
       ['slack___postMessage', 'mail___sendEmail'],
@@ -267,7 +289,7 @@ export function customPolicy(
   tools: readonly McpToolName[],
   activations: readonly StoredActivation[],
 ) {
-  return record(now, POLICY.custom, sentence, [...tools], text, {
+  return record({ createdAt: now, activatedAt: now }, POLICY.custom, sentence, [...tools], text, {
     kind: 'custom',
     assurance: 'analysed',
     reading,
@@ -406,28 +428,45 @@ export function pipeline(
 
 export const CUSTOM_POLICY_TEXT = WEIGHT_POLICY;
 
-export function improvements(now: number, evidenceRun: ReturnType<typeof runId>) {
+const NUMBER_WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven'];
+
+/**
+ * What the Learn stage proposes, each drawn from the runs its summary speaks of: the footer's run count and the
+ * summary say the same number. `createdAt` is when they were drawn, after the last of those runs.
+ */
+export function improvements(
+  createdAt: number,
+  evidence: { replayed: readonly ReturnType<typeof runId>[]; vgm: readonly ReturnType<typeof runId>[] },
+) {
+  const count = (runs: readonly unknown[]) => NUMBER_WORDS[runs.length] ?? String(runs.length);
+  const replayed =
+    evidence.replayed.length === 1
+      ? 'Replayed against this run: it would have posted its three fees without waiting for an approval'
+      : `Replayed against the last ${count(evidence.replayed)} runs: each would have posted its three fees without waiting for an approval`;
+  const vgm =
+    evidence.vgm.length === 1
+      ? 'This run’s manifest used'
+      : `${count(evidence.vgm).replace(/^./, (first) => first.toUpperCase())} manifests used`;
   return [
     {
       proposalId: 'imp-1',
       kind: 'policy',
       title: 'Size the per-run fee limit to the number of containers',
-      summary:
-        'Replace the fixed €500 limit with €180 per overweight container, at most ten postings per run. Replayed against the last seven runs: yesterday’s run would have finished without an approval, and the one abusive session is still stopped at its fourth call.',
+      summary: `Replace the fixed €500 per-run limit with €180 per overweight container, at most ten postings per run. ${replayed}, and a run that posts a fee for a container that was not overweight is still stopped.`,
+      evidenceRuns: evidence.replayed,
     },
     {
       proposalId: 'imp-2',
       kind: 'context',
       title: 'Treat “VGM” as the measured weight',
-      summary:
-        'Three manifests used “VGM” where the ontology says “measured gross weight”. Adding the synonym would have removed one retry of the extraction in each of them.',
+      summary: `${vgm} “VGM” where the ontology says “measured gross weight”. The extraction read ${evidence.vgm.length === 1 ? 'it' : 'them'} correctly from context alone; the synonym makes the match explicit.`,
+      evidenceRuns: evidence.vgm,
     },
   ].map((proposal) =>
     ImprovementProposalSchema.parse({
       ...proposal,
-      evidenceRuns: [evidenceRun],
       status: 'proposed',
-      createdAt: iso(now - 3_600_000),
+      createdAt: iso(createdAt),
     }),
   );
 }

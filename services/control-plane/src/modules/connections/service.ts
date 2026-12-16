@@ -16,6 +16,7 @@ import type { Deps } from '../../deps.ts';
 import type { AuthContext } from '../../http/auth.ts';
 import { recordAudit } from '../../lib/audit.ts';
 import { newId } from '../../lib/ids.ts';
+import type { RegisteredTarget } from '../../ports/aws.ts';
 import { invalid, notFound, requireEnvironment } from '../common.ts';
 import { lockEnvironment, writeDeploymentRecord } from '../workflows/deployment-record.ts';
 import { connectorById, toolDescriptor } from './catalogue.ts';
@@ -114,9 +115,7 @@ export class ConnectionsService {
       throw invalid(`There is no connector "${request.connector}" in the catalogue.`);
     const tenantId = auth.tenant.tenantId;
     await this.#deps.db.tenant(tenantId, (sql) => requireEnvironment(sql, request.environment));
-    let registered: { credentialProviderArn?: string; consentUrl?: string; hasCredential: boolean } = {
-      hasCredential: true,
-    };
+    let registered: RegisteredTarget | undefined;
     if (connector.type === 'tool_target' && connector.target !== undefined) {
       registered = await this.#deps.ports.gateway.registerTarget({
         tenantId,
@@ -127,8 +126,11 @@ export class ConnectionsService {
         signal,
       });
     }
+    // Only a gateway target has a credential, and only once the vault holds it. The sources (`aws_iam`) are
+    // reached with the platform's own role: no credential exists for them, and there is no consent to wait for.
+    const hasCredential = registered?.hasCredential ?? false;
     const now = this.#deps.clock.now();
-    const status = registered.hasCredential ? 'connected' : 'pending';
+    const status = registered === undefined || registered.hasCredential ? 'connected' : 'pending';
     // A tool target is what the executor's deployment record maps to a connection; nothing else is in it.
     const changesRecord = connector.type === 'tool_target';
     const row = await this.#deps.db.tenant(tenantId, async (sql) => {
@@ -154,10 +156,10 @@ export class ConnectionsService {
           request.displayName,
           connector.target ?? null,
           connector.auth,
-          registered.hasCredential,
+          hasCredential,
           status,
           connector.tools,
-          registered.credentialProviderArn ?? null,
+          registered?.credentialProviderArn ?? null,
           connector.type === 'tool_target' ? null : now.toISOString(),
           counts.objectCount,
           counts.documentCount,
@@ -184,7 +186,7 @@ export class ConnectionsService {
     });
     return {
       connection: toConnection(row),
-      ...(registered.consentUrl === undefined ? {} : { consentUrl: registered.consentUrl }),
+      ...(registered?.consentUrl === undefined ? {} : { consentUrl: registered.consentUrl }),
     };
   }
 

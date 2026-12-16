@@ -53,7 +53,7 @@ export function OperatorRequests() {
                         </Link>
                       ),
                     },
-                    { header: 'Why', cell: (request) => PARK_WORDS[request.reason].short },
+                    { header: 'Why it waits', cell: (request) => PARK_WORDS[request.reason].plain },
                     {
                       header: 'State',
                       cell: (request) => (

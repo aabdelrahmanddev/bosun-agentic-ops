@@ -9,7 +9,9 @@ import {
 } from '@bosun/contracts';
 import { type NonceStore, verifyApprovalToken } from '@bosun/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { newId } from '../src/lib/ids.ts';
 import { errorCode, ok, request } from './support/api.ts';
+import { approvalMessage, queueMessage } from './support/events.ts';
 import { createHarness, type Harness, SUBJECTS } from './support/harness.ts';
 import { liveInTest, requestApproval, startRun } from './support/scenario.ts';
 
@@ -90,8 +92,10 @@ describe('deciding an approval', () => {
     );
     expect(rejected.approval.state).toBe('rejected');
     expect(rejected.decision.tokenNonce).toBeUndefined();
+    // The run records who decided from the task's output, so the decider is the one the decision names.
+    expect(rejected.decision.decidedBy).toBe(SUBJECTS.carla);
     expect(h.ports.executions.taskResults.at(-1)?.result).toEqual({
-      success: { decision: 'rejected', approvalId },
+      success: { decision: 'rejected', approvalId, decidedBy: rejected.decision.decidedBy },
     });
   });
 
@@ -125,7 +129,7 @@ describe('deciding an approval', () => {
     });
     expect(bound.ok).toBe(true);
     expect(h.ports.executions.taskResults.at(-1)).toMatchObject({
-      result: { success: { decision: 'approved', approvalId } },
+      result: { success: { decision: 'approved', approvalId, decidedBy: SUBJECTS.carla } },
     });
     // The task token went to Step Functions and never into an answer.
     expect(JSON.stringify(decided)).not.toContain('task-token-secret');
@@ -152,6 +156,82 @@ describe('deciding an approval', () => {
 });
 
 describe('expiry', () => {
+  it('refuses a newer callback for a different action or role and never reopens a decision', async () => {
+    const approvalId = newId('apr', h.clock.now());
+    const first = approvalMessage({
+      tenantId: 'hanse',
+      environment: 'test',
+      runId,
+      approvalId,
+      authoredBy: SUBJECTS.ben ?? '',
+      requestedBy: SUBJECTS.dev ?? '',
+      amountMinor: 30_000,
+      expiresAt: new Date(h.clock.now().getTime() + 60_000).toISOString(),
+      escalateTo: 'finance-approver',
+    });
+    const deliver = (body: unknown) => h.services.approvals.intake(queueMessage(body));
+    await deliver(first);
+    const replacement = { ...first, taskToken: 'test-retry', attempt: 1 };
+    for (const change of [{ actionHash: 'b'.repeat(64) }, { requiredRole: 'finance-approver' }]) {
+      await expect(deliver({ ...replacement, ...change })).rejects.toMatchObject({ code: 'conflict' });
+    }
+    await ok(h, 'carla', 'decideApproval', { params: { approvalId }, body: { verdict: 'approve' } });
+    expect(h.ports.executions.taskResults.at(-1)?.taskToken).toBe(first.taskToken);
+    await deliver(replacement);
+    const detail = allRoutes.getApproval.response.parse(
+      await ok(h, 'carla', 'getApproval', { params: { approvalId } }),
+    );
+    expect(detail.approval.state).toBe('approved');
+    expect(detail.canDecide).toBe(false);
+  });
+
+  it.each(['sweep first', 'message first', 'first message delayed'])(
+    'answers only the current escalation token (%s)',
+    async (order) => {
+      const approvalId = newId('apr', h.clock.now());
+      const first = approvalMessage({
+        tenantId: 'hanse',
+        environment: 'test',
+        runId,
+        approvalId,
+        authoredBy: SUBJECTS.ben ?? '',
+        requestedBy: SUBJECTS.dev ?? '',
+        amountMinor: 30_000,
+        expiresAt: new Date(h.clock.now().getTime() + 60_000).toISOString(),
+        escalateTo: 'finance-approver',
+      });
+      const deliver = (body: unknown) => h.services.approvals.intake(queueMessage(body));
+      const decide = (user: string) =>
+        request(h, user, 'decideApproval', { params: { approvalId }, body: { verdict: 'approve' } });
+      if (order !== 'first message delayed') await deliver(first);
+      h.clock.advance(61_000);
+      if (order === 'sweep first') {
+        await h.services.approvals.sweep(new AbortController().signal);
+        const detail = allRoutes.getApproval.response.parse(
+          await ok(h, 'sam', 'getApproval', { params: { approvalId } }),
+        );
+        expect(detail.canDecide).toBe(false);
+        expect((await decide('sam')).statusCode).toBe(409);
+      }
+      const escalated = {
+        ...first,
+        stage: 'escalated',
+        requiredRole: 'finance-approver',
+        escalateTo: undefined,
+        expiresAt: new Date(h.clock.now().getTime() + 60_000).toISOString(),
+        taskToken: 'test-old',
+      };
+      await deliver(escalated);
+      await deliver({ ...escalated, attempt: 1, taskToken: 'test-new' });
+      await deliver(escalated);
+      await deliver({ ...first, attempt: 3 });
+      await h.services.approvals.sweep(new AbortController().signal);
+      expect((await decide('carla')).statusCode).toBe(403);
+      expect((await decide('sam')).statusCode).toBe(200);
+      expect(h.ports.executions.taskResults.at(-1)?.taskToken).toBe('test-new');
+    },
+  );
+
   it('escalates once, then expires and fails the task with the expiry error', async () => {
     const results = h.ports.executions.taskResults.length;
     const approvalId = await requestApproval(h, runId, {

@@ -15,7 +15,12 @@ import {
   triggerObjectKey,
 } from '@bosun/contracts';
 import { compileWorkflow, GATEWAY_DENIAL_TEXT, PriceTableSchema, StepError } from '@bosun/core';
-import { compileInput, specCopy, stepOf } from '../../../../libs/core/test/support/fixtures.ts';
+import {
+  compileInput,
+  type LooseSpec,
+  specCopy,
+  stepOf,
+} from '../../../../libs/core/test/support/fixtures.ts';
 import { runIntercepted } from '../../../interceptor/src/invoke.ts';
 import { interceptRequest, requestFailure } from '../../../interceptor/src/request.ts';
 import {
@@ -52,10 +57,14 @@ export const TRACE_ID = '4bf92f3577b34da6a3ce929d0e0e4736';
 export const AUTHOR = 'user-author';
 
 /** The extraction step reads the manifest text from the trigger, as the real workflow does. */
-function testBundle(fallbackEvaluatedRoles?: readonly ModelRole[]): ReleaseBundle {
+function testBundle(
+  fallbackEvaluatedRoles?: readonly ModelRole[],
+  changeSpec?: (spec: LooseSpec) => void,
+): ReleaseBundle {
   const spec = specCopy();
   stepOf(spec, 'extract').input = { manifest_text: '{{trigger.manifestText}}' };
   stepOf(spec, 'booking').input = { reference: '{{trigger.shipmentRef}}' };
+  changeSpec?.(spec);
   const result = compileWorkflow({
     ...compileInput(spec),
     ...(fallbackEvaluatedRoles === undefined ? {} : { fallbackEvaluatedRoles }),
@@ -152,6 +161,8 @@ export interface HarnessOptions {
   readonly modelProfiles?: string;
   /** Model roles whose fallback model the bundle names (the compiler's `fallbackEvaluatedRoles`); none when absent. */
   readonly fallbackEvaluatedRoles?: readonly ModelRole[];
+  /** Changes the spec before it is compiled, for a workflow of another shape, such as one with an approval step. */
+  readonly changeSpec?: (spec: LooseSpec) => void;
 }
 
 const unused = (): never => {
@@ -165,7 +176,9 @@ export function executorHarness(options: HarnessOptions = {}): ExecutorHarness {
   tms.shipment = SHIPMENT;
   const objects = h.objects.objects;
   const bundle =
-    options.fallbackEvaluatedRoles === undefined ? BUNDLE : testBundle(options.fallbackEvaluatedRoles);
+    options.fallbackEvaluatedRoles === undefined && options.changeSpec === undefined
+      ? BUNDLE
+      : testBundle(options.fallbackEvaluatedRoles, options.changeSpec);
   objects.set(bundleObjectKey(TENANT, bundle.bundleHash), JSON.stringify(bundle));
   objects.set(
     deploymentRecordObjectKey(TENANT, 'test'),

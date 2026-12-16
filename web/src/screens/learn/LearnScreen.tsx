@@ -1,4 +1,9 @@
-import type { AnyRouteResponse, ImprovementProposal, RunTrace } from '@bosun/contracts';
+import {
+  type AnyRouteResponse,
+  DEFAULT_PORT,
+  type ImprovementProposal,
+  type RunTrace,
+} from '@bosun/contracts';
 import { useNavigate, useParams } from 'react-router';
 import { useMutation, useRoute } from '../../api/hooks.ts';
 import { useServices } from '../../app/services.ts';
@@ -54,6 +59,9 @@ function decisionsOf(step: TraceStep): string {
   return blocked === 0 ? `${calls.length} allowed` : `${calls.length - blocked} allowed, ${blocked} blocked`;
 }
 
+/** Step costs are fractions of a cent: four decimals for every row. */
+const STEP_COST_DIGITS = 4;
+
 function Trace({ trace, cost }: { trace: RunTrace; cost: Cost | undefined }) {
   const costOf = new Map(cost?.steps.map((step) => [step.stepId, step]));
   const contextRefs = trace.steps.flatMap((step) =>
@@ -100,8 +108,9 @@ function Trace({ trace, cost }: { trace: RunTrace; cost: Cost | undefined }) {
           },
           {
             header: 'Result',
+            // The default port is where every step without ports of its own leaves: naming it says nothing.
             cell: (row) =>
-              row.step.port === undefined
+              row.step.port === undefined || row.step.port === DEFAULT_PORT
                 ? STEP_STATUS[row.step.status]
                 : `${STEP_STATUS[row.step.status]} (${row.step.port})`,
           },
@@ -126,7 +135,17 @@ function Trace({ trace, cost }: { trace: RunTrace; cost: Cost | undefined }) {
             numeric: true,
             cell: (row) => formatDurationMs(elapsed(row.step.startedAt, row.step.endedAt)),
           },
-          { header: 'Cost', numeric: true, cell: (row) => formatCost(row.step.costMicroUsd) },
+          {
+            header: 'Cost',
+            numeric: true,
+            // One precision down the column; a step that called no model says so instead of a zero.
+            cell: (row) => {
+              const measured = costOf.get(row.step.stepId);
+              return measured !== undefined && measured.modelCalls === 0 && !row.step.costMicroUsd
+                ? 'No model'
+                : formatCost(row.step.costMicroUsd, STEP_COST_DIGITS);
+            },
+          },
         ]}
       />
       {contextRefs.length === 0 ? null : (
@@ -223,6 +242,18 @@ function Proposal({ proposal }: { proposal: ImprovementProposal }) {
     <Card
       level={3}
       title={proposal.title}
+      actions={
+        proposal.status === 'proposed' ? (
+          <>
+            <Button busy={decide.pending} onClick={() => void send('accept')}>
+              Accept
+            </Button>
+            <Button disabled={decide.pending} onClick={() => void send('reject')}>
+              Reject
+            </Button>
+          </>
+        ) : undefined
+      }
       aside={
         proposal.status === 'proposed' ? (
           <Stamp kind="waiting" label="Proposed" />
@@ -243,16 +274,6 @@ function Proposal({ proposal }: { proposal: ImprovementProposal }) {
       {decide.error === undefined ? null : (
         <ErrorNote what="Your decision was not recorded." error={decide.error} />
       )}
-      {proposal.status === 'proposed' ? (
-        <div className="row">
-          <Button busy={decide.pending} onClick={() => void send('accept')}>
-            Accept
-          </Button>
-          <Button disabled={decide.pending} onClick={() => void send('reject')}>
-            Reject
-          </Button>
-        </div>
-      ) : null}
     </Card>
   );
 }

@@ -1,4 +1,10 @@
-import { type RunEvent, RunEventSchema, type RunId, Sha256HexSchema } from '@bosun/contracts';
+import {
+  type RunEvent,
+  RunEventSchema,
+  type RunId,
+  Sha256HexSchema,
+  type StepRecord,
+} from '@bosun/contracts';
 import { describe, expect, it } from 'vitest';
 import {
   buildRunTrace,
@@ -496,6 +502,206 @@ describe('foldRunEvents', () => {
       },
     ]);
     expect(foldRunEvents(RUN_ID, events).steps[0]).toMatchObject({ status: 'running' });
+  });
+});
+
+/**
+ * A task that Step Functions runs again can put its events again under new numbers (D-038), and an attempt it
+ * stopped waiting for can still put its own later. Each body below is one of those copies, after the run went on.
+ */
+describe('foldRunEvents: copies of events from a task that ran again', () => {
+  const ITEM = 'CSQU3054383';
+  const decided: RunEventBody = {
+    type: 'approval.decided',
+    stepId: 'post-fees',
+    itemKey: ITEM,
+    approvalId: APPROVAL,
+    verdict: 'approve',
+    decidedBy: ANNA,
+  };
+  /** An element denied, approved, and completed on the approved lane, as the run folds it before any copy. */
+  const approvedThenCompleted: RunEventBody[] = [
+    ...STORY.slice(0, 13),
+    ...STORY.slice(13, 18).map((body) =>
+      body.type === 'run.parked' || body.type === 'run.resumed' ? { ...body, itemKey: ITEM } : body,
+    ),
+    { type: 'step.started', stepId: 'post-fees', itemKey: ITEM, kind: 'tool', attempt: 1 },
+    ...STORY.slice(18, 20),
+  ];
+  const element = (steps: readonly StepRecord[]) =>
+    steps.find((step) => step.stepId === 'post-fees' && step.itemKey === ITEM);
+
+  it('keeps an element completed when a copy of its approval, its request or its denial arrives later', async () => {
+    const before = element(foldRunEvents(RUN_ID, await build(approvedThenCompleted)).steps);
+    expect(before).toMatchObject({ status: 'completed', port: 'done' });
+    for (const copy of [STORY[13], STORY[14], decided]) {
+      if (copy === undefined || copy.type === 'run.parked') throw new Error('the story changed');
+      const { steps, run } = foldRunEvents(RUN_ID, await build([...approvedThenCompleted, copy]));
+      expect(element(steps), copy.type).toEqual(before);
+      expect(run?.status, copy.type).toBe('running');
+    }
+  });
+
+  it('keeps a completed step completed when an attempt it stopped waiting for starts late or fails late', async () => {
+    const started: RunEventBody = { type: 'step.started', stepId: 'validate', kind: 'rule', attempt: 1 };
+    const failed: RunEventBody = {
+      type: 'step.failed',
+      stepId: 'validate',
+      attempt: 1,
+      error: { code: 'upstream_timeout', message: 'A dependency did not answer.' },
+    };
+    const completedBy = (attempt: number): RunEventBody => ({
+      type: 'step.completed',
+      stepId: 'validate',
+      attempt,
+      port: 'discrepancy',
+    });
+    const retrying: RunEventBody = {
+      type: 'step.retried',
+      stepId: 'validate',
+      attempt: 2,
+      cause: { code: 'upstream_timeout', message: 'A dependency did not answer.' },
+    };
+    const story: RunEventBody[] = [STORY[0] ?? started, started, { ...started, attempt: 2 }, completedBy(2)];
+    const before = foldRunEvents(RUN_ID, await build(story)).steps[0];
+    expect(before).toMatchObject({ status: 'completed', attempt: 2, port: 'discrepancy' });
+    for (const late of [[failed], [started, failed], [completedBy(1)], [retrying]]) {
+      expect(foldRunEvents(RUN_ID, await build([...story, ...late])).steps[0]).toEqual(before);
+    }
+    // The first completion is the step's record, even when the attempt that replaced it fails afterwards.
+    const byFirst: RunEventBody[] = [
+      STORY[0] ?? started,
+      started,
+      { ...started, attempt: 2 },
+      completedBy(1),
+    ];
+    const recorded = foldRunEvents(RUN_ID, await build(byFirst)).steps[0];
+    expect(recorded).toMatchObject({ status: 'completed', port: 'discrepancy' });
+    const failedAfter = await build([...byFirst, { ...failed, attempt: 2 }]);
+    expect(foldRunEvents(RUN_ID, failedAfter).steps[0]).toEqual(recorded);
+    // A failed attempt is still followed by the next one.
+    const retried = foldRunEvents(RUN_ID, await build([STORY[0] ?? started, started, failed, started]))
+      .steps[0];
+    expect(retried).toMatchObject({ status: 'running' });
+    expect(retried?.endedAt).toBeUndefined();
+    // The failure of an attempt that the next one replaced, put once that one started, ends nothing.
+    const replaced = foldRunEvents(
+      RUN_ID,
+      await build([STORY[0] ?? started, started, { ...started, attempt: 2 }, failed]),
+    ).steps[0];
+    expect(replaced).toMatchObject({ status: 'running', attempt: 2 });
+    expect(replaced?.endedAt).toBeUndefined();
+  });
+
+  it('lets the attempt that replaced a stopped one be denied and wait, whatever the stopped one puts late', async () => {
+    const lateFailure: RunEventBody = {
+      type: 'step.failed',
+      stepId: 'post-fees',
+      itemKey: ITEM,
+      attempt: 1,
+      error: { code: 'upstream_timeout', message: 'A dependency did not answer.' },
+    };
+    const denial = STORY[13];
+    const request = STORY[14];
+    if (denial?.type !== 'tool.called' || request?.type !== 'approval.requested') {
+      throw new Error('the story changed');
+    }
+    const story = await build([
+      ...STORY.slice(0, 13),
+      { type: 'step.started', stepId: 'post-fees', itemKey: ITEM, kind: 'tool', attempt: 2 },
+      lateFailure,
+      denial,
+    ]);
+    expect(element(foldRunEvents(RUN_ID, story).steps)).toMatchObject({ status: 'denied', attempt: 2 });
+    const waiting = await build([
+      ...STORY.slice(0, 13),
+      { type: 'step.started', stepId: 'post-fees', itemKey: ITEM, kind: 'tool', attempt: 2 },
+      lateFailure,
+      denial,
+      request,
+    ]);
+    const record = element(foldRunEvents(RUN_ID, waiting).steps);
+    expect(record).toMatchObject({ status: 'waiting', attempt: 2 });
+    expect(record?.endedAt).toBeUndefined();
+  });
+
+  it('keeps a rejected or expired approval ended when a copy of its request or decision arrives', async () => {
+    const story = await build([
+      ...STORY.slice(0, 15),
+      { ...decided, verdict: 'reject' },
+      STORY[14] ?? decided,
+      decided,
+    ]);
+    expect(element(foldRunEvents(RUN_ID, story).steps)).toMatchObject({ status: 'denied' });
+    const expiry: RunEventBody = {
+      type: 'approval.expired',
+      stepId: 'post-fees',
+      itemKey: ITEM,
+      approvalId: APPROVAL,
+    };
+    const expired = await build([...STORY.slice(0, 15), expiry, decided, STORY[14] ?? decided]);
+    expect(element(foldRunEvents(RUN_ID, expired).steps)).toMatchObject({ status: 'failed' });
+    // A copy of the expiry itself does not move the end of the attempt either.
+    const once = element(foldRunEvents(RUN_ID, await build([...STORY.slice(0, 15), expiry])).steps);
+    const twice = element(foldRunEvents(RUN_ID, await build([...STORY.slice(0, 15), expiry, expiry])).steps);
+    expect(twice).toEqual(once);
+  });
+});
+
+describe('foldRunEvents: waits of the elements of a foreach', () => {
+  const park = (itemKey: string): RunEventBody => ({
+    type: 'run.parked',
+    reason: 'operator',
+    stepId: 'recheck',
+    itemKey,
+  });
+  const resume = (itemKey: string): RunEventBody => ({ type: 'run.resumed', stepId: 'recheck', itemKey });
+  const statusAfter = async (bodies: readonly RunEventBody[]) =>
+    foldRunEvents(RUN_ID, await build([STORY[0] ?? resume('a'), ...bodies])).run?.status;
+
+  it('stays parked while any element still waits, and runs once every wait has ended', async () => {
+    expect(await statusAfter([park('MSKU1234565'), park('TGHU7654320')])).toBe('parked');
+    expect(await statusAfter([park('MSKU1234565'), park('TGHU7654320'), resume('MSKU1234565')])).toBe(
+      'parked',
+    );
+    expect(
+      await statusAfter([
+        park('MSKU1234565'),
+        park('TGHU7654320'),
+        resume('MSKU1234565'),
+        resume('TGHU7654320'),
+      ]),
+    ).toBe('running');
+    // In any order of the ends.
+    expect(
+      await statusAfter([
+        park('MSKU1234565'),
+        park('TGHU7654320'),
+        resume('TGHU7654320'),
+        resume('MSKU1234565'),
+      ]),
+    ).toBe('running');
+  });
+
+  it('counts a wait parked twice once, and lets an end close only the wait of its own step and element', async () => {
+    expect(await statusAfter([park('MSKU1234565'), park('MSKU1234565'), resume('MSKU1234565')])).toBe(
+      'running',
+    );
+    expect(await statusAfter([park('MSKU1234565'), resume('TGHU7654320')])).toBe('parked');
+    expect(
+      await statusAfter([
+        park('MSKU1234565'),
+        { type: 'run.resumed', stepId: 'other', itemKey: 'MSKU1234565' },
+      ]),
+    ).toBe('parked');
+    // A wait outside a foreach is named by its step alone.
+    expect(
+      await statusAfter([
+        { type: 'run.parked', reason: 'approval', stepId: 'release-gate' },
+        park('MSKU1234565'),
+        { type: 'run.resumed', stepId: 'release-gate' },
+      ]),
+    ).toBe('parked');
   });
 });
 

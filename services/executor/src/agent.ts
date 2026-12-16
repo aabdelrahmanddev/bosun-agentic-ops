@@ -60,6 +60,8 @@ import { inSpan, traceparentOf } from './tracing.ts';
 /** Calls of the primary model before a throttle or outage counts as sustained. */
 const PRIMARY_TRIES = 2;
 const BACKOFF_MS = 400;
+/** Below this, what is left of the attempt is too short for a model call to answer in. */
+const MIN_MODEL_CALL_MS = 1000;
 
 /** 128 random bits for the delimiters of the untrusted-input block: a document cannot guess them. */
 function delimiterNonce(): string {
@@ -145,13 +147,14 @@ function profileFor(profiles: ModelProfileMap, modelId: string): string {
 /**
  * One model call with the budget held around it, and the fallback model only when the primary is throttled
  * or out on every try and the bundle names a fallback (§6.9). Each call goes to the tenant environment's
- * profile of its model; prices, events and traces name the model.
+ * profile of its model; prices, events and traces name the model. Every try has only what is left of the
+ * attempt until `endsAt`: the step's time-out bounds the attempt, not each call in it (D-040).
  */
 async function converseWithFallback(
   ctx: TaskContext,
   step: CompiledAgentStep,
   config: AgentConfig,
-  request: { system: string; messages: readonly ModelTurn[]; itemKey?: string; timeoutMs: number },
+  request: { system: string; messages: readonly ModelTurn[]; itemKey?: string; endsAt: number },
 ): Promise<ModelResponse> {
   const maxTokens = Math.min(MAX_OUTPUT_TOKENS_PER_CALL, config.limits.maxTokens);
   // Every model the step may call has its profile before the first call, as in the agent host: a fallback
@@ -174,6 +177,10 @@ async function converseWithFallback(
   for (const [index, candidate] of candidates.entries()) {
     if (candidate.fallback && last?.failure !== 'throttled' && last?.failure !== 'unavailable') break;
     if (index > 0 && !candidate.fallback) await ctx.deps.sleep(BACKOFF_MS * 2 ** (index - 1), ctx.signal);
+    // A model that did not answer has used the attempt's time; the attempt then fails as retryable before
+    // its state times it out, instead of trying again past the step's time-out.
+    const timeoutMs = request.endsAt - ctx.deps.clock.now().getTime();
+    if (timeoutMs < MIN_MODEL_CALL_MS) break;
     const reserved = await reserveBudget(ctx, worstCaseModelCost(ctx, candidate.modelId, maxTokens));
     try {
       const response = await inSpan(
@@ -188,7 +195,7 @@ async function converseWithFallback(
             // A copy: the caller appends the re-ask to its list after this call.
             messages: [...request.messages],
             maxTokens,
-            timeoutMs: request.timeoutMs,
+            timeoutMs,
             signal: ctx.signal,
           }),
       );
@@ -232,13 +239,14 @@ async function runModelCall(
 ): Promise<JsonValue> {
   const system = buildSystemPrompt(config);
   const messages: ModelTurn[] = [{ role: 'user', text: buildInputMessage(input, delimiterNonce()) }];
+  const endsAt = ctx.deps.clock.now().getTime() + timeoutMs;
   // One corrective re-ask with the violations the validator found (§10.3); a second invalid output fails.
   for (let round = 0; round < 2; round += 1) {
     const response = await converseWithFallback(ctx, step, config, {
       system,
       messages,
       ...(itemKey === undefined ? {} : { itemKey }),
-      timeoutMs,
+      endsAt,
     });
     const validation = validateAgentOutput(config.outputSchema, unfence(response.text));
     if (validation.valid) return validation.value;

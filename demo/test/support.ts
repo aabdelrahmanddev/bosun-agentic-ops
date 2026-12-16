@@ -1,4 +1,4 @@
-import { type RunEvent, RunEventSchema } from '@bosun/contracts';
+import { type ParkReason, type RunEvent, RunEventSchema } from '@bosun/contracts';
 import type { RunEventsBatch } from '../src/lib/platform.ts';
 
 /**
@@ -70,6 +70,22 @@ export function approvalRequested(seq: number, approvalId: string): RunEvent {
 export function runCompleted(seq: number, costMicroUsd = 42_000): RunEvent {
   const { stepId: _stepId, ...runBase } = base(seq);
   return RunEventSchema.parse({ ...runBase, type: 'run.completed', costMicroUsd });
+}
+
+/** The wait a `run.parked` or `run.resumed` names: its step and, inside a `foreach`, its element. */
+export interface WaitName {
+  readonly stepId?: string;
+  readonly itemKey?: string;
+}
+
+export function runParked(seq: number, reason: ParkReason, wait: WaitName = {}): RunEvent {
+  const { stepId: _stepId, ...runBase } = base(seq);
+  return RunEventSchema.parse({ ...runBase, type: 'run.parked', reason, ...wait });
+}
+
+export function runResumed(seq: number, wait: WaitName = {}): RunEvent {
+  const { stepId: _stepId, ...runBase } = base(seq);
+  return RunEventSchema.parse({ ...runBase, type: 'run.resumed', ...wait });
 }
 
 export function batch(events: readonly RunEvent[], complete = false): RunEventsBatch {

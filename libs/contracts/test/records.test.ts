@@ -341,6 +341,18 @@ describe('run events', () => {
     expect(event.type === 'model.called' ? event.costMicroUsd : undefined).toBe(3800);
   });
 
+  it('keeps the element of a foreach on the start and the end of a wait, which name the wait together', () => {
+    const base = { ...clone(runEvents[0]), stepId: 'recheck', itemKey: 'MSKU1234565' };
+    const parked = RunEventSchema.parse({ ...base, seq: 7, type: 'run.parked', reason: 'operator' });
+    const resumed = RunEventSchema.parse({ ...base, seq: 9, type: 'run.resumed' });
+
+    expect(parked).toMatchObject({ stepId: 'recheck', itemKey: 'MSKU1234565' });
+    expect(resumed).toMatchObject({ stepId: 'recheck', itemKey: 'MSKU1234565' });
+    expect(RunEventSchema.safeParse({ ...base, seq: 9, type: 'run.resumed', itemKey: '' }).success).toBe(
+      false,
+    );
+  });
+
   it.each([
     ['an unknown type', { type: 'run.exploded' }, 'type'],
     ['a missing sequence number', { seq: undefined }, 'seq'],

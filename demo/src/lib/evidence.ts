@@ -5,8 +5,9 @@ import { z } from 'zod';
 /**
  * The evidence a demo run leaves behind: `demo/evidence/<AWS stage>-<UTC timestamp>.json`. It holds what the
  * platform reported (ids, decisions, model ids, timings, cost), never anything the runner made up, so that
- * `docs/VERIFICATION.md` can be filled from it. It is rewritten after every stage, so a run that stops
- * half-way still leaves what it established.
+ * `docs/VERIFICATION.md` can be filled from it. One thing comes from elsewhere and says so: model ids that stage
+ * 5 read from the evaluation harness's result files carry the source `harness` (D-037). It is rewritten after
+ * every stage, so a run that stops half-way still leaves what it established.
  */
 
 export const EVIDENCE_DIR = new URL('../../evidence/', import.meta.url);
@@ -26,11 +27,16 @@ export const StageEvidenceSchema = z.strictObject({
 });
 export type StageEvidence = z.infer<typeof StageEvidenceSchema>;
 
-/** A model id exactly as the platform reported it, and where it was reported. */
+/**
+ * A model id exactly as it was reported, and by what. `run-event`, `bundle` and `evaluation` are the platform's
+ * own reports: a run's events, the release bundle, an evaluation the registry recorded. `harness` is a result
+ * file the evaluation harness wrote in `evals/results/` on the machine running the demo. The platform never saw
+ * that file, and it may come from any run for the stage, so it is kept apart from `evaluation`.
+ */
 export const ModelIdEvidenceSchema = z.strictObject({
   modelId: z.string().min(1),
-  source: z.enum(['run-event', 'bundle', 'evaluation']),
-  /** The step, agent or evaluation case the id belongs to. */
+  source: z.enum(['run-event', 'bundle', 'evaluation', 'harness']),
+  /** The step, agent or evaluation case the id belongs to; for `harness`, the result file and the case. */
   where: z.string().min(1),
   fallback: z.boolean().optional(),
 });

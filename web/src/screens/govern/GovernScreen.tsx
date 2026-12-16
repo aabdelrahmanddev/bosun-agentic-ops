@@ -126,7 +126,11 @@ export function GovernScreen() {
                 Every call is still capped by the platform baseline below.
               </EmptyState>
             ) : (
-              <VariantPicker variants={data.variants} selections={data.selections} />
+              <VariantPicker
+                variants={data.variants}
+                selections={data.selections}
+                staleVersions={data.staleVersions}
+              />
             )
           }
         </Async>

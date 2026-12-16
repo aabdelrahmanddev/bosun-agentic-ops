@@ -8,7 +8,7 @@ import { Button, buttonClass } from '../../ui/Button.tsx';
 import { Card } from '../../ui/Card.tsx';
 import { CodeBlock } from '../../ui/CodeBlock.tsx';
 import { TextArea } from '../../ui/Field.tsx';
-import { formatDateTime, formatMoney, roleLabel, shortHash, toolLabel } from '../../ui/format.ts';
+import { fieldLabel, formatDateTime, formatMoney, roleLabel, shortHash, toolLabel } from '../../ui/format.ts';
 import { Page } from '../../ui/Page.tsx';
 import { Stamp } from '../../ui/Stamp.tsx';
 import { Async, ErrorNote, Skeleton } from '../../ui/States.tsx';
@@ -29,12 +29,6 @@ const RISK: Record<ToolDescriptor['risk'], string> = {
 
 function show(value: unknown): string {
   return typeof value === 'string' ? value : JSON.stringify(value);
-}
-
-/** `containerNo` reads "Container no": the name of an argument, in words. */
-function fieldLabel(name: string): string {
-  const words = name.replaceAll(/(?<=[a-z0-9])(?=[A-Z])/g, ' ').toLowerCase();
-  return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
 }
 
 export interface ApprovalDecisionProps {
@@ -165,14 +159,17 @@ export function ApprovalDecision({ detail, limitMinor, tool }: ApprovalDecisionP
           </h2>
           {action === undefined ? (
             <p>
-              The workflow continues past its approval step <strong>{approval.stepId}</strong>. No system is
-              called by this decision itself.
+              {open
+                ? 'The workflow continues past its approval step '
+                : 'The workflow asked to continue past its approval step '}
+              <strong>{approval.stepId}</strong>. No system is called by this decision itself.
             </p>
           ) : (
             <>
+              {/* Once decided, the request is history: what happened after it is in the run log. */}
               <p>
-                The workflow will call <strong>{toolLabel(action.tool)}</strong> once, with exactly these
-                values:
+                {open ? 'The workflow will call ' : 'The workflow asked to call '}
+                <strong>{toolLabel(action.tool)}</strong> once, with exactly these values:
               </p>
               <dl className="facts">
                 {values.map((entry) => (
@@ -210,7 +207,7 @@ export function ApprovalDecision({ detail, limitMinor, tool }: ApprovalDecisionP
             )}
             {amount === undefined || approval.limitAttr === undefined ? null : (
               <div>
-                <dt>Your approval limit</dt>
+                <dt>Your approval limit, per action</dt>
                 <dd className="statement">
                   {limitMinor === undefined
                     ? 'Not set'
@@ -257,13 +254,8 @@ export function ApprovalDecision({ detail, limitMinor, tool }: ApprovalDecisionP
                 ? 'allow'
                 : 'deny'
           }
-          title={
-            decision === undefined
-              ? 'Your decision'
-              : decision.verdict === 'approve'
-                ? 'Approved'
-                : 'Rejected'
-          }
+          // The stamp says approved or rejected; the title does not say it again.
+          title={decision === undefined ? 'Your decision' : 'The decision'}
           aside={
             <Stamp
               kind={APPROVAL_STAMP[approval.state].kind}
@@ -355,11 +347,16 @@ export function ApprovalScreen() {
   const limit =
     approval?.limitAttr === undefined ? undefined : me.data?.membership.attributes[approval.limitAttr];
   const toolName = approval?.action?.tool;
+  const decided = approval !== undefined && approval.state !== 'pending' && approval.state !== 'escalated';
 
   return (
     <Page
       title={approval?.summary ?? 'Approval request'}
-      lead="One decision about one exact action. Nothing else changes if you approve it."
+      lead={
+        decided
+          ? 'One decision about one exact action, as it was asked. What the run did next is in its log.'
+          : 'One decision about one exact action. Nothing else changes if you approve it.'
+      }
     >
       <Async query={detail} what="The approval request" skeleton={<Skeleton lines={8} />}>
         {(data) => (

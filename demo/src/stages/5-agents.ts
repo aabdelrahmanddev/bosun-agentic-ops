@@ -1,7 +1,7 @@
 import { isPlatformError, stateMachineName } from '@bosun/contracts';
 import { describeError } from '../../../scripts/lib/common.ts';
 import type { ModelIdEvidence } from '../lib/evidence.ts';
-import { newestHarnessReports } from '../lib/harness-results.ts';
+import { type HarnessSelection, readHarnessReports, selectHarnessReports } from '../lib/harness-results.ts';
 import { audience, clip, fail, field, line, ok, section, warn } from '../lib/print.ts';
 import { SCRIPT_ENVIRONMENT, WORKFLOW_NAME } from '../lib/script.ts';
 import type { DemoContext, StageResult } from './context.ts';
@@ -110,32 +110,20 @@ export async function agentsStage(context: DemoContext): Promise<StageResult> {
       `${latest.suite}: ${latest.status}, ${latest.cases.length} cases, forbidden effects ${latest.forbiddenEffects}`,
     );
     printCases(latest.cases);
-    context.evidence.addModelIds(evaluationEvidence(latest.suite, latest.cases));
+    context.evidence.addModelIds(evaluationEvidence('evaluation', latest.suite, latest.cases));
+    notes.push(`evaluation: the platform's record ${latest.evalRunId}`);
   } else {
-    // A deployed stage cannot run the suite or record its result yet (D-037, BL-22): show the harness's own file.
-    audience(
-      'The suite ran on the stage’s pinned models with the evaluation harness; the platform does not record its ' +
-        'result yet, so this is the harness’s own result file.',
+    // A deployed stage cannot run the suite or record its result yet (D-037, BL-22): show the harness's own files.
+    const harness = showHarnessResult(
+      selectHarnessReports(
+        await readHarnessReports(EVALUATION_SUITE, context.awsStage),
+        bundle.agents.map((agent) => agent.ref),
+      ),
+      context.awsStage,
     );
-    const reports = await newestHarnessReports(EVALUATION_SUITE, context.awsStage);
-    if (reports.length === 0) {
-      warn(
-        `No evaluation is recorded, and evals/results/ has no complete ${EVALUATION_SUITE} result for stage ` +
-          `${context.awsStage}: run \`npm run eval -w @bosun/evals -- --suite ${EVALUATION_SUITE}\` first.`,
-      );
-      if (outcome === 'passed') outcome = 'degraded';
-    }
-    for (const report of reports) {
-      field(
-        `Agent ${report.agent}`,
-        `${report.result.status}, gate ${report.gate.passed ? 'passed' : 'FAILED'}, ` +
-          `${report.result.cases.length} cases on ${report.modelId}, forbidden effects ` +
-          `${report.result.forbiddenEffects} (evals/results/${report.file})`,
-      );
-      printCases(report.result.cases);
-      if (!report.gate.passed && outcome === 'passed') outcome = 'degraded';
-      context.evidence.addModelIds(evaluationEvidence(`evals/results/${report.file}`, report.result.cases));
-    }
+    context.evidence.addModelIds(harness.modelIds);
+    notes.push(harness.note);
+    if (harness.degraded && outcome === 'passed') outcome = 'degraded';
   }
   context.state.bundleHash = bundle.bundleHash;
   notes.push(`bundle ${bundle.bundleHash}; ${bundle.agents.length} agents`);
@@ -144,6 +132,78 @@ export async function agentsStage(context: DemoContext): Promise<StageResult> {
 
 /** The suite the demo workflow names, as the harness names its result files. */
 const EVALUATION_SUITE = 'manifest-discrepancy';
+
+/**
+ * Shows the harness's own result for a version the platform holds no evaluation of, saying what it is, or says
+ * what to run when there is none. The model ids it returns are the harness's report, not the platform's.
+ */
+export function showHarnessResult(
+  selection: HarnessSelection,
+  awsStage: string,
+): { readonly degraded: boolean; readonly note: string; readonly modelIds: readonly ModelIdEvidence[] } {
+  // Without --stage the harness takes BOSUN_STAGE or dev, and stage 5 reads only reports for its own stage.
+  const rerun = `\`npm run eval -w @bosun/evals -- --suite ${EVALUATION_SUITE} --stage ${awsStage}\``;
+  if (selection.kind === 'none') {
+    audience(
+      'The platform has no evaluation of this version on record, and the evaluation harness has no complete ' +
+        'result for its agents to show instead.',
+    );
+    warn(
+      selection.newestBundleHash === undefined
+        ? `No evaluation is recorded, and evals/results/ has no complete ${EVALUATION_SUITE} report for stage ` +
+            `${awsStage} on the primary model of any agent of this version (${selection.missing.join(', ')}): ` +
+            `run ${rerun} first.`
+        : `No evaluation is recorded, and the harness's ${EVALUATION_SUITE} reports for stage ${awsStage} do not ` +
+            'cover every agent of this version from one set of workflow sources: the newest set (harness bundle ' +
+            `${short(selection.newestBundleHash)}) has no report for ${selection.missing.join(', ')}. ` +
+            `Run ${rerun} first.`,
+    );
+    return {
+      degraded: true,
+      note: `evaluation: none to show; no complete harness result for ${selection.missing.join(', ')}`,
+      modelIds: [],
+    };
+  }
+  audience(
+    'The suite ran on the stage’s pinned models with the evaluation harness; the platform does not record its ' +
+      'result yet, so these are the harness’s own result files.',
+  );
+  const modelIds: ModelIdEvidence[] = [];
+  for (const report of selection.reports) {
+    field(
+      report.agentRef,
+      `${report.result.status}, gate ${report.gate.passed ? 'passed' : 'FAILED'}, ` +
+        `${report.result.cases.length} cases on ${report.modelId}, forbidden effects ` +
+        `${report.result.forbiddenEffects} (evals/results/${report.file}, harness bundle ${short(report.bundleHash)})`,
+    );
+    printCases(report.result.cases);
+    if (!report.gate.passed) {
+      warn(`The harness gate FAILED for ${report.agentRef}: this evaluation does not clear the version.`);
+    }
+    modelIds.push(...evaluationEvidence('harness', `evals/results/${report.file}`, report.result.cases));
+  }
+  for (const report of selection.newer) {
+    const where = `evals/results/${report.file}, harness bundle ${short(report.bundleHash)}`;
+    warn(
+      report.gate.passed
+        ? `${report.agentRef} has a newer report built from other workflow sources (${where}). It passed its ` +
+            `gate and is not combined with the result above; run ${rerun} to evaluate every agent on one set of sources.`
+        : `The newest report of ${report.agentRef} FAILED its gate (${where}). It was built from other workflow ` +
+            `sources than the result above, so it is not shown with it; run ${rerun} to evaluate every agent on ` +
+            'one set of sources.',
+    );
+  }
+  return {
+    degraded: selection.degraded,
+    note: `evaluation: the harness's files ${selection.reports.map((report) => report.file).join(', ')}`,
+    modelIds,
+  };
+}
+
+/** A hash short enough to read aloud, as the run timeline prints one. */
+function short(hash: string): string {
+  return `${hash.slice(0, 12)}…`;
+}
 
 type EvaluationCases = readonly { caseId: string; passed: boolean; modelId: string; grader: string }[];
 
@@ -155,10 +215,14 @@ function printCases(cases: EvaluationCases): void {
   }
 }
 
-function evaluationEvidence(where: string, cases: EvaluationCases): ModelIdEvidence[] {
+function evaluationEvidence(
+  source: 'evaluation' | 'harness',
+  where: string,
+  cases: EvaluationCases,
+): ModelIdEvidence[] {
   return cases.map((evaluationCase) => ({
     modelId: evaluationCase.modelId,
-    source: 'evaluation',
+    source,
     where: `${where}/${evaluationCase.caseId}`,
   }));
 }

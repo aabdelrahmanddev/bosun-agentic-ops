@@ -185,7 +185,7 @@ export interface GovernedCall {
   readonly reconcile?: { readonly tool: McpToolName; readonly keyArgument: string };
   /** On the step's last attempt an open write is parked for a person, not left for a retry. */
   readonly lastAttempt: boolean;
-  /** The step's own time budget, in milliseconds. */
+  /** What the attempt has for the call, every pass and reconcile read of it together, in milliseconds. */
   readonly timeoutMs: number;
 }
 
@@ -480,11 +480,16 @@ async function sessionRefused(
  */
 export async function governedCall(ctx: TaskContext, call: GovernedCall): Promise<GovernedResult> {
   const write = isSideEffecting(call.tool);
+  // The step's time bounds the attempt, every pass and the reconcile read included, not each call in it: the
+  // task then answers before its state times it out (D-040). A pass with no time left still gets `send`'s
+  // shortest call; a write it cuts off is open, which the ledger settles on the next attempt.
+  const endsAt = ctx.deps.clock.now().getTime() + call.timeoutMs;
+  const remaining = (): GovernedCall => ({ ...call, timeoutMs: endsAt - ctx.deps.clock.now().getTime() });
   let renewed = false;
   for (let pass = 0; pass < MAX_PASSES; pass += 1) {
     checkDeadline(ctx);
     const reserved = await reserveBudget(ctx, ctx.deps.prices?.toolCallMicroUsd ?? 0);
-    const { outcome, latencyMs, generation } = await send(ctx, call);
+    const { outcome, latencyMs, generation } = await send(ctx, remaining());
     if (reserved > 0) await ctx.scope.steps.settleBudget(ctx.task.runId, reserved, reserved);
     await emit(ctx, [toolCalledEvent(call, outcome, latencyMs)]);
     switch (outcome.kind) {
@@ -505,7 +510,7 @@ export async function governedCall(ctx: TaskContext, call: GovernedCall): Promis
           );
         }
         if (outcome.code === 'reconcile_required' && write) {
-          if (outcome.details.reconcile !== undefined && (await reconcile(ctx, call, outcome.details)))
+          if (outcome.details.reconcile !== undefined && (await reconcile(ctx, remaining(), outcome.details)))
             continue;
           return openWrite(ctx, call);
         }

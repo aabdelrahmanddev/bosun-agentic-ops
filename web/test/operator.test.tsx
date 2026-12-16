@@ -1,3 +1,4 @@
+import { OperatorRequestSummarySchema, RunEventSchema } from '@bosun/contracts';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -144,7 +145,7 @@ describe('the operator requests on the Run screen', () => {
     renderWithServices(<OperatorRequests />, fixtureWorkspace().transport);
     const table = await screen.findByRole('table', { name: 'Runs waiting for an operator, newest first' });
     expect(within(table).getAllByRole('row')).toHaveLength(2);
-    expect(within(table).getByText('Outcome unknown')).toBeTruthy();
+    expect(within(table).getByText(/nobody knows whether the change was made/)).toBeTruthy();
     expect(screen.getByText('2 earlier requests, decided or replaced')).toBeTruthy();
   });
 
@@ -213,5 +214,110 @@ describe('the run log of a run parked for an operator', () => {
     expect(
       asked.every((request) => request.query.runId === open.summary.runId && request.query.state === 'open'),
     ).toBe(true);
+  });
+
+  it('names what the run waits for while parked, and says Running once the answer resumes it', async () => {
+    const { workspace, byState } = await seeded();
+    const open = await byState('open');
+    const renderRun = () =>
+      renderWithServices(
+        <Routes>
+          <Route path="/run/:runId" element={<RunLogScreen />} />
+        </Routes>,
+        workspace.transport,
+        `/run/${open.summary.runId}`,
+      );
+    const summary = () => screen.getByRole('complementary', { name: 'Run summary' });
+
+    const parked = renderRun();
+    expect(await within(summary()).findByText('Waiting for an operator', {}, { timeout: 5000 })).toBeTruthy();
+    parked.unmount();
+
+    await workspace.api.call('decideOperatorRequest', {
+      params: { requestId: open.summary.requestId },
+      body: { decision: 'retry', reason: 'The lookup works again.' },
+    });
+    // Two events later: the wait has ended (`run.resumed`) and the retried step has started.
+    workspace.advance(6000);
+    renderRun();
+    expect(await within(summary()).findByText('Running', {}, { timeout: 5000 })).toBeTruthy();
+    expect(within(summary()).queryByText('Waiting for an operator')).toBeNull();
+    expect(within(summary()).queryByRole('link', { name: 'Review and decide' })).toBeNull();
+  });
+
+  it('keeps naming what the run waits for while one of two elements waiting at once is answered', async () => {
+    const { workspace, byState } = await seeded();
+    const open = await byState('open');
+    const { runId } = open.summary;
+    const me = await workspace.api.call('me');
+    // A parked run's summary, as the registry holds it; its fold of the events below gives the same, since one
+    // wait is still open.
+    const { run } = await workspace.api.call('getRun', { params: { runId } });
+    expect(run.status).toBe('parked');
+    // A read over two containers whose denial goes to an operator (executor waits.test.ts): both elements park
+    // at once, and the operator has answered the second one only.
+    const [first, second] = ['0-050e481998748421', '1-425e0f9e8e8f6b6e'];
+    const events = RunEventSchema.array().parse(
+      [
+        {
+          type: 'run.started',
+          workflow: run.workflow,
+          bundleHash: 'b'.repeat(64),
+          initiator: run.initiator,
+          persona: 'svc-ocean-import',
+          triggerRef: run.triggerRef,
+        },
+        { type: 'run.parked', reason: 'operator', stepId: 'recheck', itemKey: first },
+        { type: 'run.parked', reason: 'operator', stepId: 'recheck', itemKey: second },
+        { type: 'run.resumed', stepId: 'recheck', itemKey: second },
+      ].map((body, seq) => ({
+        tenantId: run.tenantId,
+        environment: run.environment,
+        runId,
+        traceId: 'trace-1',
+        seq,
+        time: new Date(Date.parse(run.startedAt) + seq * 1000).toISOString(),
+        ...body,
+      })),
+    );
+    const request = OperatorRequestSummarySchema.parse({
+      requestId: open.summary.requestId,
+      tenantId: run.tenantId,
+      environment: run.environment,
+      runId,
+      stepId: 'recheck',
+      itemKey: first,
+      reason: 'denied',
+      tool: 'tms___getShipment',
+      requestedAt: events[1]?.time,
+      state: 'open',
+      createdAt: events[1]?.time,
+      runStatus: 'parked',
+    });
+    const { transport, requests } = recordingTransport({
+      me,
+      getRun: { run, steps: [] },
+      listRunEvents: { events, lastSeq: 3, complete: false },
+      listOperatorRequests: { requests: [request] },
+      listDecisions: { decisions: [] },
+      listPolicies: { policies: [] },
+      listPolicyVariants: { variants: [] },
+    });
+    renderWithServices(
+      <Routes>
+        <Route path="/run/:runId" element={<RunLogScreen />} />
+      </Routes>,
+      transport,
+      `/run/${runId}`,
+    );
+    const summary = () => screen.getByRole('complementary', { name: 'Run summary' });
+    expect(await within(summary()).findByText('Waiting for an operator', {}, { timeout: 5000 })).toBeTruthy();
+    const link = await within(summary()).findByRole('link', { name: 'Review and decide' });
+    expect(link.getAttribute('href')).toBe(`/run/operator/${request.requestId}`);
+    // The link is this run's open request, as the screen asked for it.
+    const asked = requests.filter((sent) => sent.route === 'listOperatorRequests');
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.every((sent) => sent.query.runId === runId && sent.query.state === 'open')).toBe(true);
+    expect(screen.getByText('The run is still waiting')).toBeTruthy();
   });
 });

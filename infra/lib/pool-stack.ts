@@ -6,6 +6,7 @@ import {
   ENVIRONMENTS,
   type Environment,
   EXECUTOR_ENV,
+  EXECUTOR_FUNCTION_TIMEOUT_SECONDS,
   type ExecutorEnvSchema,
   kmsAliases,
   LEDGER_KEY_ATTRIBUTES,
@@ -484,8 +485,9 @@ export class PoolStack extends Stack {
         role,
         logGroup: executorLogGroup,
         environment: environmentVariables,
-        // An agent step may take 300 s (§6.3); the function outlives it so that the task reports its own time-out.
-        timeout: Duration.seconds(330),
+        // The compiler sizes the longest step and the state time-outs around this value (D-038, D-040), so it
+        // is the shared constant: a step then reports its own time-out before Lambda stops the function.
+        timeout: Duration.seconds(EXECUTOR_FUNCTION_TIMEOUT_SECONDS),
         memorySize: 1024,
       });
       acknowledge(fn, 'AwsSolutions-L1', NODE24_REASON);

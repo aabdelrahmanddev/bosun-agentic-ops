@@ -18,11 +18,17 @@ const SYNC_WAIT_MS = 3 * 60_000;
 /** The tools the workflow's notification steps call; both targets are optional at deploy time (D-020). */
 const NOTIFICATION_TOOLS = ['slack___postMessage', 'mail___sendEmail'] as const;
 
+/** How the platform reaches the system. A source reached with an AWS role has no credential anywhere. */
+export function accessOf(connection: Connection): string {
+  if (connection.auth === 'aws_iam') return "reached with the platform's own role, no credential";
+  return connection.hasCredential ? 'credential held by the vault' : 'no credential';
+}
+
 function describeConnection(connection: Connection): string {
   const parts = [
     connection.type,
     connection.status,
-    connection.hasCredential ? 'credential held by the vault' : 'no credential',
+    accessOf(connection),
     `${connection.tools.length} tools`,
   ];
   if (connection.documentCount !== undefined) parts.push(`${connection.documentCount} documents`);

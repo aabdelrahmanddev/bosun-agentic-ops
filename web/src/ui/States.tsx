@@ -68,12 +68,19 @@ export interface ErrorNoteProps {
   /** What failed, as a sentence: "The connections could not be loaded." */
   what: string;
   error: unknown;
+  /**
+   * The error in the screen's own words, when the screen knows more than the server's sentence (a gate that
+   * names ids the screen can show by title). It already says what to do, so no advice is added.
+   */
+  message?: string | undefined;
   onRetry?: (() => void) | undefined;
 }
 
 /** An error says what failed and what the person can do. */
-export function ErrorNote({ what, error, onRetry }: ErrorNoteProps) {
-  const { message, advice } = describeError(error);
+export function ErrorNote({ what, error, message: own, onRetry }: ErrorNoteProps) {
+  const described = describeError(error);
+  const message = own ?? described.message;
+  const advice = own === undefined ? described.advice : undefined;
   return (
     <div className="errornote" role="alert">
       <p className="errornote__what">{what}</p>

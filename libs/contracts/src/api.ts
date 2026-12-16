@@ -311,10 +311,6 @@ export const VariantReportSchema = z.object({
 export type VariantReport = z.infer<typeof VariantReportSchema>;
 
 /**
- * The policy engine's mode on one environment's gateway, as the gateway reports it (D-026). In `LOG_ONLY` every
- * call succeeds.
- */
-/**
  * A live workflow version compiled under another variant than the tenant's current choice for a tool it binds
  * (D-033). It keeps the durable limit it was approved with, and the engine's temporal limit applies on top once the
  * environment's engine has the new choice; it takes the choice only when a recompiled version replaces it.
@@ -330,6 +326,10 @@ export const StaleCompiledVersionSchema = z.object({
 });
 export type StaleCompiledVersion = z.infer<typeof StaleCompiledVersionSchema>;
 
+/**
+ * The policy engine's mode on one environment's gateway, as the gateway reports it (D-026). In `LOG_ONLY` every
+ * call succeeds.
+ */
 export const EnforcementStateSchema = z.object({
   environment: EnvironmentSchema,
   mode: EnforcementModeSchema,
@@ -760,8 +760,8 @@ export const routes = {
     path: '/api/policies/variants/select',
     journey: 'govern',
     summary:
-      'Choose a variant for a tool. It enforces on test at once, and on prod when a workflow version is next ' +
-      'promoted there.',
+      'Choose a variant for a tool. It enforces on test at once, and on prod only when a version compiled under ' +
+      'it is promoted there (D-033). The answer lists the live versions compiled under another choice.',
     body: SelectVariantRequestSchema,
     response: z.object({
       selection: VariantSelectionSchema,

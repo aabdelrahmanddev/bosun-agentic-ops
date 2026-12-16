@@ -6,6 +6,7 @@ import {
   PersonaSchema,
   RunIdSchema,
   StepIdSchema,
+  UserIdSchema,
   VersionedRefSchema,
 } from './ids.ts';
 import { UsdCentsSchema } from './money.ts';
@@ -97,6 +98,13 @@ export const ASL_PLACEHOLDERS = {
 
 /** A `foreach` runs as an inline `Map`; the executor refuses a list longer than this (§6.3). */
 export const MAX_INLINE_MAP_ITEMS = 40;
+
+/**
+ * The time-out of the step executor function, in seconds. The pool stack sets it on the function and the
+ * compiler sizes the state time-outs and the longest step around it (D-038, D-040), so both read it here.
+ * Lambda stops an invocation at this point, so nothing an invocation started can put an event after it.
+ */
+export const EXECUTOR_FUNCTION_TIMEOUT_SECONDS = 330;
 
 // --- Execution input --------------------------------------------------------------------------------
 
@@ -209,19 +217,6 @@ export const FinishTaskSchema = z.strictObject({
   error: TaskErrorSchema.optional(),
 });
 
-export const StepTaskInputSchema = z.discriminatedUnion('task', [
-  RunStepTaskSchema,
-  ForeachTaskSchema,
-  ApprovalTaskSchema,
-  OperatorTaskSchema,
-  CompensateTaskSchema,
-  FinishTaskSchema,
-]);
-export type StepTaskInput = z.infer<typeof StepTaskInputSchema>;
-export type StepTaskKind = StepTaskInput['task'];
-/** The input of one kind of task: `StepTaskOf<'approval'>`. */
-export type StepTaskOf<Task extends StepTaskKind> = Extract<StepTaskInput, { task: Task }>;
-
 // --- Task output ------------------------------------------------------------------------------------
 
 /** What a `step` task answers. The state machine keeps only `port`; payloads stay in the step store. */
@@ -246,6 +241,8 @@ export type ForeachTaskOutput = z.infer<typeof ForeachTaskOutputSchema>;
 export const ApprovalTaskOutputSchema = z.object({
   decision: z.enum(['approved', 'rejected']),
   approvalId: ApprovalIdSchema,
+  /** The person who decided, for the run's `approval.decided` event (D-038). */
+  decidedBy: UserIdSchema,
 });
 export type ApprovalTaskOutput = z.infer<typeof ApprovalTaskOutputSchema>;
 
@@ -257,6 +254,47 @@ export type ApprovalTaskOutput = z.infer<typeof ApprovalTaskOutputSchema>;
  */
 export const OperatorTaskOutputSchema = z.object({ decision: z.enum(['retry', 'continue', 'abandon']) });
 export type OperatorTaskOutput = z.infer<typeof OperatorTaskOutputSchema>;
+
+// --- The end of a wait ------------------------------------------------------------------------------
+
+/**
+ * Records how a wait ended (D-038). The state machine runs it between a wait and the Choice that routes on the
+ * wait's answer, and between an approval request's last expiry and the failure that follows. It carries what
+ * the wait answered, so it is defined after the outputs above. It only emits run events: the state machine
+ * discards its output and, once its retries are spent, goes on as if it had succeeded, so the run's path never
+ * depends on the timeline.
+ */
+export const WaitEndTaskSchema = z.strictObject({
+  ...stepTaskBase,
+  task: z.literal('wait_end'),
+  ended: z.discriminatedUnion('by', [
+    /** A person decided the approval request: what the approval wait answered. */
+    z.strictObject({ by: z.literal('approval'), result: ApprovalTaskOutputSchema }),
+    /** The operator answered the park: what the operator wait answered. */
+    z.strictObject({ by: z.literal('operator'), result: OperatorTaskOutputSchema }),
+    /**
+     * Nobody decided the approval request before its last stage ran out. The request's id is not in the state
+     * machine's data then, so the executor derives it again from what the request was opened for.
+     */
+    z.strictObject({ by: z.literal('expiry'), origin: ApprovalTaskSchema.shape.origin }),
+  ]),
+});
+
+// --- Every task -------------------------------------------------------------------------------------
+
+export const StepTaskInputSchema = z.discriminatedUnion('task', [
+  RunStepTaskSchema,
+  ForeachTaskSchema,
+  ApprovalTaskSchema,
+  OperatorTaskSchema,
+  WaitEndTaskSchema,
+  CompensateTaskSchema,
+  FinishTaskSchema,
+]);
+export type StepTaskInput = z.infer<typeof StepTaskInputSchema>;
+export type StepTaskKind = StepTaskInput['task'];
+/** The input of one kind of task: `StepTaskOf<'approval'>`. */
+export type StepTaskOf<Task extends StepTaskKind> = Extract<StepTaskInput, { task: Task }>;
 
 // --- Execution plan ---------------------------------------------------------------------------------
 

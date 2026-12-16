@@ -15,11 +15,14 @@ export interface DecisionCardProps {
  */
 export function DecisionCard({ decision, onShowPolicy }: DecisionCardProps) {
   const blocked = decision.effect === 'blocked';
-  const weight = blocked ? 'blocked' : decision.uncertain ? 'uncertain' : 'allowed';
+  // What happened at the system is not established: that is the news, so it leads. On an allowed call it takes
+  // the place of the Allowed stamp; on a denied resend of an open write (D-036) both facts stand, side by side.
+  const { uncertain } = decision;
+  const weight = blocked ? 'blocked' : uncertain ? 'uncertain' : 'allowed';
   const facts = [
     formatTime(decision.time),
     decision.caller,
-    decision.outcome,
+    uncertain ? undefined : decision.outcome,
     decision.latencyMs > 0 ? formatDurationMs(decision.latencyMs) : undefined,
   ];
   return (
@@ -29,13 +32,20 @@ export function DecisionCard({ decision, onShowPolicy }: DecisionCardProps) {
           {toolLabel(decision.tool)}
           {decision.itemKey === undefined ? null : <span className="soft"> · {decision.itemKey}</span>}
         </h3>
-        <Stamp kind={blocked ? 'blocked' : 'allowed'} />
+        <span className="decision__stamps">
+          {blocked ? <Stamp kind="blocked" /> : null}
+          {uncertain ? <Stamp kind="waiting" label="Outcome unknown" /> : null}
+          {blocked || uncertain ? null : <Stamp kind="allowed" />}
+        </span>
       </header>
-      <p className="decision__rule">
-        {decision.rule ??
-          (blocked
-            ? 'Blocked by policy. The rule that decided appears here within a minute.'
-            : 'Allowed by policy. The rule that decided appears here within a minute.')}
+      {uncertain ? <p>{decision.outcome}</p> : null}
+      <p className={uncertain && !blocked ? 'small soft' : 'decision__rule'}>
+        {uncertain && !blocked
+          ? `Allowed by policy.${decision.rule === undefined ? '' : ` ${decision.rule}`}`
+          : (decision.rule ??
+            (blocked
+              ? 'Blocked by policy. The rule that decided appears here within a minute.'
+              : 'Allowed by policy. The rule that decided appears here within a minute.'))}
       </p>
       {decision.reason === undefined ? null : (
         <p>

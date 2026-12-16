@@ -11,19 +11,20 @@ import { type ApprovalItem, announcement, type LogItem } from './logModel.ts';
 
 const APPROVAL_STAMP = {
   waiting: { kind: 'waiting', word: 'Waiting' },
-  approved: { kind: 'allowed', word: 'Approved' },
-  rejected: { kind: 'blocked', word: 'Rejected' },
-  expired: { kind: 'blocked', word: 'Expired' },
 } as const;
 
+/**
+ * The moment a person was asked. It is shown as it was then: waiting while nobody has decided, and without a
+ * stamp once someone has, because the later entry for the decision carries the outcome.
+ */
 function ApprovalEntry({ item }: { item: ApprovalItem }) {
-  const stamp = APPROVAL_STAMP[item.state];
+  const waiting = item.state === 'waiting';
   return (
     <LogEntry
-      tone={item.state === 'waiting' ? 'warn' : item.state === 'approved' ? 'allow' : 'deny'}
+      tone={waiting ? 'warn' : 'plain'}
       title={
         <span className="row">
-          <Stamp kind={stamp.kind} label={stamp.word} />
+          {waiting ? <Stamp kind={APPROVAL_STAMP.waiting.kind} label={APPROVAL_STAMP.waiting.word} /> : null}
           <span>A person is asked: {roleLabel(item.role)}</span>
         </span>
       }
@@ -43,7 +44,11 @@ function ApprovalEntry({ item }: { item: ApprovalItem }) {
         </>
       ) : (
         <p>
-          <Link to={`/approvals/${item.approvalId}`}>See the request and the decision</Link>
+          <Link to={`/approvals/${item.approvalId}`}>
+            {item.state === 'approved' || item.state === 'rejected'
+              ? 'See the request and the decision'
+              : 'See the request'}
+          </Link>
         </p>
       )}
     </LogEntry>

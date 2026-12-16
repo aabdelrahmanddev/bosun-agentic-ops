@@ -20,6 +20,7 @@ import {
   type PolicyRecord,
   type RunEvent,
   RunIdSchema,
+  StaleCompiledVersionSchema,
   UserDisplaySchema,
   type UserId,
   type Workflow,
@@ -31,17 +32,21 @@ import {
 import { z } from 'zod';
 import type { Transport, TransportRequest, TransportResponse } from '../src/api/transport.ts';
 import {
+  AGO,
   approvalId,
   connectionId,
-  DAY,
+  DEMO_CARGO,
   DISPLAY_NAMES,
   HOUR,
   hash,
   iso,
+  MINUTE,
   MODELS,
   membership,
   operatorRequestId,
+  PROMOTED_AFTER,
   runId,
+  SEEDED_CARGO,
   tenant,
   USERS,
 } from './fixtures/base.ts';
@@ -75,7 +80,7 @@ import {
   approvalRequest,
   auditVerification,
   decisionRecords,
-  isFinal,
+  hasEnded,
   operatorRequests,
   releasedEvents,
   runCost,
@@ -142,6 +147,22 @@ function loadMadeConnections(storage: Storage | undefined): MadeConnection[] {
 interface StoredVersion {
   version: WorkflowVersion;
   draft: WorkflowDraft;
+  /** The fee-limit variant selected when the version compiled, for a version that posts fees (D-033). */
+  compiledVariant?: string;
+}
+
+/** The tool whose limit the pack offers as variants. */
+const VARIANT_TOOL = 'tms___postCharge';
+
+const bindsVariantTool = (draft: WorkflowDraft) =>
+  draft.spec.steps.some((step) => step.kind === 'tool' && step.tool === VARIANT_TOOL);
+
+/** A prod promotion or rollback refused by the variant gate (D-033), shaped as the control plane refuses it. */
+function variantGate(message: string, details: Record<string, string | undefined>): PlatformError {
+  const named = Object.fromEntries(Object.entries(details).filter(([, value]) => value !== undefined));
+  return new PlatformError('conflict', message, {
+    details: { gate: true, reason: 'variant_mismatch', tool: VARIANT_TOOL, ...named },
+  });
 }
 
 interface StoredPipeline {
@@ -197,22 +218,29 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
 
   let elements: OntologyElement[] = ontologyElements(born);
   const approvedCount = () => elements.filter((element) => element.review.state === 'approved').length;
+  // Each version is in the test graph and in prod before the workflow version compiled against it was created:
+  // @11 before @1, @12 (with the Baltic Timber terms) before @2. Both after the sources they come from (`AGO`).
   let versions: OntologyVersion[] = [
-    ontologyVersion(born, 12, { test: true, prod: true }, approvedCount()),
-    ontologyVersion(born, 11, { test: true, prod: true }, approvedCount() - 1),
+    ontologyVersion(born - AGO.ontology12, 12, { test: true, prod: true }, approvedCount()),
+    ontologyVersion(born - AGO.ontology11, 11, { test: true, prod: true }, approvedCount() - 1),
   ];
 
   const workflows = new Map<string, { workflow: Workflow; versions: StoredVersion[] }>();
   const evaluations = new Map<string, { startedAt: number }[]>();
 
+  // Sam chose the €500 limit between the two seeded versions: @1 (prod) was compiled under €1,000 before.
   let selectedVariant = 'variant_run_fee_limit_50000';
-  let selectedAt = born - DAY;
+  let selectedAt = born - AGO.selection;
+  /** What the prod engine enforces for the fee limit: the variant of the version promoted there last. */
+  let prodVariant = 'variant_run_fee_limit_100000';
   let selectedBy: string = USERS.sam;
   const pipelines = new Map<string, StoredPipeline>();
   const enforcement: Record<Environment, { mode: EnforcementMode; at: number; by: UserId }> = {
-    test: { mode: 'ENFORCE', at: born - 2 * DAY, by: USERS.sam },
-    prod: { mode: 'ENFORCE', at: born - 2 * DAY, by: USERS.sam },
+    test: { mode: 'ENFORCE', at: born - AGO.enforcing, by: USERS.sam },
+    prod: { mode: 'ENFORCE', at: born - AGO.enforcing, by: USERS.sam },
   };
+  /** The pack and its baseline were installed with the workspace, and enforce since the engines first did. */
+  const packTimes = { createdAt: born - AGO.workspace, activatedAt: born - AGO.enforcing };
   let increments = 0;
   const hooks: AnyRouteResponse<'createWorkflowHook'>['hook'][] = [];
 
@@ -223,54 +251,62 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
   const yesterday: ScriptedRun = {
     runId: runId(104),
     approvalId: approvalId(104),
-    startedAt: born - 26 * HOUR,
+    startedAt: born - AGO.completedRun,
     initiator: 'hook-tms-manifest',
     tick: 4000,
+    cargo: SEEDED_CARGO.completed,
     decision: {
       verdict: 'approve',
-      at: born - 26 * HOUR + 9 * 60_000,
+      at: born - AGO.completedRun + 9 * MINUTE,
       by: USERS.carla,
       reason: 'Three containers, three fees. Matches the weighbridge readings.',
     },
   };
   runs.push(yesterday);
-  proposals = improvements(born, yesterday.runId);
 
   /**
-   * Two days ago: the weight correction's outcome could not be established, and Ben abandoned the run after
-   * checking the TMS. Its operator request is decided.
+   * The first run of @2 on test, a few hours after it was promoted there: the weight correction's outcome could
+   * not be established, and Ben abandoned the run after checking the TMS. Its operator request is decided.
    */
-  runs.push({
+  const abandoned: ScriptedRun = {
     runId: runId(102),
     approvalId: approvalId(102),
-    startedAt: born - 50 * HOUR,
+    startedAt: born - AGO.abandonedRun,
     initiator: 'hook-tms-manifest',
     tick: 4000,
-    decision: { verdict: 'approve', at: born - 50 * HOUR + 12 * 60_000, by: USERS.ben },
+    cargo: SEEDED_CARGO.abandoned,
+    decision: { verdict: 'approve', at: born - AGO.abandonedRun + 12 * MINUTE, by: USERS.ben },
     operator: {
       requestId: operatorRequestId(1),
       decision: {
         value: 'abandon',
-        at: born - 49 * HOUR,
+        at: born - AGO.abandonedRun + HOUR,
         by: USERS.ben,
-        reason:
-          'The TMS shows no weight change for BXFU8775537 and the carrier is re-weighing it. Ending this run; the next manifest run will handle it.',
+        reason: `The TMS shows no weight change for ${SEEDED_CARGO.abandoned.weighings[0].containerNo} and the carrier is re-weighing it. Ending this run; the next manifest run will handle it.`,
       },
     },
-  });
+  };
+  runs.push(abandoned);
 
   /**
    * Three hours ago: the same lost response, still waiting for an operator. A first request for the park was
-   * replaced when a later attempt of the task parked again with a new token.
+   * replaced when a later attempt of the task parked again with a new token; the run log shows both parks.
    */
-  runs.push({
+  const parked: ScriptedRun = {
     runId: runId(105),
     approvalId: approvalId(105),
-    startedAt: born - 3 * HOUR,
+    startedAt: born - AGO.parkedRun,
     initiator: 'hook-tms-manifest',
     tick: 4000,
-    decision: { verdict: 'approve', at: born - 3 * HOUR + 8 * 60_000, by: USERS.carla },
+    cargo: SEEDED_CARGO.parked,
+    decision: { verdict: 'approve', at: born - AGO.parkedRun + 8 * MINUTE, by: USERS.carla },
     operator: { supersededId: operatorRequestId(2), requestId: operatorRequestId(3) },
+  };
+  runs.push(parked);
+  // Each proposal cites the runs its summary speaks of, and was drawn after the last of them.
+  proposals = improvements(born - AGO.suggestions, {
+    replayed: [parked.runId, yesterday.runId, abandoned.runId],
+    vgm: [yesterday.runId, abandoned.runId],
   });
 
   // --- Helpers -------------------------------------------------------------------------------------
@@ -327,7 +363,7 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
       createdBy: USERS.carla,
       createdAt: iso(now()),
     });
-    const stored = {
+    const stored: StoredVersion = {
       version,
       draft: { ...draft, spec: { ...draft.spec, metadata: { ...draft.spec.metadata, version: number } } },
     };
@@ -366,8 +402,8 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
 
   const policies = (): PolicyRecord[] => [
     ...[...pipelines.values()].filter((stored) => stored.confirmed).map(customOf),
-    variantPolicy(selectedAt, selectedVariant),
-    ...baselinePolicies(born),
+    variantPolicy(packTimes.createdAt, selectedAt, selectedVariant),
+    ...baselinePolicies(packTimes),
   ];
 
   const evaluationsOf = (ref: string): EvaluationResult[] =>
@@ -425,30 +461,74 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
     return { run, ...found };
   };
 
-  // The workspace starts with the demo workflow live in test.
+  /**
+   * The workspace starts with the demo workflow in two versions: @1 live in prod, compiled under the €1,000
+   * limit before Sam chose €500, so it is stale (D-033); @2 live in test, compiled under €500.
+   */
   const seeded = (async () => {
-    const draft = workflowDraft(1, true);
-    const stored = await saveVersion(draft);
-    const entry = workflows.get(stored.version.name);
+    const first = workflowDraft(1, true);
+    const prod = await saveVersion({ ...first, spec: { ...first.spec, ontology: 'hf-ontology@11' } });
+    const firstCreated = born - AGO.version1;
+    prod.version = WorkflowVersionSchema.parse({
+      ...prod.version,
+      stage: 'prod',
+      bundleHash: await bundleHashOf(prod.draft),
+      createdBy: USERS.ben,
+      createdAt: iso(firstCreated),
+      promotedBy: USERS.ben,
+      promotedAt: iso(firstCreated + PROMOTED_AFTER.version1),
+    });
+    prod.compiledVariant = 'variant_run_fee_limit_100000';
+    evaluations.set(prod.version.ref, [{ startedAt: firstCreated + 20 * MINUTE }]);
+
+    const test = await saveVersion(workflowDraft(2, true));
+    const entry = workflows.get(test.version.name);
     if (entry === undefined) {
       return;
     }
-    stored.version = WorkflowVersionSchema.parse({
-      ...stored.version,
+    const secondCreated = born - AGO.version2;
+    test.version = WorkflowVersionSchema.parse({
+      ...test.version,
       stage: 'test',
-      bundleHash: await bundleHashOf(stored.draft),
+      bundleHash: await bundleHashOf(test.draft),
       createdBy: USERS.ben,
-      createdAt: iso(born - 2 * DAY),
+      createdAt: iso(secondCreated),
       promotedBy: USERS.ben,
-      promotedAt: iso(born - 2 * DAY + HOUR),
+      promotedAt: iso(secondCreated + PROMOTED_AFTER.version2),
     });
+    test.compiledVariant = selectedVariant;
     entry.workflow = WorkflowSchema.parse({
       ...entry.workflow,
-      live: { test: 1 },
-      updatedAt: iso(born - 2 * DAY + HOUR),
+      live: { test: 2, prod: 1 },
+      updatedAt: iso(secondCreated + PROMOTED_AFTER.version2),
     });
-    evaluations.set(stored.version.ref, [{ startedAt: born - 2 * DAY + 20 * 60_000 }]);
+    evaluations.set(test.version.ref, [{ startedAt: secondCreated + 20 * MINUTE }]);
   })();
+
+  /** Live versions compiled under another fee limit than the one selected now, as the control plane lists them. */
+  const staleVersions = () =>
+    [...workflows.values()].flatMap(({ workflow, versions }) =>
+      (['test', 'prod'] as const).flatMap((environment) => {
+        const stored = versions.find((candidate) => candidate.version.version === workflow.live[environment]);
+        if (
+          stored === undefined ||
+          !bindsVariantTool(stored.draft) ||
+          stored.compiledVariant === selectedVariant
+        ) {
+          return [];
+        }
+        return [
+          StaleCompiledVersionSchema.parse({
+            workflow: workflow.name,
+            version: stored.version.version,
+            environment,
+            tool: VARIANT_TOOL,
+            ...(stored.compiledVariant === undefined ? {} : { compiledVariant: stored.compiledVariant }),
+            selectedVariant,
+          }),
+        ];
+      }),
+    );
 
   // --- Routes --------------------------------------------------------------------------------------
 
@@ -559,7 +639,7 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
     listOntologyVersions: () => ({ versions }),
     publishOntologyVersion: () => {
       const next = ontologyVersion(
-        now() + 13 * DAY,
+        now(),
         (versions[0]?.version ?? 0) + 1,
         { test: false, prod: false },
         approvedCount(),
@@ -624,6 +704,10 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
       }
       const bundleHash = await bundleHashOf(stored.draft);
       stored.version = { ...stored.version, bundleHash };
+      // The version's durable fee limit is the one selected now, and stays with it (D-033).
+      if (bindsVariantTool(stored.draft)) {
+        stored.compiledVariant = selectedVariant;
+      }
       return { ok: true, issues, bundleHash };
     },
     promoteWorkflowVersion: (request) => {
@@ -632,6 +716,17 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
       const entry = workflows.get(stored.version.name);
       if (stored.version.bundleHash === undefined || entry === undefined) {
         throw new PlatformError('conflict', 'A version is promoted after it compiled.');
+      }
+      const binds = bindsVariantTool(stored.draft);
+      if (to === 'prod' && binds && stored.compiledVariant !== selectedVariant) {
+        throw variantGate(
+          `Version ${stored.version.version} was compiled under ${stored.compiledVariant ?? 'no variant'} for ${VARIANT_TOOL}; the selection is now ${selectedVariant}. Compile a new version first.`,
+          { compiledVariant: stored.compiledVariant, selectedVariant },
+        );
+      }
+      if (to === 'prod' && binds && stored.compiledVariant !== undefined) {
+        // The deployer installs in prod exactly the variant the version was compiled under.
+        prodVariant = stored.compiledVariant;
       }
       stored.version = { ...stored.version, stage: to, promotedBy: USERS.carla, promotedAt: iso(now()) };
       entry.workflow = { ...entry.workflow, live: { ...entry.workflow.live, [to]: stored.version.version } };
@@ -642,7 +737,8 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
       if (stored.version.bundleHash === undefined) {
         throw notFound('The bundle of a version that has not compiled');
       }
-      return { bundle: await releaseBundle(stored.draft, stored.version, elements) };
+      const compiled = variants().find((variant) => variant.variantId === stored.compiledVariant);
+      return { bundle: await releaseBundle(stored.draft, stored.version, elements, compiled) };
     },
     getWorkflowVersionIssues: (request) => ({ issues: validateDraft(storedVersion(request).draft) }),
     getWorkflowTrigger: (request) => {
@@ -698,6 +794,19 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
       if (entry === undefined || previous === undefined) {
         throw new PlatformError('conflict', `No earlier version of ${name} was live in ${environment}.`);
       }
+      // A prod rollback leaves the engine as it is, so the target must match what prod enforces (D-033).
+      const target = entry.versions.find((stored) => stored.version.version === previous.version);
+      if (
+        environment === 'prod' &&
+        target !== undefined &&
+        bindsVariantTool(target.draft) &&
+        target.compiledVariant !== prodVariant
+      ) {
+        throw variantGate(
+          `Version ${previous.version} was compiled under ${target.compiledVariant ?? 'no variant'} for ${VARIANT_TOOL}; the prod engine enforces ${prodVariant}. Promote a version compiled under ${prodVariant} instead.`,
+          { compiledVariant: target.compiledVariant, enforcedVariant: prodVariant },
+        );
+      }
       entry.workflow = {
         ...entry.workflow,
         live: { ...entry.workflow.live, [environment]: previous.version },
@@ -719,6 +828,7 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
     listPolicyVariants: () => ({
       variants: variants(),
       selections: [selection(selectedAt, selectedVariant, selectedBy)],
+      staleVersions: staleVersions(),
     }),
     selectPolicyVariant: (request) => {
       const body = routes.selectPolicyVariant.body.parse(request.body);
@@ -730,7 +840,8 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
       selectedBy = USERS.carla;
       return {
         selection: selection(selectedAt, selectedVariant, selectedBy),
-        policy: variantPolicy(selectedAt, selectedVariant),
+        policy: variantPolicy(packTimes.createdAt, selectedAt, selectedVariant),
+        staleVersions: staleVersions(),
       };
     },
     getVariantReport: (request) => {
@@ -853,6 +964,7 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
         startedAt: now(),
         initiator: USERS.carla,
         tick: tickMs,
+        cargo: DEMO_CARGO,
       };
       runs.push(run);
       return { run: runSummary(run, eventsOf(run)) };
@@ -884,14 +996,14 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
         events,
         lastSeq: events[events.length - 1]?.seq ?? query.after,
         complete:
-          isFinal(all) &&
+          hasEnded(run, all) &&
           (events.length === 0 || events[events.length - 1]?.seq === all[all.length - 1]?.seq),
       };
     },
     cancelRun: (request) => {
       const run = findRun(request);
       const { reason } = routes.cancelRun.body.parse(request.body);
-      if (isFinal(eventsOf(run))) {
+      if (hasEnded(run, eventsOf(run))) {
         throw new PlatformError('conflict', 'This run has already ended.');
       }
       run.cancelled = { at: now(), by: USERS.carla, reason };
@@ -1013,11 +1125,11 @@ export function createFixtureTransport(options: FixtureOptions = {}): Transport 
     },
     proposeImprovements: (request) => {
       const run = findRun(request);
-      if (!isFinal(eventsOf(run))) {
+      if (!hasEnded(run, eventsOf(run))) {
         throw new PlatformError('conflict', 'Suggestions are drawn from a run that has ended.');
       }
       const known = new Set(proposals.map((proposal) => proposal.proposalId));
-      const drawn = improvements(now(), run.runId).map((proposal) => ({
+      const drawn = improvements(now(), { replayed: [run.runId], vgm: [run.runId] }).map((proposal) => ({
         ...proposal,
         proposalId: known.has(proposal.proposalId)
           ? `${proposal.proposalId}-${run.runId.slice(-4)}`

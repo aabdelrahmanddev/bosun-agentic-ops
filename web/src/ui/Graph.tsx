@@ -40,7 +40,8 @@ const KIND_WORD: Record<GraphNodeKind, string> = {
  * neighbours sit left and right, the first on the left, so that a relationship reads from its start to its end.
  */
 function place(index: number, count: number): { x: number; y: number } {
-  const angle = count === 2 ? Math.PI * (1 + index) : -Math.PI / 2 + (index * 2 * Math.PI) / count;
+  // One or two neighbours sit on one row with the centre, so the frame can be one row tall.
+  const angle = count <= 2 ? Math.PI * (1 + index) : -Math.PI / 2 + (index * 2 * Math.PI) / count;
   return { x: 50 + 34 * Math.cos(angle), y: 50 + 34 * Math.sin(angle) };
 }
 
@@ -51,6 +52,11 @@ function relationText(link: GraphLink, x: number, y: number): string {
     return `${(y < 50) === awayFromCentre ? '↑' : '↓'} ${link.relation}`.trim();
   }
   return x > 50 === awayFromCentre ? `${link.relation} →`.trim() : `← ${link.relation}`.trim();
+}
+
+/** The frame is as tall as its drawing needs: one row for up to two neighbours, a ring for more. */
+function frameSize(count: number): 'row' | 'ring' | 'wide-ring' {
+  return count <= 2 ? 'row' : count <= 4 ? 'ring' : 'wide-ring';
 }
 
 const linkKey = (link: GraphLink) => `${link.node.id}:${link.relation}:${link.direction}`;
@@ -88,7 +94,7 @@ export function Graph({ center, links, onSelect }: GraphProps) {
       <figcaption className="sr-only">
         {center.label} and the {links.length} elements it is connected to. Choose one to move to it.
       </figcaption>
-      <div className="graph__frame">
+      <div className={`graph__frame graph__frame--${frameSize(drawn.length)}`}>
         <svg className="graph__edges" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
           {drawn.map((link, index) => {
             const { x, y } = place(index, drawn.length);

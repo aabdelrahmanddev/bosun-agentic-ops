@@ -85,17 +85,26 @@ export const RunStartedSchema = z.object({
   triggerRef: z.string().min(1),
 });
 
+/**
+ * Which element of a `foreach` a wait belongs to, on `run.parked` and `run.resumed`. The elements of a `Map`
+ * over reads or agents run at once, so two of them can wait at the same time; a wait is named by its step and
+ * element, and `run.resumed` ends the wait of the same name. Absent for a step that is not a `foreach`.
+ */
+const WaitItemKeySchema = z.string().min(1).optional();
+
 export const RunParkedSchema = z.object({
   ...eventBase,
   type: z.literal('run.parked'),
   reason: ParkReasonSchema,
   stepId: StepIdSchema.optional(),
+  itemKey: WaitItemKeySchema,
 });
 
 export const RunResumedSchema = z.object({
   ...eventBase,
   type: z.literal('run.resumed'),
   stepId: StepIdSchema.optional(),
+  itemKey: WaitItemKeySchema,
 });
 
 export const RunCompletedSchema = z.object({

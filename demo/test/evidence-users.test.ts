@@ -101,6 +101,19 @@ describe('evidence file', () => {
     expect(recorder.path).toBeUndefined();
   });
 
+  it('keeps a model id from the harness’s result file apart from one the platform recorded (D-037)', () => {
+    const recorder = new EvidenceRecorder(
+      { awsStage: 'demo', tenant: 'hanse', startedAt: STARTED },
+      tempDirectory(),
+    );
+    recorder.addModelIds([
+      { modelId: 'model-a', source: 'evaluation', where: 'manifest-discrepancy/inv-01' },
+      { modelId: 'model-a', source: 'harness', where: 'manifest-discrepancy/inv-01' },
+    ]);
+    const written = EvidenceSchema.parse(JSON.parse(readFileSync(recorder.path ?? '', 'utf8')));
+    expect(written.modelIds.map((id) => id.source)).toEqual(['evaluation', 'harness']);
+  });
+
   it('refuses a field the shape does not have, before writing', () => {
     const recorder = new EvidenceRecorder(
       { awsStage: 'dev', tenant: 'hanse', startedAt: STARTED },

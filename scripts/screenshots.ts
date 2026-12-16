@@ -21,8 +21,6 @@ import { Arguments, main, REPO_ROOT, UsageError } from './lib/common.ts';
 
 const APP_SIZE = { width: 1440, height: 900 };
 const PROJECTOR_SIZE = { width: 1920, height: 1080 };
-/** A long screen is captured whole up to this height; anything longer would be unreadable as one image. */
-const MAX_PAGE_HEIGHT = 3200;
 /** Time for a screen to fetch its fixtures and finish its entrance motion after the route changed. */
 const SETTLE_MS = 1500;
 const CALL_TIMEOUT_MS = 30_000;
@@ -36,21 +34,28 @@ interface Screen {
   /** CSS selector of a link to click after the path loaded. Fixture ids are made per page load, so dynamic
    * screens are reached by following a link inside the app rather than by URL. */
   readonly follow?: string;
+  /** CSS selector of a control to click last, such as a step that opens a drawer (`[role="dialog"]`). */
+  readonly open?: string;
 }
 
 const SCREENS: readonly Screen[] = [
   { name: '1-connect', path: '/connect' },
   { name: '2-understand', path: '/understand' },
   { name: '3-describe', path: '/describe' },
-  { name: '3-describe-workflow', path: '/describe', follow: 'a[href^="/describe/"]' },
+  {
+    name: '3-describe-step',
+    path: '/describe',
+    follow: 'a[href^="/describe/"]',
+    open: 'button[data-step="post-fees"]',
+  },
   { name: '4-govern', path: '/govern' },
   { name: '5-run', path: '/run' },
   { name: '5-run-log', path: '/run', follow: 'a[href^="/run/run"]' },
   { name: '5-run-operator-request', path: '/run', follow: 'a[href^="/run/operator/"]' },
   { name: '5-approvals', path: '/approvals' },
   { name: '5-approval', path: '/approvals', follow: 'a[href^="/approvals/"]' },
+  // Learn opens on the latest completed run, with a picker for the others.
   { name: '6-learn', path: '/learn' },
-  { name: '6-learn-run', path: '/learn', follow: 'a[href^="/learn/"]' },
 ];
 
 const ARCHITECTURE_VIEWS = ['overview', 'run', 'governance', 'context', 'security'] as const;
@@ -108,7 +113,7 @@ class DevTools {
     const id = this.nextId++;
     const answer = new Promise<unknown>((resolve, reject) => this.pending.set(id, { resolve, reject }));
     this.socket.send(JSON.stringify({ id, method, params }));
-    const timeout = sleep(CALL_TIMEOUT_MS).then(() => {
+    const timeout = sleep(CALL_TIMEOUT_MS, undefined, { ref: false }).then(() => {
       throw new Error(`${method} did not answer within ${CALL_TIMEOUT_MS / 1000} s`);
     });
     return (await Promise.race([answer, timeout])) as T;
@@ -135,22 +140,27 @@ function findChrome(): string {
 /** Chrome writes the port it chose into the profile once it listens. */
 async function devToolsPort(profile: string): Promise<number> {
   const file = join(profile, 'DevToolsActivePort');
-  for (let attempt = 0; attempt < 100; attempt++) {
+  for (let attempt = 0; attempt < CALL_TIMEOUT_MS / 100; attempt++) {
     if (existsSync(file)) {
       const port = Number.parseInt((await readFile(file, 'utf8')).split('\n')[0] ?? '', 10);
       if (Number.isInteger(port) && port > 0) return port;
     }
     await sleep(100);
   }
-  throw new Error('Chrome did not open its DevTools port within 10 s.');
+  throw new Error(`Chrome did not open its DevTools port within ${CALL_TIMEOUT_MS / 1000} s.`);
 }
 
 async function pageSocketUrl(port: number): Promise<string> {
-  const response = await fetch(`http://127.0.0.1:${port}/json/list`);
-  const targets = (await response.json()) as { type: string; webSocketDebuggerUrl?: string }[];
-  const page = targets.find((target) => target.type === 'page' && target.webSocketDebuggerUrl !== undefined);
-  if (page?.webSocketDebuggerUrl === undefined) throw new Error('Chrome has no page to drive.');
-  return page.webSocketDebuggerUrl;
+  // The browser can publish its port before the first tab has a debugging endpoint.
+  const signal = AbortSignal.timeout(CALL_TIMEOUT_MS);
+  while (!signal.aborted) {
+    const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal });
+    const targets = (await response.json()) as { type: string; webSocketDebuggerUrl?: string }[];
+    const page = targets.find((target) => target.type === 'page' && target.webSocketDebuggerUrl);
+    if (page?.webSocketDebuggerUrl) return page.webSocketDebuggerUrl;
+    await sleep(100);
+  }
+  throw new Error('Chrome has no page to drive.');
 }
 
 class Camera {
@@ -204,6 +214,7 @@ class Camera {
 
   /** Follows a link inside the app, so the app keeps the state it built on this page load. */
   async follow(selector: string): Promise<void> {
+    await this.waitFor(`document.querySelector(${JSON.stringify(selector)}) !== null`);
     const clicked = await this.evaluate<boolean>(
       `(() => { const link = document.querySelector(${JSON.stringify(selector)}); if (!link) return false; link.click(); return true; })()`,
     );
@@ -211,17 +222,35 @@ class Camera {
     await sleep(SETTLE_MS);
   }
 
+  /**
+   * Clicks a control that opens a dialog, once the control exists, and waits for the dialog. The page is at the
+   * top first: a dialog is fixed to the viewport, so it is captured as a 1440×900 user sees it, not whole-page.
+   */
+  async openDialog(selector: string): Promise<void> {
+    await this.waitFor(`document.querySelector(${JSON.stringify(selector)}) !== null`);
+    await this.evaluate('window.scrollTo(0, 0)');
+    await this.click(selector);
+    await this.waitFor('document.querySelector(\'[role="dialog"]\') !== null');
+    await sleep(SETTLE_MS);
+  }
+
+  /**
+   * Clicks a control as a mouse does: a button takes focus first. Without it, the drawer would remember the main
+   * element as the place to return focus to, and React's development double effect would scroll to it.
+   */
   async click(selector: string): Promise<void> {
-    await this.evaluate(`document.querySelector(${JSON.stringify(selector)})?.click()`);
+    await this.evaluate(
+      `(() => { const control = document.querySelector(${JSON.stringify(selector)}); control?.focus({ preventScroll: true }); control?.click(); })()`,
+    );
     await sleep(400);
   }
 
-  /** Saves the screen as JPEG; `whole` captures the full page up to MAX_PAGE_HEIGHT. Returns its problems. */
+  /** Capture the whole fixture page so the end of a long run and its cost stay visible. */
   async shoot(name: string, size: { width: number; height: number }, whole: boolean): Promise<string[]> {
     let height = size.height;
     if (whole) {
       const metrics = await this.tools.send<{ cssContentSize: { height: number } }>('Page.getLayoutMetrics');
-      height = Math.min(Math.max(Math.ceil(metrics.cssContentSize.height), size.height), MAX_PAGE_HEIGHT);
+      height = Math.max(Math.ceil(metrics.cssContentSize.height), size.height);
     }
     const { data } = await this.tools.send<{ data: string }>('Page.captureScreenshot', {
       format: 'jpeg',
@@ -295,7 +324,12 @@ main(async () => {
       for (const screen of SCREENS) {
         await camera.open(`${base}${screen.path}`);
         if (screen.follow !== undefined) await camera.follow(screen.follow);
-        const problems = await camera.shoot(`app-${theme}-${screen.name}`, APP_SIZE, true);
+        if (screen.open !== undefined) await camera.openDialog(screen.open);
+        const problems = await camera.shoot(
+          `app-${theme}-${screen.name}`,
+          APP_SIZE,
+          screen.open === undefined,
+        );
         failures.push(...problems.map((problem) => `${theme} ${screen.name}: ${problem}`));
       }
     }
@@ -310,8 +344,11 @@ main(async () => {
     }
   } finally {
     tools?.close();
+    // Chrome keeps writing its profile until it has exited, so the profile is removed only after that.
+    const exited = new Promise<void>((resolve) => chrome.once('exit', () => resolve()));
     chrome.kill();
-    await rm(profile, { recursive: true, force: true });
+    await Promise.race([exited, sleep(10_000, undefined, { ref: false })]);
+    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 
   if (failures.length > 0) {

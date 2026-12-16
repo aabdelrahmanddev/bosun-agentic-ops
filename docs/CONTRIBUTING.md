@@ -35,9 +35,17 @@ facts that were checked. Record any choice the design does not settle in `docs/D
    the end-to-end test and the evaluation run never do, and no stub is importable from non-test code.
 9. **Money.** Integer minor units and a currency code. Never a float.
 10. **Tests.** Vitest, files named `*.test.ts` in `test/`. Tests that need AWS are named `*.integration.test.ts`
-    and skip unless `BOSUN_INTEGRATION=1`; say in the skip message what is needed.
+    and skip unless `BOSUN_INTEGRATION=1`; the end-to-end test (`demo/test/e2e.test.ts`) skips unless
+    `BOSUN_E2E=1`. Say in the skip message what is needed.
 11. **Comments and names.** Comments explain why. No dead code. No `TODO` without an item in `docs/BACKLOG.md`.
 12. **Dependencies.** Do not add one without a reason recorded in `docs/DECISIONS.md`. `package-lock.json` is
     changed only by `npm install`.
 13. **Infrastructure.** Everything in CDK. Least privilege: no `*` action or resource in a role we write, unless
     AWS requires it, with a comment saying why. Every resource is tagged through the app-level tags.
+14. **Registry migrations expand, then contract.** A migration may add what the new image needs, but may not drop,
+    rename or retype anything the previous image reads. That image keeps serving during a rolling deploy, and runs
+    again after an image rollback. The contract step ships in a later release, once no deployed image reads the
+    old shape, and carries a line `-- contract: <release that stopped reading the old shape>; <why it is safe>`.
+    `services/control-plane/test/migration-rules.test.ts` refuses DROP COLUMN, DROP TABLE, RENAME COLUMN,
+    RENAME TO and ALTER COLUMN … TYPE without it. Never edit a migration a stage has applied: its checksum is
+    checked at start-up.

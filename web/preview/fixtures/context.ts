@@ -10,7 +10,7 @@ import {
   OntologyVersionSchema,
   PersonaInfoSchema,
 } from '@bosun/contracts';
-import { connectionId, DAY, HOUR, hash, iso, TMS_CONNECTION, USERS } from './base.ts';
+import { AGO, connectionId, HOUR, hash, iso, MINUTE, TMS_CONNECTION, USERS } from './base.ts';
 
 const toolsOf = (target: string) =>
   DEMO_TOOL_CATALOGUE.filter((tool) => tool.target === target).map((tool) => tool.mcpName);
@@ -93,11 +93,19 @@ export const PERSONAS = [
   },
 ].map((persona) => PersonaInfoSchema.parse(persona));
 
+/**
+ * The connections of the seeded workspace, made the day it was created, before any ontology was drafted from the
+ * sources (see `AGO`): the TMS first, the others a few minutes apart.
+ */
 export function connections(now: number) {
-  const base = { tenantId: 'hanse', environment: 'test', createdAt: iso(now - 2 * DAY) };
+  const tenantId = 'hanse';
+  const environment = 'test';
+  const madeAt = (minutes: number) => iso(now - AGO.connected + minutes * MINUTE);
   return [
     {
-      ...base,
+      tenantId,
+      environment,
+      createdAt: madeAt(0),
       connectionId: TMS_CONNECTION,
       type: 'tool_target',
       displayName: 'Transport management system',
@@ -117,7 +125,9 @@ export function connections(now: number) {
       ],
     },
     {
-      ...base,
+      tenantId,
+      environment,
+      createdAt: madeAt(12),
       connectionId: connectionId(2),
       type: 'tool_target',
       displayName: 'E-mail',
@@ -128,7 +138,9 @@ export function connections(now: number) {
       tools: ['mail___sendEmail'],
     },
     {
-      ...base,
+      tenantId,
+      environment,
+      createdAt: madeAt(21),
       connectionId: connectionId(5),
       type: 'tool_target',
       displayName: 'Slack',
@@ -139,24 +151,29 @@ export function connections(now: number) {
       tools: ['slack___postMessage'],
     },
     {
-      ...base,
+      tenantId,
+      environment,
+      createdAt: madeAt(34),
       connectionId: connectionId(3),
       type: 'document_source',
       displayName: 'Procedures and contracts',
       auth: 'aws_iam',
-      hasCredential: true,
+      // An AWS role: the platform assumes it, and no secret exists to store.
+      hasCredential: false,
       status: 'connected',
       tools: [],
       lastSyncAt: iso(now - 2 * HOUR),
       documentCount: 14,
     },
     {
-      ...base,
+      tenantId,
+      environment,
+      createdAt: madeAt(41),
       connectionId: connectionId(4),
       type: 'structured_source',
       displayName: 'TMS tables',
       auth: 'aws_iam',
-      hasCredential: true,
+      hasCredential: false,
       status: 'connected',
       tools: [],
       lastSyncAt: iso(now - 35 * 60_000),
@@ -166,9 +183,12 @@ export function connections(now: number) {
 }
 
 /**
- * A connection made in the preview, as the control plane makes one: a connector that needs a person's consent
- * waits for it (`pending`) until the connection is created again after the consent redirect; any other is
- * connected at once. A source reports what its first sync found.
+ * A connection made in the preview, with the credential flag and status the control plane gives it: only a
+ * gateway tool target can hold a credential, and it holds one once its target is ready. In the preview that is at
+ * once for client credentials, and for a connector that needs a person's consent only when the connection is
+ * created again after the consent redirect; until then it is `pending`. A source (`aws_iam`) is reached with the
+ * platform's own role, so it never holds a credential and is connected at once, reporting what its first sync
+ * found. The control plane also stores a pending connection's tools; the preview lists them once connected.
  */
 export function newConnection(
   createdAt: number,
@@ -187,7 +207,7 @@ export function newConnection(
     displayName,
     ...(connector.target === undefined ? {} : { target: connector.target }),
     auth: connector.auth,
-    hasCredential: connected,
+    hasCredential: connected && connector.auth !== 'aws_iam',
     status: connected ? 'connected' : 'pending',
     tools: connected ? connector.tools : [],
     ...(connector.type === 'tool_target' ? {} : { lastSyncAt: iso(createdAt) }),
@@ -205,7 +225,8 @@ const core = (sentence: string) => ({
 });
 
 export function ontologyElements(now: number) {
-  const reviewed = { state: 'approved', reviewedBy: USERS.carla, reviewedAt: iso(now - DAY) };
+  // Reviewed before hf-ontology@12 was frozen from them (see `AGO`).
+  const reviewed = { state: 'approved', reviewedBy: USERS.carla, reviewedAt: iso(now - AGO.reviewed) };
   return [
     {
       ...core('A shipment is one booking of goods moved for a consignee.'),
@@ -388,8 +409,9 @@ export function draftedIncrement(document: string, serial: number) {
   ].map((element) => OntologyElementSchema.parse(element));
 }
 
+/** One frozen ontology version, approved at `approvedAt` and uploaded to the graphs an hour and five later. */
 export function ontologyVersion(
-  now: number,
+  approvedAt: number,
   version: number,
   uploaded: { test: boolean; prod: boolean },
   count: number,
@@ -401,10 +423,10 @@ export function ontologyVersion(
     coreVersion: 1,
     turtleHash: hash(`ontology-${version}`),
     approvedBy: USERS.carla,
-    approvedAt: iso(now - (13 - version) * DAY),
+    approvedAt: iso(approvedAt),
     uploadedAt: {
-      ...(uploaded.test ? { test: iso(now - (13 - version) * DAY + HOUR) } : {}),
-      ...(uploaded.prod ? { prod: iso(now - (13 - version) * DAY + 5 * HOUR) } : {}),
+      ...(uploaded.test ? { test: iso(approvedAt + HOUR) } : {}),
+      ...(uploaded.prod ? { prod: iso(approvedAt + 5 * HOUR) } : {}),
     },
     elementCount: count,
   });

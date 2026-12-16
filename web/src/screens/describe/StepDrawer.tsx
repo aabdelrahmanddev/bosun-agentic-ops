@@ -4,6 +4,7 @@ import type {
   McpToolName,
   Step,
   ToolDescriptor,
+  ToolStep,
   WorkflowDraft,
 } from '@bosun/contracts';
 import { type FormEvent, useState } from 'react';
@@ -12,7 +13,7 @@ import { CodeBlock } from '../../ui/CodeBlock.tsx';
 import { Drawer } from '../../ui/Drawer.tsx';
 import { Checkbox, Field, Select, TextArea } from '../../ui/Field.tsx';
 import { KIND_WORD } from '../../ui/Flow.tsx';
-import { formatIsoDuration, toolLabel } from '../../ui/format.ts';
+import { fieldLabel, formatIsoDuration, listWords, toolLabel } from '../../ui/format.ts';
 
 const EXPIRY_CHOICES = ['PT1H', 'PT4H', 'PT8H', 'PT24H', 'PT72H'];
 
@@ -70,6 +71,29 @@ function RoutingFields({
       />
     </>
   );
+}
+
+/**
+ * Whether a tool step's call can be retried, in words. A key's fields read as on the approval screen ("container
+ * no"), so "at most one effect per reference, container no and charge type". Without a key the platform's key
+ * covers the run and the step, and in a `foreach` the item too (core `deriveIdempotencyKey`), so each item has its
+ * own effect.
+ */
+export function retryWords(step: Pick<ToolStep, 'idempotency' | 'foreach'>): string {
+  const { idempotency } = step;
+  if (idempotency === undefined) {
+    return 'A read';
+  }
+  if (idempotency.mode === 'none') {
+    return 'No: never retried blind';
+  }
+  const per =
+    idempotency.key !== undefined
+      ? listWords(idempotency.key.map((field) => fieldLabel(field).toLowerCase()))
+      : step.foreach === undefined
+        ? 'run and step'
+        : 'run, step and item';
+  return `Yes: at most one effect per ${per}`;
 }
 
 export interface StepEdit {
@@ -158,13 +182,7 @@ export function StepDrawer({ draft, step: initial, tools, onApply, onClose }: St
               </div>
               <div>
                 <dt>Safe to retry</dt>
-                <dd>
-                  {step.idempotency === undefined
-                    ? 'A read'
-                    : step.idempotency.mode === 'none'
-                      ? 'No: never retried blind'
-                      : `Yes: one effect per ${step.idempotency.key?.join(' + ') ?? 'run and step'}`}
-                </dd>
+                <dd>{retryWords(step)}</dd>
               </div>
             </dl>
             {step.onDeny?.action === 'approval' ? (

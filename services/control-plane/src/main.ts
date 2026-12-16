@@ -27,11 +27,13 @@ import { requestQueueHandler } from './workers/request-queue.ts';
 /**
  * The service's entry point (`dist/server.mjs`). The server listens first, so the container's `/health` (liveness)
  * passes while migrations run. Migrations are retried every 10 s; once they succeed the workers start, and only
- * then does `/readyz` turn ready, for the life of the process. The load balancer's target group checks `/readyz`:
- * a task whose migrations never succeed never takes traffic, the deployment circuit breaker rolls the deploy back,
- * CloudFormation fails and `make deploy` exits non-zero, instead of new code serving against the old schema with no
- * queue consumers. SIGTERM (ECS stopping the task) closes the server, stops the workers after their current
- * message, and closes the pool.
+ * then does `/readyz` turn ready, for the life of the process. The load balancer's target group checks `/readyz`,
+ * so while a ready task exists, a task whose migrations never succeed takes no traffic: the deployment circuit
+ * breaker rolls the deploy back, CloudFormation fails and `make deploy` exits non-zero, instead of new code serving
+ * against the old schema with no queue consumers. A load balancer whose targets are all unhealthy sends requests to
+ * all of them, so when no task is ready, as on a first deployment, such a task does receive whatever reaches the
+ * load balancer once it has failed its health checks (D-039). SIGTERM (ECS stopping the task) closes the server,
+ * stops the workers after their current message, and closes the pool.
  */
 
 const config = loadConfig(process.env);
@@ -145,7 +147,7 @@ const loops = [
   every('outbox', 5_000, (signal) => services.relay.drain(signal), log, workers.signal),
   every('approval-expiry', 30_000, (signal) => services.approvals.sweep(signal), log, workers.signal),
 ];
-// Migrated and consuming: the load balancer may send traffic from now on (`/readyz`).
+// Migrated and consuming: from now on `/readyz` tells the load balancer this task may take traffic.
 if (!workers.signal.aborted) {
   readiness.markReady();
   log.info('ready');

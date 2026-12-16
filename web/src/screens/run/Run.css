@@ -30,9 +30,17 @@
 
 .decision__head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: var(--s-3);
+  gap: var(--s-2) var(--s-3);
+}
+
+/* Blocked and Outcome unknown can both be true of one attempt: the stamps sit together, never one for both. */
+.decision__stamps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
 }
 
 .decision__title {

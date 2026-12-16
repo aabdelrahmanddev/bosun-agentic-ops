@@ -58,6 +58,15 @@ export function clip(text: string, length = 160): string {
 const where = (event: { stepId: string; itemKey?: string | undefined }) =>
   event.itemKey === undefined ? event.stepId : `${event.stepId}[${event.itemKey}]`;
 
+/**
+ * Where a run waits, on `run.parked` and on the `run.resumed` that ends the wait. Elements of a `foreach` can
+ * wait at the same time, so a line that named only the step could not say which of them a resume ended.
+ */
+function waitAt(event: { stepId?: string | undefined; itemKey?: string | undefined }): string {
+  if (event.stepId !== undefined) return ` at ${where({ stepId: event.stepId, itemKey: event.itemKey })}`;
+  return event.itemKey === undefined ? '' : ` at item ${event.itemKey}`;
+}
+
 /** One timeline line per event, as the web app's run view shows it. */
 export function describeEvent(event: RunEvent): string {
   const at = `#${String(event.seq).padStart(3, ' ')}`;
@@ -65,9 +74,9 @@ export function describeEvent(event: RunEvent): string {
     case 'run.started':
       return `${at} run started: ${event.workflow}, bundle ${event.bundleHash.slice(0, 12)}…, persona ${event.persona}`;
     case 'run.parked':
-      return `${at} run parked: waiting for ${event.reason}${event.stepId === undefined ? '' : ` at ${event.stepId}`}`;
+      return `${at} run parked: waiting for ${event.reason}${waitAt(event)}`;
     case 'run.resumed':
-      return `${at} run resumed${event.stepId === undefined ? '' : ` at ${event.stepId}`}`;
+      return `${at} run resumed${waitAt(event)}`;
     case 'run.completed':
       return `${at} run completed, cost ${usd(event.costMicroUsd)}`;
     case 'run.failed':

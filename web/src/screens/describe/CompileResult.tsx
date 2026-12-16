@@ -24,7 +24,7 @@ export function CompileResult({ version }: { version: WorkflowVersion }) {
       </h2>
       <Async query={bundle} what="The compiled bundle" skeleton={<Skeleton lines={4} />}>
         {({ bundle: compiled }) => (
-          <div className="split-even">
+          <div className="split-even split-even--stretch">
             <Card level={3} title="Release bundle">
               <dl className="facts">
                 <div>
@@ -79,7 +79,9 @@ export function CompileResult({ version }: { version: WorkflowVersion }) {
             </Card>
             <Card level={3} title={`Policy candidates (${compiled.policyCandidates.length})`}>
               <p className="small soft">
-                The permits these steps need. A candidate is not in force until it goes through Govern.
+                The policies these steps need: a permit for each tool and, for a tool with a choice of limits,
+                the one selected in Govern when this version compiled. A candidate is not in force until it
+                goes through Govern.
               </p>
               <ul className="plain-list">
                 {compiled.policyCandidates.map((candidate) => (

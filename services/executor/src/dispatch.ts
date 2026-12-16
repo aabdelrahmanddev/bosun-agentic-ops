@@ -13,7 +13,7 @@ import { compensateStep, finishRun, resolveItems } from './flow.ts';
 import type { ExecutorDeps } from './ports.ts';
 import { compiledStep, emit, openTask, type TaskContext } from './run.ts';
 import { runRuleStep, runToolStep } from './steps.ts';
-import { openApproval, parkForOperator } from './waits.ts';
+import { openApproval, parkForOperator, recordWaitEnd } from './waits.ts';
 
 /**
  * One Step Functions task: parse the input, take the tenant from the invoking state machine, open the
@@ -27,6 +27,7 @@ export type TaskResult =
   | ForeachTaskOutput
   | { readonly approvalId: string }
   | { readonly parked: true }
+  | { readonly recorded: readonly string[] }
   | { readonly undone: number }
   | { readonly outcome: string };
 
@@ -107,6 +108,8 @@ async function run(ctx: TaskContext, task: StepTaskInput): Promise<TaskResult> {
       return openApproval(ctx, task);
     case 'operator':
       return parkForOperator(ctx, task);
+    case 'wait_end':
+      return recordWaitEnd(ctx, task);
     case 'compensate':
       return compensateStep(ctx, task);
     case 'finish':
