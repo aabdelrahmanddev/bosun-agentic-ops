@@ -25,12 +25,12 @@ Expand a recording to watch it here, or click the GIF to open it at full size. A
 `make preview` app with sample freight data. Model responses, policy checks and promotions are simulated.
 
 <details>
-<summary><strong>Workflow</strong> · Create a manifest workflow and promote it to test (24 s)</summary>
+<summary><strong>Workflow</strong> · Build a manifest workflow from an empty canvas (24 s)</summary>
 
-Describe how to handle a weight discrepancy. Give operations four hours to approve a fee before escalating
-to finance, then save, compile and promote the new version to test.
+Start with no saved workflows and describe how to handle a weight discrepancy. Give operations four hours
+to approve a fee before escalating to finance, then save, compile and promote version 1 to test.
 
-[![Drafting the manifest workflow, editing the fee approval step and promoting version 3 to test](docs/images/workflow.gif)](docs/images/workflow.gif?raw=true)
+[![From an empty workspace to the first manifest workflow, with fee approval configured and version 1 live in test](docs/images/workflow.gif)](docs/images/workflow.gif?raw=true)
 
 </details>
 
