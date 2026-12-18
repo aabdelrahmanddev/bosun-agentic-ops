@@ -19,6 +19,61 @@ If policy blocks a fee or booking correction, the workflow asks a person to appr
 > [docs/BLOCKED.md](docs/BLOCKED.md) for the three steps that unblock it and [docs/VERIFICATION.md](docs/VERIFICATION.md)
 > for exactly what has and has not been verified.
 
+## Product walkthroughs
+
+Expand a recording to watch it here, or click the GIF to open it at full size. All five use the local
+`make preview` app with sample freight data. Model responses, policy checks and promotions are simulated.
+
+<details>
+<summary><strong>Workflow</strong> · Create a manifest workflow and promote it to test (24 s)</summary>
+
+Describe how to handle a weight discrepancy. Give operations four hours to approve a fee before escalating
+to finance, then save, compile and promote the new version to test.
+
+[![Drafting the manifest workflow, editing the fee approval step and promoting version 3 to test](docs/images/workflow.gif)](docs/images/workflow.gif?raw=true)
+
+</details>
+
+<details>
+<summary><strong>Agent</strong> · Create a discrepancy investigator in a workflow draft (20 s)</summary>
+
+Bosun drafts the agent as part of the workflow. Open **investigate**, add the read-only **Find change** tool,
+then compile to see the agent's model, four tools and ontology context.
+
+[![Configuring the investigator's tools and reviewing the agents in the compiled release bundle](docs/images/agent.gif)](docs/images/agent.gif?raw=true)
+
+</details>
+
+<details>
+<summary><strong>Ontology</strong> · Turn a document into a versioned approval rule (18 s)</summary>
+
+Check the source sentence for a rule that requires approval when charges on one shipment exceed €500.
+Approve the rule and freeze the reviewed elements as ontology version 13.
+
+[![Drafting ontology elements from a document, approving the shipment rule and freezing a new version](docs/images/ontology.gif)](docs/images/ontology.gif?raw=true)
+
+</details>
+
+<details>
+<summary><strong>Governance</strong> · Set a €250 fee limit per run (15 s)</summary>
+
+Review how the lower limit would affect two sample runs. Select it for test and see which workflow versions
+still use earlier limits.
+
+[![Reviewing sample fee decisions and lowering the selected limit from €500 to €250 per run](docs/images/governance.gif)](docs/images/governance.gif?raw=true)
+
+</details>
+
+<details>
+<summary><strong>Policy</strong> · Require approval before lowering a container's weight (23 s)</summary>
+
+Write a rule for **Correct weight**, review the checks and replay results, then confirm both readings.
+The new policy starts in logging mode on test so you can see what it would block.
+
+[![Drafting a weight correction policy, confirming both readings and starting logging on test](docs/images/policy.gif)](docs/images/policy.gif?raw=true)
+
+</details>
+
 ## Five-minute quickstart
 
 Requirements: Node.js 24, npm 11. Docker is optional (images build in AWS CodeBuild).
