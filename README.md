@@ -21,8 +21,9 @@ If policy blocks a fee or booking correction, the workflow asks a person to appr
 
 ## Product walkthroughs
 
-Expand a recording to watch it here, or click the GIF to open it at full size. All five use the local
-`make preview` app with sample freight data. Model responses, policy checks and promotions are simulated.
+Expand a recording to watch it here, or click the GIF to open it at full size. The first three use the
+freight data in `make preview`. The last two use a sample Slack and email setup created for these recordings.
+All five run locally with simulated model responses and no live deployments.
 
 <details>
 <summary><strong>Workflow</strong> · Build a manifest workflow from an empty canvas (24 s)</summary>
@@ -55,22 +56,23 @@ Approve the rule and freeze the reviewed elements as ontology version 13.
 </details>
 
 <details>
-<summary><strong>Governance</strong> · Set a €250 fee limit per run (15 s)</summary>
+<summary><strong>Governance</strong> · Keep automated Slack updates in #support (14 s)</summary>
 
-Review how the lower limit would affect two sample runs. Select it for test and see which workflow versions
-still use earlier limits.
+Should a ticket update reach the whole company? Replay three sample posts before choosing **#support only**.
+The update in `#support` goes through. Posts to `#general` and `#random` are blocked.
 
-[![Reviewing sample fee decisions and lowering the selected limit from €500 to €250 per run](docs/images/governance.gif)](docs/images/governance.gif?raw=true)
+[![Comparing Slack channel permissions, reviewing three sample posts and selecting #support only for test](docs/images/governance.gif)](docs/images/governance.gif?raw=true)
 
 </details>
 
 <details>
-<summary><strong>Policy</strong> · Require approval before lowering a container's weight (23 s)</summary>
+<summary><strong>Policy</strong> · Keep email inside the company (25 s)</summary>
 
-Write a rule for **Correct weight**, review the checks and replay results, then confirm both readings.
-The new policy starts in logging mode on test so you can see what it would block.
+Write “Only send email to addresses ending in `@hanse.example`.” Select **Send email** and replay three
+sample messages. The rule flags the one addressed to an outside partner. Start in logging mode on test
+to see what the rule would block before enforcing it.
 
-[![Drafting a weight correction policy, confirming both readings and starting logging on test](docs/images/policy.gif)](docs/images/policy.gif?raw=true)
+[![Writing an internal email rule, reviewing the external recipient and enabling logging on test](docs/images/policy.gif)](docs/images/policy.gif?raw=true)
 
 </details>
 
